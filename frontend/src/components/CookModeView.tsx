@@ -70,6 +70,7 @@ export function CookModeView({
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -182,6 +183,11 @@ export function CookModeView({
         if (focusables.length === 0) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        if (!dialogRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
         if (e.shiftKey) {
           if (document.activeElement === first || document.activeElement === dialogRef.current) {
             e.preventDefault();
@@ -200,6 +206,16 @@ export function CookModeView({
       prevFocused?.focus?.();
     };
   }, [onClose]);
+
+  // Reset scroll position and keep focus trapped inside dialog when switching stages
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      dialogRef.current.focus();
+    }
+  }, [stage]);
 
   // Acquire & re-acquire Screen Wake Lock safely (effect-scoped in-flight guard for StrictMode)
   useEffect(() => {
@@ -410,7 +426,9 @@ export function CookModeView({
     >
       {/* Live region for screen-reader timer completion */}
       <div className="sr-only" role="status" aria-live="polite">
-        {finishedTimerCount > 0 ? `${finishedTimerCount} cooking timer finished.` : ''}
+        {finishedTimerCount > 0
+          ? `${finishedTimerCount} cooking timer${finishedTimerCount === 1 ? '' : 's'} finished.`
+          : ''}
       </div>
 
       {/* Top Bar */}
@@ -497,7 +515,7 @@ export function CookModeView({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {stage === 'prep' ? (
           <div className="mx-auto max-w-4xl space-y-6">
             {/* Progress Banner */}
@@ -515,7 +533,14 @@ export function CookModeView({
                   {prepPercent}% ready
                 </div>
               </div>
-              <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/80">
+              <div
+                role="progressbar"
+                aria-label="Mise en Place readiness"
+                aria-valuenow={prepPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/80"
+              >
                 <div
                   className="h-full rounded-full bg-[#3D6B56] transition-all duration-300"
                   style={{ width: `${prepPercent}%` }}
@@ -684,6 +709,7 @@ export function CookModeView({
               <h3 className="font-display text-2xl font-semibold text-[#1F1B18]">Cooking Steps</h3>
               <button
                 type="button"
+                aria-expanded={showIngredientsDrawer}
                 onClick={() => setShowIngredientsDrawer((v) => !v)}
                 className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
               >
@@ -743,8 +769,8 @@ export function CookModeView({
                           onClick={() =>
                             setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
                           }
-                          className={`cursor-pointer text-lg leading-relaxed text-[#1F1B18] ${
-                            done ? 'text-[#6B6056] line-through' : ''
+                          className={`cursor-pointer text-lg leading-relaxed ${
+                            done ? 'text-[#6B6056] line-through' : 'text-[#1F1B18]'
                           }`}
                         >
                           {step.text}

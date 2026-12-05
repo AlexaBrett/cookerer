@@ -156,7 +156,7 @@ export function ChatPanel({
                 type="button"
                 onClick={handleClearClick}
                 disabled={isStreaming}
-                className="rounded-md p-1 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+                className="rounded-md p-1 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
                 title="Clear chat history"
                 aria-label="Clear chat history"
               >

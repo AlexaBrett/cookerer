@@ -94,6 +94,10 @@ export function RecipeDetailPage() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const prepAbortRef = useRef<AbortController | null>(null);
+  const activeRecipeIdRef = useRef(id);
+  activeRecipeIdRef.current = id;
+  const viewedVersionIdRef = useRef(viewedVersionId);
+  viewedVersionIdRef.current = viewedVersionId;
 
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
@@ -149,6 +153,7 @@ export function RecipeDetailPage() {
     setViewedVersionId(undefined);
     setError(null);
     setEditingNewVersion(false);
+    setSavingVersion(false);
     setAiDraft(null);
     setDraftingAi(false);
     setGeneratingPrep(false);
@@ -195,6 +200,7 @@ export function RecipeDetailPage() {
 
   const handleActivateVersion = async (versionId: string) => {
     if (!id) return;
+    const targetRecipeId = id;
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
@@ -205,9 +211,11 @@ export function RecipeDetailPage() {
     setEditingNewVersion(false);
     setAiDraft(null);
     try {
-      await api.activateVersion(id, versionId);
+      await api.activateVersion(targetRecipeId, versionId);
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
       await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
     } catch (err) {
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
       setError(err instanceof Error ? err.message : 'Failed to set active version.');
     }
   };
@@ -222,21 +230,28 @@ export function RecipeDetailPage() {
     changeSummary: string;
   }) => {
     if (!id || !detail) return;
+    const targetRecipeId = id;
     setSavingVersion(true);
     try {
-      const created = await api.createVersion(id, {
+      const created = await api.createVersion(targetRecipeId, {
         parent_version_id: aiDraft?.base_version_id ?? detail.active_version.id,
         label,
         change_summary: changeSummary,
         data,
         set_as_current: true,
       });
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
+      chatAbortRef.current?.abort();
+      setIsStreaming(false);
+      setStreamingText('');
       setEditingNewVersion(false);
       setAiDraft(null);
       setShowInlineDiff(true);
       await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
     } finally {
-      setSavingVersion(false);
+      if (activeRecipeIdRef.current === targetRecipeId) {
+        setSavingVersion(false);
+      }
     }
   };
 
@@ -304,14 +319,19 @@ export function RecipeDetailPage() {
 
   const handleSaveMiseEnPlaceTasks = async (tasks: PrepTaskItem[]) => {
     if (!id || !detail || tasks.length === 0) return;
+    const targetRecipeId = id;
     const updatedData: RecipeData = { ...detail.active_version.data, prep_tasks: tasks };
-    const created = await api.createVersion(id, {
+    const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
       label: 'Mise en Place',
       change_summary: 'Added AI-generated Mise en Place prep checklist',
       data: updatedData,
       set_as_current: true,
     });
+    if (activeRecipeIdRef.current !== targetRecipeId) return;
+    chatAbortRef.current?.abort();
+    setIsStreaming(false);
+    setStreamingText('');
     await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
   };
 
@@ -329,7 +349,7 @@ export function RecipeDetailPage() {
     setError(null);
     try {
       const res = await api.generateMiseEnPlace(targetRecipeId, baseVersionId, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
       if (res.prep_tasks.length > 0) {
         const created = await api.createVersion(targetRecipeId, {
           parent_version_id: baseVersionId,
@@ -338,14 +358,17 @@ export function RecipeDetailPage() {
           data: { ...baseData, prep_tasks: res.prep_tasks },
           set_as_current: true,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+        chatAbortRef.current?.abort();
+        setIsStreaming(false);
+        setStreamingText('');
         await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
       } else {
         setError('Ollama did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
         setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
       }
     } finally {
@@ -385,18 +408,25 @@ export function RecipeDetailPage() {
     cooked_at: string | null;
   }) => {
     if (!id) return;
-    await api.createNote(id, payload);
+    const targetRecipeId = id;
+    await api.createNote(targetRecipeId, payload);
+    if (activeRecipeIdRef.current !== targetRecipeId) return;
+    const currentVersionId = viewedVersionIdRef.current;
     await Promise.all([
-      loadRecipe(viewedVersionId),
-      loadChat(viewedVersionId, { preserveMessagesWhileStreaming: true }),
+      loadRecipe(currentVersionId),
+      loadChat(currentVersionId, { preserveMessagesWhileStreaming: true }),
     ]);
   };
 
   const handleDeleteNote = async (noteId: string) => {
+    if (!id) return;
+    const targetRecipeId = id;
     await api.deleteNote(noteId);
+    if (activeRecipeIdRef.current !== targetRecipeId) return;
+    const currentVersionId = viewedVersionIdRef.current;
     await Promise.all([
-      loadRecipe(viewedVersionId),
-      loadChat(viewedVersionId, { preserveMessagesWhileStreaming: true }),
+      loadRecipe(currentVersionId),
+      loadChat(currentVersionId, { preserveMessagesWhileStreaming: true }),
     ]);
   };
 
@@ -569,7 +599,7 @@ export function RecipeDetailPage() {
               aria-label="Select recipe version"
               value={activeVer.id}
               onChange={(e) => handleSelectVersion(e.target.value)}
-              className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#C8553D] shadow-2xs focus:border-[#C8553D] focus:outline-none"
+              className="max-w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#C8553D] shadow-2xs focus:border-[#C8553D] focus:outline-none"
             >
               {detail.versions.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -612,6 +642,7 @@ export function RecipeDetailPage() {
           {activeVer.diff_from_parent && (
             <button
               type="button"
+              aria-expanded={showInlineDiff}
               onClick={() => setShowInlineDiff((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-medium transition ${
                 showInlineDiff
@@ -943,6 +974,7 @@ export function RecipeDetailPage() {
             <div className="rounded-2xl border border-[#E5DDD2] bg-white/70 px-5 py-3">
               <button
                 type="button"
+                aria-expanded={showRawSource}
                 onClick={() => setShowRawSource((v) => !v)}
                 className="text-xs font-semibold text-[#6B6056] hover:text-[#1F1B18]"
               >
