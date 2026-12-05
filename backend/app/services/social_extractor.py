@@ -186,7 +186,9 @@ def _pick_downloaded_audio(tmpdir: Path) -> Path | None:
         (
             p
             for p in tmpdir.iterdir()
-            if p.is_file() and p.name != "cookies.txt" and not p.name.endswith(".part")
+            if p.is_file()
+            and p.name.startswith("audio.")
+            and not p.name.endswith((".part", ".ytdl", ".temp"))
         ),
         key=lambda p: p.stat().st_size,
         reverse=True,
@@ -209,7 +211,15 @@ async def extract_social_recipe_text(
     if not is_social_video_url(cleaned_url):
         raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
 
+    whisper_configured = bool((whisper_base_url or "").strip())
+    if transcribe_mode == "always" and not whisper_configured:
+        raise ValueError(
+            "Audio transcription was requested, but Whisper is not configured. "
+            "Add your Whisper server URL in Settings or switch Audio Transcription to Auto/Off."
+        )
+
     runner = run_cmd or _default_run_ytdlp
+    cleaned_cookies_path = (cookies_path or "").strip() or None
 
     with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
         tmpdir = Path(tmp_str)
@@ -222,16 +232,22 @@ async def extract_social_recipe_text(
         ]
 
         # Copy cookies.txt into per-request temp dir so yt-dlp never mutates or corrupts /data/cookies.txt
-        if cookies_path and Path(cookies_path).is_file():
+        if cleaned_cookies_path and Path(cleaned_cookies_path).is_file():
             temp_cookies = tmpdir / "cookies.txt"
-            await asyncio.to_thread(shutil.copyfile, cookies_path, temp_cookies)
+            try:
+                await asyncio.to_thread(shutil.copyfile, cleaned_cookies_path, temp_cookies)
+            except OSError as exc:
+                raise ValueError(
+                    f"Could not read cookies file at {cleaned_cookies_path} ({type(exc).__name__}). "
+                    "Check file permissions on the mounted cookies.txt."
+                ) from exc
             common_args.extend(["--cookies", str(temp_cookies)])
 
         # Tier 1: Fetch metadata & caption without downloading media
         meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
         rc, stdout, stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
         if rc != 0 or not stdout.strip():
-            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
+            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cleaned_cookies_path))
 
         try:
             info = json.loads(stdout)
@@ -253,13 +269,6 @@ async def extract_social_recipe_text(
             and math.isfinite(duration_raw)
         ):
             duration = float(duration_raw)
-
-        whisper_configured = bool((whisper_base_url or "").strip())
-        if transcribe_mode == "always" and not whisper_configured:
-            raise ValueError(
-                "Audio transcription was requested, but Whisper is not configured. "
-                "Add your Whisper server URL in Settings or switch Audio Transcription to Auto/Off."
-            )
 
         caption_has_recipe = caption_looks_like_recipe(caption)
         should_transcribe = False
@@ -307,7 +316,7 @@ async def extract_social_recipe_text(
 
                 if audio_file is None:
                     transcription_error = _friendly_ytdlp_error(
-                        dl_stderr, dl_stdout, cookies_path=cookies_path
+                        dl_stderr, dl_stdout, cookies_path=cleaned_cookies_path
                     )
                 elif audio_file.stat().st_size > MAX_AUDIO_BYTES:
                     transcription_error = "Downloaded audio exceeds the 25 MB limit."
@@ -329,7 +338,8 @@ async def extract_social_recipe_text(
                         raise whisper_exc
                     raise ValueError(transcription_error)
 
-    if len(caption) < 40 and not transcript:
+    stripped_caption = re.sub(r"\s+", " ", re.sub(r"#\S+", " ", caption)).strip()
+    if len(stripped_caption) < 40 and not transcript:
         if not whisper_configured:
             raise ValueError(
                 "This Reel's caption doesn't contain enough recipe text. "

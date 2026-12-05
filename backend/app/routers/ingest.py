@@ -115,8 +115,6 @@ async def parse_recipe(payload: IngestParseRequest):
         else:
             try:
                 raw_text, jsonld_node = await scraper.fetch_url_content(url)
-            except whisper_client.WhisperError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     elif url:

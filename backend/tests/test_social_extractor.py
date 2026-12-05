@@ -123,14 +123,21 @@ async def test_extract_social_caption_only_and_never_mode():
     assert res_never.used_whisper is False
     assert res_never.extraction_method == "social_caption"
 
-    # transcribe_mode="always" without Whisper configured raises clear ValueError
+    # transcribe_mode="always" without Whisper configured must fail fast (0 yt-dlp calls)
+    fail_fast_calls: list[list[str]] = []
+
+    async def should_not_be_called(args: list[str], _timeout: float) -> tuple[int, str, str]:
+        fail_fast_calls.append(args)
+        return 0, "{}", ""
+
     with pytest.raises(ValueError, match="Whisper is not configured"):
         await social_extractor.extract_social_recipe_text(
             "https://www.instagram.com/reel/C8salad/",
             whisper_base_url="",
             transcribe_mode="always",
-            run_cmd=thin_runner,
+            run_cmd=should_not_be_called,
         )
+    assert fail_fast_calls == []
 
 
 @pytest.mark.asyncio
@@ -194,6 +201,38 @@ async def test_extract_social_thin_caption_copies_cookies_uses_whisper_and_prese
     assert "Spoken Audio Transcript:" in res.text
     assert "1 pound shrimp" in res.text
     assert created_temp_files and not created_temp_files[0].exists()
+
+    # Oversized caption (> MAX_SOCIAL_TEXT_CHARS) must be capped so Whisper transcript is preserved
+    huge_caption = ("Story time before the recipe! " * 650).strip()
+    assert len(huge_caption) > social_extractor.MAX_SOCIAL_TEXT_CHARS
+
+    async def huge_caption_runner(args: list[str], _timeout: float) -> tuple[int, str, str]:
+        if "--skip-download" in args:
+            return (
+                0,
+                json.dumps(
+                    {
+                        "title": "Long Story Reel",
+                        "uploader": "Chef",
+                        "duration": 50,
+                        "description": huge_caption,
+                    }
+                ),
+                "",
+            )
+        out_path = Path(args[args.index("-o") + 1].replace("%(ext)s", "mp3"))
+        out_path.write_bytes(b"FAKE_AUDIO")
+        return 0, "", ""
+
+    res_huge = await social_extractor.extract_social_recipe_text(
+        "https://www.instagram.com/reel/C8huge/",
+        whisper_base_url="http://192.168.1.50:8001",
+        transcribe_mode="always",
+        run_cmd=huge_caption_runner,
+        whisper_transport=httpx.MockTransport(whisper_handler),
+    )
+    assert "1 pound shrimp" in res_huge.text
+    assert len(res_huge.text) <= social_extractor.MAX_SOCIAL_TEXT_CHARS
 
 
 @pytest.mark.asyncio
@@ -400,6 +439,8 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_clear.status_code == 200
             assert r_clear.json()["whisper_base_url"] == ""
             assert client.get("/api/settings").json()["whisper_base_url"] == ""
+            # Testing Whisper without a base_url when disabled returns 422
+            assert client.get("/api/settings/whisper/test").status_code == 422
 
             # Re-enable with a different Whisper URL
             r_put = client.put(
@@ -412,6 +453,22 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_put.status_code == 200
             assert r_put.json()["whisper_base_url"] == "http://192.168.1.50:8001"
             assert r_put.json()["whisper_model"] == "Systran/faster-whisper-medium"
+
+            # Route-level tests for GET /api/settings/whisper/test (200 ok & 502 unreachable)
+            async def ok_check(_url: str):
+                return True, ["Systran/faster-whisper-medium"], None
+
+            monkeypatch.setattr(whisper_client, "check_connection", ok_check)
+            r_wtest = client.get("/api/settings/whisper/test")
+            assert r_wtest.status_code == 200
+            assert r_wtest.json()["reachable"] is True
+            assert r_wtest.json()["models"] == ["Systran/faster-whisper-medium"]
+
+            async def fail_check(_url: str):
+                return False, [], "Connection refused"
+
+            monkeypatch.setattr(whisper_client, "check_connection", fail_check)
+            assert client.get("/api/settings/whisper/test").status_code == 502
 
             # Verify WhisperError surfaces as HTTP 502 from /api/ingest/parse
             async def failing_social_extract(url: str, **kwargs):
