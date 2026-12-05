@@ -23,7 +23,7 @@ def _validate_http_url(v: str | None) -> str | None:
     if not cleaned:
         return None
     parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("URL must use http:// or https:// with a valid host.")
     return cleaned
 
@@ -275,7 +275,7 @@ class NoteCreate(BaseModel):
     version_id: str
     content: str = Field(..., min_length=1, max_length=10000)
     rating: int | None = Field(default=None, ge=1, le=5)
-    cooked_at: str | None = None
+    cooked_at: str | None = Field(default=None, max_length=32)
     target_type: Literal["recipe", "ingredient", "step"] = "recipe"
     target_id: str | None = None
 
@@ -283,6 +283,14 @@ class NoteCreate(BaseModel):
     @classmethod
     def _strip_content(cls, v: Any) -> Any:
         return v.strip() if isinstance(v, str) else v
+
+    @field_validator("cooked_at", mode="before")
+    @classmethod
+    def _normalize_cooked_at(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
 
     @model_validator(mode="after")
     def _validate_target(self) -> NoteCreate:
@@ -298,7 +306,7 @@ class NoteCreate(BaseModel):
 class NoteUpdate(BaseModel):
     content: str | None = Field(default=None, min_length=1, max_length=10000)
     rating: int | None = Field(default=None, ge=1, le=5)
-    cooked_at: str | None = None
+    cooked_at: str | None = Field(default=None, max_length=32)
 
     @field_validator("content", mode="before")
     @classmethod
@@ -306,6 +314,14 @@ class NoteUpdate(BaseModel):
         if v is None:
             return None
         return v.strip() if isinstance(v, str) else v
+
+    @field_validator("cooked_at", mode="before")
+    @classmethod
+    def _normalize_cooked_at(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
 
 
 class VersionSummaryOut(BaseModel):
@@ -496,3 +512,10 @@ class SettingsOut(BaseModel):
 class SettingsUpdate(BaseModel):
     ollama_base_url: str | None = None
     ollama_model: str | None = None
+
+    @field_validator("ollama_base_url", mode="before")
+    @classmethod
+    def _check_ollama_url(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        return _validate_http_url(str(v))

@@ -59,11 +59,12 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
         for idx, step in enumerate(data.steps, start=1):
             id_tag = f"[{step.id}]" if step.id else ""
             timer = (
-                f" ({step.timer_minutes} min)"
+                f"({step.timer_minutes} min)"
                 if step.timer_minutes is not None and step.timer_minutes > 0
                 else ""
             )
-            prefix = f"{id_tag}{timer} " if (id_tag or timer) else ""
+            prefix_parts = [p for p in (id_tag, timer) if p]
+            prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
             lines.append(f"{idx}. {prefix}{step.text}")
 
     return "\n".join(lines)
@@ -181,18 +182,39 @@ def build_recipe_system_prompt(
             (ver.version_number, ver.id == active_version.id, has_diff, len(ver_notes), "\n".join(lines))
         )
 
-    # Reserve active version first, then add newest contiguous history within budget
+    # Reserve active version first, then prioritize its ancestry chain (parent_version_id walk),
+    # followed by remaining newest versions within max_history_chars.
+    idx_by_ver_id = {ver.id: idx for idx, ver in enumerate(sorted_versions)}
     selected_set: set[int] = set()
     used_chars = 0
 
-    for idx, (_, is_active, _, _, block_text) in enumerate(version_blocks):
-        if is_active:
-            selected_set.add(idx)
-            used_chars += len(block_text) + 1
-            break
+    active_idx = idx_by_ver_id.get(active_version.id)
+    if active_idx is not None:
+        selected_set.add(active_idx)
+        used_chars += len(version_blocks[active_idx][4]) + 1
 
+    # Walk active version's parent ancestry chain first (handles viewing older versions & branching)
+    ancestor_indices: list[int] = []
+    seen_anc: set[str] = {active_version.id}
+    cursor_parent_id = active_version.parent_version_id
+    while cursor_parent_id and cursor_parent_id not in seen_anc:
+        seen_anc.add(cursor_parent_id)
+        p_idx = idx_by_ver_id.get(cursor_parent_id)
+        if p_idx is None:
+            break
+        ancestor_indices.append(p_idx)
+        cursor_parent_id = sorted_versions[p_idx].parent_version_id
+
+    for idx in ancestor_indices:
+        block_len = len(version_blocks[idx][4]) + 1
+        if used_chars + block_len > max_history_chars:
+            break
+        selected_set.add(idx)
+        used_chars += block_len
+
+    # Fill any remaining budget with newest non-ancestor versions
     for idx in range(len(version_blocks) - 1, -1, -1):
-        if idx in selected_set:
+        if idx in selected_set or idx in ancestor_indices:
             continue
         block_len = len(version_blocks[idx][4]) + 1
         if used_chars + block_len > max_history_chars:
@@ -234,7 +256,7 @@ Guidelines:
 
     summary = ChatContextSummary(
         active_version_number=active_version.version_number,
-        versions_count=len(sorted_versions),
+        versions_count=len(selected_indices),
         diffs_count=diffs_count,
         notes_count=rendered_notes_count,
     )

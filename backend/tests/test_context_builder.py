@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -101,7 +101,7 @@ def test_context_builder_includes_active_recipe_diffs_and_version_pinned_notes()
     assert '[v2 note, cooked 2026-11-01, rated 5/5]: "Spot on texture! Try basil oil next time."' in prompt
 
 
-def test_context_builder_budget_reserves_active_and_stops_contiguously():
+def test_context_builder_prioritizes_active_ancestry_over_newer_versions():
     v1_data = RecipeData(title="Pasta", steps=[StepItem(id="step_1", text="Boil.")])
     now = datetime.now(timezone.utc)
     recipe = Recipe(id="r1", title="Pasta", source_type="manual", created_at=now, updated_at=now)
@@ -113,7 +113,7 @@ def test_context_builder_budget_reserves_active_and_stops_contiguously():
         parent_version_id=None,
         data_json=v1_data.model_dump(),
         diff_from_parent_json=None,
-        change_summary="tiny",
+        change_summary="Origin v1",
         created_at=now,
     )
     v2 = RecipeVersion(
@@ -124,7 +124,7 @@ def test_context_builder_budget_reserves_active_and_stops_contiguously():
         parent_version_id="v1",
         data_json=v1_data.model_dump(),
         diff_from_parent_json={"ingredients": "not-a-dict"},
-        change_summary="huge " + ("x" * 200),
+        change_summary="Active v2 summary",
         created_at=now,
     )
     v3 = RecipeVersion(
@@ -135,50 +135,67 @@ def test_context_builder_budget_reserves_active_and_stops_contiguously():
         parent_version_id="v2",
         data_json=v1_data.model_dump(),
         diff_from_parent_json=None,
-        change_summary="Final tweak",
+        change_summary="Huge newer v3 " + ("x" * 250),
         created_at=now,
     )
 
-    # Budget fits v3 (active), does NOT fit huge v2 -> should break and omit BOTH v1 and v2
-    prompt, summary = build_recipe_system_prompt(recipe, [v1, v2, v3], [], v3, max_history_chars=140)
-    assert "Final tweak" in prompt
-    assert "Omitted v1, v2" in prompt
-    assert "tiny" not in prompt
+    # Chatting on v2: budget fits v2 + its ancestor v1, omitting huge v3
+    prompt, summary = build_recipe_system_prompt(recipe, [v1, v2, v3], [], v2, max_history_chars=260)
+    assert "Active v2 summary" in prompt
+    assert "Origin v1" in prompt
+    assert "Omitted v3" in prompt
+    assert summary.versions_count == 2
     assert summary.diffs_count == 0
 
 
-def test_sqlite_in_memory_utc_roundtrip_unique_version_and_cascades():
+def test_sqlite_in_memory_utc_roundtrip_parent_set_null_and_cascades():
     eng = make_engine(":memory:")
     init_db(eng)
     Session = sessionmaker(bind=eng, autoflush=False, autocommit=False)
     try:
         with Session() as db:
-            recipe = Recipe(title="Chili", source_type="manual")
+            plus_two = timezone(timedelta(hours=2))
+            explicit_dt = datetime(2026, 10, 12, 14, 30, 0, tzinfo=plus_two)
+
+            recipe = Recipe(title="Chili", source_type="manual", created_at=explicit_dt)
             db.add(recipe)
             db.flush()
 
+            # Flush v1 first so v1.id is populated before linking v2.parent_version_id
             v1 = RecipeVersion(
                 recipe_id=recipe.id,
                 version_number=1,
                 data_json=RecipeData(title="Chili").model_dump(),
             )
+            db.add(v1)
+            db.flush()
+            assert v1.id is not None
+
             v2 = RecipeVersion(
                 recipe_id=recipe.id,
                 version_number=2,
                 parent_version_id=v1.id,
                 data_json=RecipeData(title="Chili v2").model_dump(),
             )
-            db.add_all([v1, v2])
-            db.flush()
+            db.add(v2)
+            db.commit()
 
-            # UTC tzinfo must survive SQLite round-trip
-            loaded = db.get(Recipe, recipe.id)
+            recipe_id, v1_id, v2_id = recipe.id, v1.id, v2.id
+
+            # Expire identity map to force a real SQLite SELECT through UTCDateTime.process_result_value
+            db.expire_all()
+            loaded = db.get(Recipe, recipe_id)
             assert loaded is not None
             assert loaded.created_at.tzinfo == timezone.utc
+            assert loaded.created_at == datetime(2026, 10, 12, 12, 30, 0, tzinfo=timezone.utc)
+
+            loaded_v2 = db.get(RecipeVersion, v2_id)
+            assert loaded_v2 is not None
+            assert loaded_v2.parent_version_id == v1_id
 
             # Duplicate (recipe_id, version_number) rejected by UniqueConstraint
             dup = RecipeVersion(
-                recipe_id=recipe.id,
+                recipe_id=recipe_id,
                 version_number=1,
                 data_json=RecipeData(title="Chili dup").model_dump(),
             )
@@ -187,32 +204,12 @@ def test_sqlite_in_memory_utc_roundtrip_unique_version_and_cascades():
                 db.commit()
             db.rollback()
 
-            # Re-fetch after rollback and test constraints + cascades
-            recipe = Recipe(title="Chili Clean", source_type="manual")
-            db.add(recipe)
-            db.flush()
-            v1 = RecipeVersion(
-                recipe_id=recipe.id,
-                version_number=1,
-                data_json=RecipeData(title="Chili Clean").model_dump(),
-            )
-            v2 = RecipeVersion(
-                recipe_id=recipe.id,
-                version_number=2,
-                parent_version_id=v1.id,
-                data_json=RecipeData(title="Chili Clean v2").model_dump(),
-            )
-            db.add_all([v1, v2])
-            db.flush()
-
-            note_v2 = Note(recipe_id=recipe.id, version_id=v2.id, content="Loaded note on v2", rating=4)
-            note_v1 = Note(recipe_id=recipe.id, version_id=v1.id, content="Note on v1", rating=3)
-            msg = ChatMessage(recipe_id=recipe.id, version_id=v1.id, role="user", content="Tips?")
+            note_v1 = Note(recipe_id=recipe_id, version_id=v1_id, content="Loaded note on v1", rating=4)
+            note_v2 = Note(recipe_id=recipe_id, version_id=v2_id, content="Note on v2", rating=5)
+            msg = ChatMessage(recipe_id=recipe_id, version_id=v1_id, role="user", content="Tips?")
             global_msg = ChatMessage(recipe_id=None, version_id=None, role="user", content="Global hi")
             db.add_all([note_v1, note_v2, msg, global_msg])
             db.commit()
-
-            recipe_id, v1_id, v2_id = recipe.id, v1.id, v2.id
             note_v1_id, note_v2_id = note_v1.id, note_v2.id
             msg_id, global_msg_id = msg.id, global_msg.id
 
@@ -223,21 +220,26 @@ def test_sqlite_in_memory_utc_roundtrip_unique_version_and_cascades():
                 db.commit()
             db.rollback()
 
-            # Deleting a RecipeVersion with loaded notes must cascade cleanly (no NOT NULL error)
-            v2_loaded = db.get(RecipeVersion, v2_id)
-            assert v2_loaded is not None
-            assert len(v2_loaded.notes) == 1
-            db.delete(v2_loaded)
+            # Deleting parent v1 with loaded notes cascades note_v1 AND sets v2.parent_version_id & msg.version_id to NULL
+            v1_loaded = db.get(RecipeVersion, v1_id)
+            assert v1_loaded is not None
+            assert len(v1_loaded.notes) == 1
+            db.delete(v1_loaded)
             db.commit()
-            assert db.get(Note, note_v2_id) is None
+            db.expire_all()
+            assert db.get(Note, note_v1_id) is None
+            v2_after = db.get(RecipeVersion, v2_id)
+            assert v2_after is not None and v2_after.parent_version_id is None
+            msg_after = db.get(ChatMessage, msg_id)
+            assert msg_after is not None and msg_after.version_id is None
 
-            # Deleting the Recipe cascades remaining versions, notes, and recipe chat
+            # Deleting the Recipe cascades remaining version, notes, and recipe chat (leaving global chat intact)
             rec_loaded = db.get(Recipe, recipe_id)
             assert rec_loaded is not None
             db.delete(rec_loaded)
             db.commit()
-            assert db.get(RecipeVersion, v1_id) is None
-            assert db.get(Note, note_v1_id) is None
+            assert db.get(RecipeVersion, v2_id) is None
+            assert db.get(Note, note_v2_id) is None
             assert db.get(ChatMessage, msg_id) is None
             assert db.get(ChatMessage, global_msg_id) is not None
 

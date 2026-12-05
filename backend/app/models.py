@@ -91,6 +91,7 @@ class RecipeVersion(Base):
     __tablename__ = "recipe_versions"
     __table_args__ = (
         UniqueConstraint("recipe_id", "version_number", name="uq_recipe_version_number"),
+        CheckConstraint("version_number >= 1", name="ck_recipe_version_number_positive"),
         CheckConstraint(
             "parent_version_id IS NULL OR parent_version_id != id",
             name="ck_recipe_version_no_self_parent",
@@ -127,6 +128,14 @@ class Note(Base):
     __tablename__ = "notes"
     __table_args__ = (
         CheckConstraint("rating IS NULL OR (rating >= 1 AND rating <= 5)", name="ck_note_rating"),
+        CheckConstraint(
+            "target_type IN ('recipe', 'ingredient', 'step')",
+            name="ck_note_target_type",
+        ),
+        CheckConstraint(
+            "(target_type = 'recipe' AND target_id IS NULL) OR (target_type != 'recipe' AND target_id IS NOT NULL)",
+            name="ck_note_target_id_match",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -161,7 +170,7 @@ class ChatMessage(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     # Nullable so cookbook-wide global chat can reuse this table in future without migration
     recipe_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("recipes.id", ondelete="CASCADE"), nullable=True, index=True
+        String(36), ForeignKey("recipes.id", ondelete="CASCADE"), nullable=True
     )
     version_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("recipe_versions.id", ondelete="SET NULL"), nullable=True, index=True

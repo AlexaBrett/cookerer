@@ -144,7 +144,7 @@ def _match_by_text_similarity(
         for a_idx, a_item in enumerate(after_list):
             if a_idx in used_after:
                 continue
-            ratio = difflib.SequenceMatcher(a=b_norm, b=_norm(get_text(a_item))).ratio()
+            ratio = difflib.SequenceMatcher(a=b_norm, b=_norm(get_text(a_item)), autojunk=False).ratio()
             if ratio >= threshold:
                 # Prefer highest similarity, then closest index position
                 candidates.append((ratio, -abs(b_idx - a_idx), b_idx, a_idx))
@@ -412,14 +412,18 @@ def format_diff_for_llm(
     for p in diff.prep_tasks.removed:
         lines.append(f"  - Prep task removed: {p.text}")
     for mod in diff.prep_tasks.modified:
-        if mod.before.text != mod.after.text:
-            lines.append(f'  ~ Prep task modified: "{mod.before.text}" -> "{mod.after.text}"')
-        elif mod.ingredient_ids_changed:
-            lines.append(
-                f'  ~ Prep task links updated ("{mod.after.text}"): '
-                f"+{mod.ingredient_ids_changed.get('added', [])} "
-                f"-{mod.ingredient_ids_changed.get('removed', [])}"
+        link_suffix = ""
+        if mod.ingredient_ids_changed:
+            link_suffix = (
+                f" [links: +{mod.ingredient_ids_changed.get('added', [])}"
+                f" -{mod.ingredient_ids_changed.get('removed', [])}]"
             )
+        if mod.before.text != mod.after.text:
+            lines.append(
+                f'  ~ Prep task modified{link_suffix}: "{mod.before.text}" -> "{mod.after.text}"'
+            )
+        elif link_suffix:
+            lines.append(f'  ~ Prep task links updated ("{mod.after.text}"){link_suffix}')
     if diff.prep_tasks.reordered:
         lines.append("  ~ Prep tasks reordered")
 
@@ -435,7 +439,12 @@ def format_diff_for_llm(
                 f" [timer: {_fmt_timer(mod.timer_changed['before'])}"
                 f" -> {_fmt_timer(mod.timer_changed['after'])}]"
             )
-        lines.append(f'  ~ Step {step_num} modified{extra}: "{mod.before.text}" -> "{mod.after.text}"')
+        if mod.before.text != mod.after.text:
+            lines.append(
+                f'  ~ Step {step_num} modified{extra}: "{mod.before.text}" -> "{mod.after.text}"'
+            )
+        elif extra:
+            lines.append(f'  ~ Step {step_num} timer modified{extra}: "{mod.after.text}"')
     if diff.steps.reordered:
         lines.append("  ~ Steps reordered")
 

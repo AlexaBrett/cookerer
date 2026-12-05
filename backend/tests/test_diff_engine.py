@@ -249,6 +249,35 @@ def test_pydantic_handles_llm_edge_inputs_and_validates_urls():
         NoteCreate(version_id="v1", content="Good", target_type="ingredient", target_id=None)
 
 
+def test_long_step_similarity_not_broken_by_autojunk_and_prep_links_included():
+    long_base = (
+        "Heat two tablespoons of neutral oil in a heavy Dutch oven over medium-high heat until shimmering, "
+        "then sear the seasoned beef chuck cubes in two uncrowded batches for 5 minutes per side until deeply "
+        "browned, transfer to a plate, lower the heat to medium, and sweat the diced onions, carrots, and celery "
+        "with a pinch of kosher salt for 20 minutes until golden and fragrant."
+    )
+    long_edited = long_base.replace("5 minutes", "8 minutes").replace("20 minutes", "25 minutes")
+    before = RecipeData(
+        title="Braise",
+        prep_tasks=[PrepTaskItem(id="prep_1", text="Cube beef", ingredient_ids=["ing_1"])],
+        steps=[StepItem(id="", text=long_base)],
+    )
+    after = RecipeData(
+        title="Braise",
+        prep_tasks=[PrepTaskItem(id="prep_1", text="Cube beef and dice mirepoix", ingredient_ids=["ing_1", "ing_2"])],
+        steps=[StepItem(id="", text=long_edited)],
+    )
+
+    diff = compute_recipe_diff(before, after)
+    assert len(diff.steps.added) == 0
+    assert len(diff.steps.removed) == 0
+    assert len(diff.steps.modified) == 1
+
+    formatted = format_diff_for_llm(diff, "v1", "v2")
+    assert "Prep task modified [links:" in formatted
+    assert "ing_2" in formatted
+
+
 def test_ensure_item_ids_preserves_existing_deduplicates_and_prunes_refs():
     data = RecipeData(
         title="Toast",
