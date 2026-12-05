@@ -1,0 +1,73 @@
+# Cookerer
+
+A self-hosted cooking app powered by your local Ollama LLM, packaged as a **single Unraid-friendly Docker container** (Vite + React + TypeScript frontend + Python FastAPI backend + SQLite).
+
+## Features
+
+* **Paste-Anything Recipe Ingestion:** Paste messy Instagram captions, food blog text, or URLs (reads Schema.org JSON-LD or scrapes readable text) and extract clean structured ingredients, steps, timers, and **Mise en Place** prep tasks via Ollama structured outputs.
+* **Versioned Recipes + Structured Diffs:** Every recipe version (`v1`, `v2`, `v3`…) saves a full normalized snapshot **and** computes a structured diff against its parent using stable ingredient/step IDs (with fuzzy fallback matching). Inspect inline word-level diffs or compare *any* two versions.
+* **Version-Pinned Cook Notes:** Attach cooking notes, dates, and 1–5 star ratings to specific recipe versions (`v1`, `v2`). Both you and the LLM see exactly which version each note applies to.
+* **Version-Aware Chef Chat:** Real-time streaming chat with your local Ollama model that automatically reads the active recipe, its version diff history, and all version-pinned notes.
+* **AI Draft `v(N+1)`:** One-click button in Notes or Chat to ask Ollama to propose an improved next version and preview the exact diff before saving.
+* **Cook Mode & Mise en Place:** Two-stage kitchen mode with Screen Wake Lock — check off chopping/measuring/preheating tasks in **Mise en Place** first, then switch to large-type **Cook** steps with built-in countdown timers.
+
+---
+
+## Deploying on Unraid
+
+Build the image (on your machine or directly on Unraid):
+
+```bash
+docker build -t cookerer:latest .
+```
+
+### Option A: Unraid Docker Compose Manager
+Use `docker-compose.yml` and update the volume & Ollama URL:
+
+```yaml
+services:
+  cookerer:
+    image: cookerer:latest
+    container_name: cookerer
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - /mnt/user/appdata/cookerer:/data
+    environment:
+      - DATABASE_PATH=/data/cookerer.db
+      - OLLAMA_BASE_URL=http://192.168.1.x:11434
+      - OLLAMA_MODEL=qwen4:32b
+```
+
+### Option B: Unraid Native Docker UI ("Add Container")
+* **Repository:** `cookerer:latest`
+* **Port:** Container `8000` → Host `8000`
+* **Path:** Container `/data` → Host `/mnt/user/appdata/cookerer`
+* **Variable:** `OLLAMA_BASE_URL` = `http://<unraid-ip>:11434` (or `http://ollama:11434` if on the same custom Docker bridge network as Ollama)
+* **Variable:** `OLLAMA_MODEL` = `qwen4:32b` (you can also switch models live inside the **Settings** tab!)
+
+---
+
+## Local Development
+
+### Backend (FastAPI)
+```bash
+cd backend
+uv venv .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+Run backend tests:
+```bash
+backend/.venv/bin/pytest -v backend/tests
+```
+
+### Frontend (Vite + React)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:5173` (Vite proxies `/api` to `http://127.0.0.1:8000`).
