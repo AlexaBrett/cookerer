@@ -9,7 +9,7 @@
 **/*.db-shm
 **/*.db-wal
 **/.DS_Store
-.env
+**/.env
 **/.env.*
 backend/tests
 .git

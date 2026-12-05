@@ -28,7 +28,8 @@ COPY backend/pyproject.toml /app/backend/pyproject.toml
 RUN python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('/app/backend/pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', 'setuptools>=68', *deps])"
 
 COPY backend/app /app/backend/app
-RUN pip install --no-cache-dir --no-deps --no-build-isolation /app/backend
+RUN pip install --no-cache-dir --no-deps --no-build-isolation /app/backend \
+    && rm -rf /app/backend
 
 COPY --from=frontend-builder /build/frontend/dist /app/static
 COPY docker/entrypoint.sh /app/entrypoint.sh

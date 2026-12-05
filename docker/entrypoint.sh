@@ -3,12 +3,17 @@ set -eu
 
 PUID="${PUID:-99}"
 PGID="${PGID:-100}"
-DATA_DIR="$(dirname "${DATABASE_PATH:-/data/cookerer.db}")"
+DB_PATH="${DATABASE_PATH:-/data/cookerer.db}"
+DATA_DIR="$(dirname "$DB_PATH")"
 
-mkdir -p "$DATA_DIR"
+if [ "$DB_PATH" != ":memory:" ] && [ "$DATA_DIR" != "." ] && [ "$DATA_DIR" != "/" ]; then
+    mkdir -p "$DATA_DIR"
+fi
 
 if [ "$(id -u)" = "0" ]; then
-    chown -R "${PUID}:${PGID}" "$DATA_DIR"
+    if [ "$DB_PATH" != ":memory:" ] && [ "$DATA_DIR" != "." ] && [ "$DATA_DIR" != "/" ]; then
+        chown -R "${PUID}:${PGID}" "$DATA_DIR"
+    fi
     exec gosu "${PUID}:${PGID}" "$@"
 fi
 

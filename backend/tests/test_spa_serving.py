@@ -38,6 +38,11 @@ def test_spa_static_serving_fallback_and_security(tmp_path, monkeypatch):
             assert "Cookerer" in r_root.text
             assert r_root.headers.get("cache-control") == "no-cache"
 
+            # Direct /index.html also sets no-cache
+            r_index = client.get("/index.html")
+            assert r_index.status_code == 200
+            assert r_index.headers.get("cache-control") == "no-cache"
+
             # Static asset & root static file resolve directly
             r_asset = client.get("/assets/app.js")
             assert r_asset.status_code == 200
