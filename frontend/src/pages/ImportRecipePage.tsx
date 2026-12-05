@@ -18,9 +18,9 @@ const EMPTY_RECIPE: RecipeData = {
 };
 
 function extractFirstHttpUrl(raw: string): string | null {
-  const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i);
+  const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`[\]']+/i);
   if (!match) return null;
-  const candidate = match[0].replace(/[.,)!?;:]+$/, '');
+  const candidate = match[0].replace(/[.,)!?;:'"]+$/, '');
   try {
     const parsed = new URL(candidate);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
@@ -32,15 +32,27 @@ function extractFirstHttpUrl(raw: string): string | null {
 function isSocialVideoUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
     const path = parsed.pathname.toLowerCase();
-    if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
-      return ['/reel/', '/reels/', '/p/', '/tv/', '/share/reel/', '/share/p/'].some((p) =>
-        path.startsWith(p)
-      );
+    if (host === 'instagram.com' || host === 'www.instagram.com' || host === 'm.instagram.com') {
+      if (['/reel/', '/reels/', '/p/', '/tv/', '/share/'].some((p) => path.startsWith(p))) {
+        return true;
+      }
+      return /^\/[a-z0-9._]{1,64}\/(?:reel|reels|p|tv)\//i.test(path);
     }
-    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) return true;
-    if ((host === 'youtube.com' || host.endsWith('.youtube.com')) && path.startsWith('/shorts/')) {
+    if (
+      host === 'tiktok.com' ||
+      host === 'www.tiktok.com' ||
+      host === 'm.tiktok.com' ||
+      host === 'vm.tiktok.com' ||
+      host === 'vt.tiktok.com'
+    ) {
+      return true;
+    }
+    if (
+      (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') &&
+      path.startsWith('/shorts/')
+    ) {
       return true;
     }
     return false;
@@ -61,11 +73,15 @@ export function ImportRecipePage() {
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
   const parseAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
     };
   }, []);
 
@@ -111,7 +127,7 @@ export function ImportRecipePage() {
           setParseError(err instanceof Error ? err.message : 'Failed to parse recipe.');
         }
       } finally {
-        if (parseAbortRef.current === controller) {
+        if (mountedRef.current && parseAbortRef.current === controller) {
           setParsing(false);
           setPendingAutoUrl(null);
         }
@@ -133,11 +149,15 @@ export function ImportRecipePage() {
     if (sharedUrl) {
       setMode('url');
       setScrapeUrl(sharedUrl);
+      setTranscribeMode('auto');
       setParsedDraft(null);
       setParseError(null);
       setPendingAutoUrl(sharedUrl);
     } else {
-      const combinedText = [titleParam, textParam].filter(Boolean).join('\n\n');
+      // Allow plain-text shares arriving in ?text= (or ?url= without a URI scheme)
+      const safeFallbackUrlText =
+        urlParam && !/^[a-z][a-z0-9+.-]*:/i.test(urlParam) ? urlParam : '';
+      const combinedText = [titleParam, textParam, safeFallbackUrlText].filter(Boolean).join('\n\n');
       if (combinedText) {
         setMode('paste');
         setRawText(combinedText);
@@ -294,11 +314,18 @@ export function ImportRecipePage() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]">
+                <span
+                  id="reel-audio-transcription-label"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]"
+                >
                   <Mic className="h-3.5 w-3.5 text-[#C8553D]" />
                   Reel Audio Transcription
                 </span>
-                <div className="flex items-center gap-1">
+                <div
+                  role="group"
+                  aria-labelledby="reel-audio-transcription-label"
+                  className="flex items-center gap-1"
+                >
                   {(
                     [
                       { id: 'auto', label: 'Auto' },
@@ -326,7 +353,10 @@ export function ImportRecipePage() {
           )}
 
           {parseError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+            >
               {parseError}
             </div>
           )}
@@ -336,7 +366,9 @@ export function ImportRecipePage() {
               type="button"
               onClick={() => {
                 parseAbortRef.current?.abort();
+                setPendingAutoUrl(null);
                 setParsing(false);
+                setParseError(null);
                 setMode('manual');
               }}
               className="text-xs font-medium text-[#6B6056] underline hover:text-[#1F1B18]"
@@ -380,7 +412,7 @@ export function ImportRecipePage() {
                 onClick={() => setParsedDraft(null)}
                 className="font-semibold underline hover:text-[#1F1B18]"
               >
-                Re-paste
+                {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
               </button>
             </div>
           )}

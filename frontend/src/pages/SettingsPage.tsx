@@ -38,6 +38,7 @@ export function SettingsPage() {
   const whisperAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const shortcutInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -78,7 +79,7 @@ export function SettingsPage() {
         msg: err instanceof Error ? err.message : 'Could not connect to Ollama.',
       });
     } finally {
-      if (testAbortRef.current === controller) {
+      if (mountedRef.current && testAbortRef.current === controller) {
         setTesting(false);
       }
     }
@@ -86,12 +87,13 @@ export function SettingsPage() {
 
   const testWhisperConnection = useCallback(async (urlToTest: string) => {
     const cleaned = urlToTest.trim();
+    whisperAbortRef.current?.abort();
     if (!cleaned) {
+      setWhisperTesting(false);
       setWhisperStatus(null);
       setWhisperModels([]);
       return;
     }
-    whisperAbortRef.current?.abort();
     const controller = new AbortController();
     whisperAbortRef.current = controller;
 
@@ -99,7 +101,7 @@ export function SettingsPage() {
     setWhisperStatus(null);
     try {
       const res = await api.testWhisper(cleaned, controller.signal);
-      if (controller.signal.aborted) return;
+      if (!mountedRef.current || controller.signal.aborted) return;
       setWhisperModels(res.models);
       setWhisperStatus({
         ok: true,
@@ -110,14 +112,14 @@ export function SettingsPage() {
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (controller.signal.aborted) return;
+      if (!mountedRef.current || controller.signal.aborted) return;
       setWhisperModels([]);
       setWhisperStatus({
         ok: false,
         msg: err instanceof Error ? err.message : 'Could not connect to Whisper server.',
       });
     } finally {
-      if (whisperAbortRef.current === controller) {
+      if (mountedRef.current && whisperAbortRef.current === controller) {
         setWhisperTesting(false);
       }
     }
@@ -186,6 +188,8 @@ export function SettingsPage() {
         if (updated.whisper_base_url) {
           testWhisperConnection(updated.whisper_base_url);
         } else {
+          whisperAbortRef.current?.abort();
+          setWhisperTesting(false);
           setWhisperStatus(null);
           setWhisperModels([]);
         }
@@ -207,21 +211,37 @@ export function SettingsPage() {
     }
   };
 
-  const shortcutUrlTemplate = `${window.location.origin}/import?url=`;
+  const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
 
   const handleCopyShortcutUrl = async () => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(shortcutUrlTemplate);
-      setCopiedShortcut(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shortcutUrlTemplate);
+        copied = true;
       }
-      copyTimerRef.current = window.setTimeout(() => {
-        if (mountedRef.current) setCopiedShortcut(false);
-      }, 2500);
     } catch {
-      // Clipboard may be unavailable on non-HTTPS origins; input remains selectable
+      copied = false;
     }
+
+    if (!copied && shortcutInputRef.current) {
+      try {
+        shortcutInputRef.current.focus();
+        shortcutInputRef.current.select();
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (!mountedRef.current || !copied) return;
+    setCopiedShortcut(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setCopiedShortcut(false);
+    }, 2500);
   };
 
   return (
@@ -244,7 +264,10 @@ export function SettingsPage() {
         </div>
 
         {saveError && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+          >
             {saveError}
           </div>
         )}
@@ -286,6 +309,8 @@ export function SettingsPage() {
 
         {testStatus && (
           <div
+            role="status"
+            aria-live="polite"
             className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
               testStatus.ok
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
@@ -400,6 +425,8 @@ export function SettingsPage() {
 
           {whisperStatus && (
             <div
+              role="status"
+              aria-live="polite"
               className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                 whisperStatus.ok
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
@@ -436,7 +463,7 @@ export function SettingsPage() {
                     {m}
                   </option>
                 ))}
-                {!whisperModels.includes(whisperModel) && (
+                {!whisperModels.includes(whisperModel) && whisperModel.trim() && (
                   <option value="__custom__">Custom: {whisperModel}</option>
                 )}
               </select>
@@ -454,7 +481,9 @@ export function SettingsPage() {
 
         <div className="flex items-center justify-between pt-2">
           {savedToast ? (
-            <span className="text-xs font-semibold text-emerald-700">Settings saved!</span>
+            <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">
+              Settings saved!
+            </span>
           ) : (
             <span />
           )}
@@ -492,6 +521,7 @@ export function SettingsPage() {
           </ol>
           <div className="flex items-center gap-2 pt-1">
             <input
+              ref={shortcutInputRef}
               type="text"
               readOnly
               aria-label="Cookerer iOS Shortcut URL template"
