@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
                 app.mount("/assets", StaticFiles(directory=str(assets_path)), name="assets")
 
             @app.get("/{full_path:path}")
-            async def serve_spa(full_path: str):
+            def serve_spa(full_path: str):
                 rel = full_path.lstrip("/")
                 # Never mask unmatched /api/* (or //api/*) routes as 200 HTML
                 if rel == "api" or rel.startswith("api/"):
@@ -60,15 +60,13 @@ def create_app() -> FastAPI:
                 if rel and "\x00" not in rel:
                     try:
                         candidate = (static_root / rel).resolve()
-                    except ValueError:
-                        candidate = None
-                    if (
-                        candidate is not None
-                        and candidate.is_relative_to(static_root)
-                        and candidate.is_file()
-                    ):
-                        headers = {"Cache-Control": "no-cache"} if candidate == index_file else None
-                        return FileResponse(str(candidate), headers=headers)
+                        if candidate.is_relative_to(static_root) and candidate.is_file():
+                            headers = (
+                                {"Cache-Control": "no-cache"} if candidate == index_file else None
+                            )
+                            return FileResponse(str(candidate), headers=headers)
+                    except (ValueError, OSError):
+                        pass
 
                 return FileResponse(
                     str(index_file),

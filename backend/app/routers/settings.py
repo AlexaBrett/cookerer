@@ -93,8 +93,10 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
 @router.get("/settings/models")
 async def list_ollama_models(base_url: str | None = None):
-    effective_url, _ = await asyncio.to_thread(_read_effective_config)
-    raw_target = base_url if base_url is not None else effective_url
+    if base_url is not None:
+        raw_target = base_url
+    else:
+        raw_target, _ = await asyncio.to_thread(_read_effective_config)
     try:
         target_url = ollama_client.validate_ollama_base_url(raw_target)
     except ValueError as exc:

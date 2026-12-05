@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import socket
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
@@ -308,10 +310,13 @@ def test_streaming_chat_error_handling_and_draft_version(client: TestClient, mon
 def test_settings_validation_and_liveness(client: TestClient):
     assert client.get("/api/health/live").json() == {"status": "ok"}
 
-    # Invalid scheme, invalid port, and cloud metadata link-local IP rejected
+    # Invalid scheme, invalid port, malformed origin chars, and cloud metadata IP rejected
     assert client.put("/api/settings", json={"ollama_base_url": "ftp://bad-host"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:99999"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:abc"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:11434?"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:11434#"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://@192.168.1.50:11434"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://169.254.169.254"}).status_code == 422
 
     r_put = client.put(
@@ -368,9 +373,105 @@ def test_spa_security_blocks_path_traversal_and_unknown_api(tmp_path, monkeypatc
             r_double_slash_api = tc.get("http://testserver//api/does-not-exist")
             assert r_double_slash_api.status_code == 404
 
-            # Null byte in path must not crash with 500
+            # Null byte and ENAMETOOLONG (>255 byte segment) must not crash with 500
             r_null = tc.get("/foo%00bar")
             assert r_null.status_code == 200
             assert "Cookerer" in r_null.text
+
+            r_long = tc.get("/" + ("a" * 300))
+            assert r_long.status_code == 200
+            assert "Cookerer" in r_long.text
     finally:
         test_engine.dispose()
+
+
+async def test_scraper_transport_sni_is_str_and_ipv4_fallback(monkeypatch):
+    captured_requests: list[httpx.Request] = []
+
+    def fake_getaddrinfo(_host, _port, **_kwargs):
+        # Return both IPv6 and IPv4 public addresses
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:2800:220:1:248:1893:25c8:1946", 443, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    html_page = (
+        '<html><head><script type="application/ld+json; charset=utf-8">'
+        '{"@type": "https://schema.org/Recipe", "name": "Test Soup", '
+        '"recipeIngredient": ["1 cup broth"], "recipeInstructions": "Boil."}'
+        "</script></head><body></body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        # Verify sni_hostname is an ASCII str (never bytes)
+        sni = request.extensions.get("sni_hostname")
+        assert isinstance(sni, str)
+        assert sni == "recipes.example.com"
+        assert request.headers.get("host") == "recipes.example.com"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=html_page)
+
+    text, node = await scraper.fetch_url_content(
+        "https://recipes.example.com/soup",
+        transport=httpx.MockTransport(handler),
+    )
+    assert node is not None
+    assert node["name"] == "Test Soup"
+    assert "Test Soup" in text
+    assert len(captured_requests) == 1
+    assert captured_requests[0].url.host == "93.184.216.34"
+
+
+async def test_ollama_chat_stream_error_and_truncation_transport():
+    # Mid-stream {"error": ...} raises OllamaError
+    def error_handler(_req: httpx.Request) -> httpx.Response:
+        body = (
+            json.dumps({"message": {"content": "Partial "}, "done": False}) + "\n"
+            + json.dumps({"error": "model out of memory"}) + "\n"
+        )
+        return httpx.Response(200, text=body)
+
+    with pytest.raises(ollama_client.OllamaError, match="out of memory"):
+        async for _ in ollama_client.chat_stream(
+            "http://192.168.1.50:11434",
+            "qwen4:32b",
+            [{"role": "user", "content": "hi"}],
+            transport=httpx.MockTransport(error_handler),
+        ):
+            pass
+
+    # Stream ending without done:true raises OllamaError even if tokens were yielded
+    def truncated_handler(_req: httpx.Request) -> httpx.Response:
+        body = json.dumps({"message": {"content": "Half sentence"}, "done": False}) + "\n"
+        return httpx.Response(200, text=body)
+
+    with pytest.raises(ollama_client.OllamaError, match="terminated unexpectedly"):
+        async for _ in ollama_client.chat_stream(
+            "http://192.168.1.50:11434",
+            "qwen4:32b",
+            [{"role": "user", "content": "hi"}],
+            transport=httpx.MockTransport(truncated_handler),
+        ):
+            pass
+
+
+def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    recipe_id = created["id"]
+    valid_ing_id = created["active_version"]["data"]["ingredients"][0]["id"]
+
+    async def fake_prep_structured(base_url, model, messages, response_model, temperature=0.2):
+        return response_model(
+            prep_tasks=[
+                PrepTaskItem(text="Mince garlic", ingredient_ids=[valid_ing_id, "ing_unknown"]),
+            ]
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_prep_structured)
+    r = client.post(f"/api/recipes/{recipe_id}/mise-en-place/generate", json={})
+    assert r.status_code == 200
+    tasks = r.json()["prep_tasks"]
+    assert len(tasks) == 1
+    assert tasks[0]["ingredient_ids"] == [valid_ing_id]

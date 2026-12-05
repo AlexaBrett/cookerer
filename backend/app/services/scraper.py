@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from app.schemas import IngredientItem, RecipeData, StepItem, ensure_item_ids
 
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024  # 3 MB cap to prevent memory DoS
+MAX_EXTRACTED_CHARS = 16000
 MAX_REDIRECTS = 5
 _ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 
@@ -48,11 +49,16 @@ def _parse_iso_duration_minutes(raw: Any) -> int | None:
 
 def _is_type(node_type: Any, expected: str) -> bool:
     exp = expected.lower()
-    if isinstance(node_type, str):
-        return node_type.lower() == exp
+
+    def _matches(val: Any) -> bool:
+        if not isinstance(val, str):
+            return False
+        tail = val.strip().lower().rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        return tail == exp
+
     if isinstance(node_type, list):
-        return any(isinstance(t, str) and t.lower() == exp for t in node_type)
-    return False
+        return any(_matches(t) for t in node_type)
+    return _matches(node_type)
 
 
 def _find_recipe_jsonld(data: Any) -> dict | None:
@@ -128,7 +134,9 @@ def jsonld_to_recipe_data(node: dict) -> RecipeData:
     if isinstance(raw_keywords, str):
         tags = [_clean_html_text(k).lower() for k in raw_keywords.split(",") if _clean_html_text(k)]
     elif isinstance(raw_keywords, list):
-        tags = [_clean_html_text(k).lower() for k in raw_keywords if k is not None and _clean_html_text(k)]
+        tags = [
+            _clean_html_text(k).lower() for k in raw_keywords if k is not None and _clean_html_text(k)
+        ]
 
     ingredients = [
         IngredientItem(item=line) for line in _normalize_ingredients_list(node.get("recipeIngredient"))
@@ -168,7 +176,7 @@ def format_jsonld_for_llm(node: dict) -> str:
     steps = _extract_instructions_list(node.get("recipeInstructions"))
     if steps:
         parts.append("\nInstructions:\n" + "\n".join(f"{idx}. {s}" for idx, s in enumerate(steps, 1)))
-    return "\n".join(parts)
+    return "\n".join(parts)[:MAX_EXTRACTED_CHARS]
 
 
 def _is_public_routable_ip(ip_str: str) -> bool:
@@ -186,42 +194,58 @@ def _is_public_routable_ip(ip_str: str) -> bool:
     )
 
 
-async def _resolve_and_pin_public_url(url: str) -> tuple[str, str, str, str]:
-    """Validate URL + resolved IPs and return (original_url, pinned_ip_url, host_header, hostname)."""
+async def _resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
+    """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Please enter a valid http:// or https:// URL.")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise ValueError("URLs with embedded credentials are not allowed.")
 
     hostname = parsed.hostname
+    try:
+        ascii_sni = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid hostname '{hostname}'.") from exc
+
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
     try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, hostname, port, type=socket.SOCK_STREAM)
+        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_sni, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"Could not resolve hostname '{hostname}'.") from exc
 
     if not infos:
         raise ValueError(f"Could not resolve hostname '{hostname}'.")
 
-    validated_ips: list[str] = []
+    ipv4_list: list[str] = []
+    ipv6_list: list[str] = []
+    seen: set[str] = set()
     for info in infos:
         ip_str = info[4][0]
         if not _is_public_routable_ip(ip_str):
             raise ValueError(
                 "URLs pointing to private, loopback, multicast, or internal network addresses are blocked."
             )
-        validated_ips.append(ip_str)
+        if ip_str in seen:
+            continue
+        seen.add(ip_str)
+        if ":" in ip_str:
+            ipv6_list.append(ip_str)
+        else:
+            ipv4_list.append(ip_str)
 
-    # Pin the first validated IP into the connect URL to prevent DNS rebinding TOCTOU
-    pinned_ip = validated_ips[0]
-    pinned_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-    pinned_netloc = f"{pinned_host}:{parsed.port}" if parsed.port else pinned_host
-    pinned_url = urlunparse(
-        (parsed.scheme, pinned_netloc, parsed.path or "/", parsed.params, parsed.query, "")
-    )
-    return url.strip(), pinned_url, parsed.netloc, hostname
+    # Prefer IPv4 first for IPv4-only Docker/Unraid networks, falling back across all validated IPs
+    ordered_ips = ipv4_list + ipv6_list
+    pinned_urls: list[str] = []
+    for ip_str in ordered_ips:
+        pinned_host = f"[{ip_str}]" if ":" in ip_str else ip_str
+        pinned_netloc = f"{pinned_host}:{parsed.port}" if parsed.port else pinned_host
+        pinned_urls.append(
+            urlunparse((parsed.scheme, pinned_netloc, parsed.path or "/", parsed.params, parsed.query, ""))
+        )
+
+    return url.strip(), pinned_urls, parsed.netloc, ascii_sni
 
 
 def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
@@ -235,7 +259,7 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
         if not raw_json.strip():
             continue
         try:
-            parsed_json = json.loads(raw_json)
+            parsed_json = json.loads(raw_json, strict=False)
         except json.JSONDecodeError:
             continue
         recipe_node = _find_recipe_jsonld(parsed_json)
@@ -252,11 +276,15 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
             "Copy and paste the text into the Paste Text tab instead."
         )
 
-    return text[:16000], None
+    return text[:MAX_EXTRACTED_CHARS], None
 
 
-async def fetch_url_content(url: str) -> tuple[str, dict | None]:
-    """Fetch a public recipe URL safely (IP-pinned against DNS rebinding, size-capped) and parse it."""
+async def fetch_url_content(
+    url: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, dict | None]:
+    """Fetch a public recipe URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
     current_url = url.strip()
 
     base_headers = {
@@ -269,49 +297,75 @@ async def fetch_url_content(url: str) -> tuple[str, dict | None]:
     }
 
     html_doc = ""
+    client_kwargs: dict[str, Any] = {
+        "follow_redirects": False,
+        "trust_env": False,
+        "timeout": httpx.Timeout(15.0),
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+    else:
+        # Disable keep-alive pooling so redirect hops sharing a CDN IP always negotiate fresh TLS/SNI
+        client_kwargs["limits"] = httpx.Limits(max_keepalive_connections=0)
+
     try:
-        async with httpx.AsyncClient(
-            follow_redirects=False,
-            trust_env=False,
-            timeout=httpx.Timeout(15.0),
-        ) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             for _ in range(MAX_REDIRECTS + 1):
-                orig_url, pinned_url, host_header, hostname = await _resolve_and_pin_public_url(
+                orig_url, pinned_urls, host_header, ascii_sni = await _resolve_and_pin_public_url(
                     current_url
                 )
                 req_headers = {**base_headers, "Host": host_header}
-                extensions = {"sni_hostname": hostname.encode("ascii", errors="ignore")}
+                # httpcore/anyio requires sni_hostname as an ASCII str (not bytes)
+                extensions = {"sni_hostname": ascii_sni}
 
-                async with client.stream(
-                    "GET", pinned_url, headers=req_headers, extensions=extensions
-                ) as resp:
-                    if resp.status_code in (301, 302, 303, 307, 308):
-                        location = resp.headers.get("location")
-                        if not location:
-                            raise ValueError("Redirect response missing Location header.")
-                        current_url = urljoin(orig_url, location)
+                last_connect_err: Exception | None = None
+                redirect_target: str | None = None
+                fetched_doc: str | None = None
+
+                for pinned_url in pinned_urls:
+                    try:
+                        async with client.stream(
+                            "GET", pinned_url, headers=req_headers, extensions=extensions
+                        ) as resp:
+                            if resp.status_code in (301, 302, 303, 307, 308):
+                                location = resp.headers.get("location")
+                                if not location:
+                                    raise ValueError("Redirect response missing Location header.")
+                                redirect_target = urljoin(orig_url, location)
+                                break
+
+                            resp.raise_for_status()
+                            ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+                            if ctype and ctype not in _ALLOWED_CONTENT_TYPES:
+                                raise ValueError(
+                                    f"Unsupported content type '{ctype}'. Expected an HTML recipe page."
+                                )
+
+                            chunks: list[bytes] = []
+                            total_bytes = 0
+                            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                                total_bytes += len(chunk)
+                                if total_bytes > MAX_RESPONSE_BYTES:
+                                    raise ValueError(
+                                        "Page is too large to scrape (>3 MB). Paste the recipe text instead."
+                                    )
+                                chunks.append(chunk)
+
+                            encoding = resp.encoding or "utf-8"
+                            fetched_doc = b"".join(chunks).decode(encoding, errors="replace")
+                            break
+                    except httpx.ConnectError as exc:
+                        last_connect_err = exc
                         continue
 
-                    resp.raise_for_status()
-                    ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
-                    if ctype and ctype not in _ALLOWED_CONTENT_TYPES:
-                        raise ValueError(
-                            f"Unsupported content type '{ctype}'. Expected an HTML recipe page."
-                        )
-
-                    chunks: list[bytes] = []
-                    total_bytes = 0
-                    async for chunk in resp.aiter_bytes():
-                        total_bytes += len(chunk)
-                        if total_bytes > MAX_RESPONSE_BYTES:
-                            raise ValueError(
-                                "Page is too large to scrape (>3 MB). Paste the recipe text instead."
-                            )
-                        chunks.append(chunk)
-
-                    encoding = resp.encoding or "utf-8"
-                    html_doc = b"".join(chunks).decode(encoding, errors="replace")
+                if redirect_target is not None:
+                    current_url = redirect_target
+                    continue
+                if fetched_doc is not None:
+                    html_doc = fetched_doc
                     break
+                if last_connect_err is not None:
+                    raise last_connect_err
             else:
                 raise ValueError("Too many redirects while fetching URL.")
     except ValueError:

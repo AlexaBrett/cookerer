@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import re
+import socket
 from collections.abc import AsyncIterator
-from typing import TypeVar
+from typing import Any, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -17,35 +19,61 @@ class OllamaError(Exception):
     """Raised when Ollama is unreachable or returns an invalid response."""
 
 
+def _is_blocked_ollama_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local or ip.is_multicast or ip.is_unspecified
+
+
 def validate_ollama_base_url(raw_url: str) -> str:
-    """Validate that an Ollama base URL is a clean http(s) origin without credentials/query/path."""
-    cleaned = (raw_url or "").strip().rstrip("/")
+    """Validate and canonicalize an Ollama base URL as a clean http(s) origin."""
+    cleaned = (raw_url or "").strip()
+    if any(ch in cleaned for ch in ("?", "#", ";", "@")):
+        raise ValueError("Ollama base URL must not contain credentials, query strings, or fragments.")
+
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Ollama base URL must be a valid http:// or https:// URL.")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.params:
-        raise ValueError("Ollama base URL must not contain credentials, query strings, or fragments.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Ollama base URL must not contain credentials.")
     if parsed.path not in ("", "/"):
         raise ValueError("Ollama base URL should be an origin only (e.g. http://192.168.1.50:11434).")
 
-    # Force port validation (raises ValueError on non-numeric or out-of-range ports)
     port = parsed.port
     if port is not None and not (1 <= port <= 65535):
         raise ValueError("Ollama base URL port must be between 1 and 65535.")
 
-    # Block link-local metadata IP literals (e.g. 169.254.169.254) while allowing localhost & LAN IPs
+    hostname = parsed.hostname
     try:
-        ip = ipaddress.ip_address(parsed.hostname)
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-            ip = ip.ipv4_mapped
-        if ip.is_link_local or ip.is_multicast:
-            raise ValueError("Link-local and multicast IP addresses are not allowed for Ollama URL.")
+        if _is_blocked_ollama_ip(hostname):
+            raise ValueError("Link-local, multicast, and unspecified IPs are not allowed for Ollama URL.")
     except ValueError as exc:
         if "not allowed" in str(exc):
             raise
-        # Hostname (not an IP literal) — allowed
 
-    return cleaned
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    port_part = f":{port}" if port is not None else ""
+    return f"{parsed.scheme}://{host_part}{port_part}"
+
+
+async def _ensure_ollama_host_safe(safe_url: str) -> None:
+    """Resolve hostname/alternate IP forms to block link-local/metadata/multicast targets."""
+    parsed = urlparse(safe_url)
+    hostname = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        # Let httpx surface standard connection/DNS errors cleanly (or allow mocked transports)
+        return
+
+    for info in infos:
+        ip_str = info[4][0]
+        if _is_blocked_ollama_ip(ip_str):
+            raise OllamaError(
+                "Ollama host resolves to a blocked link-local, multicast, or unspecified address."
+            )
 
 
 def _extract_json_block(raw: str) -> str:
@@ -56,15 +84,26 @@ def _extract_json_block(raw: str) -> str:
     return text
 
 
-async def list_models(base_url: str) -> list[dict]:
+async def list_models(
+    base_url: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[dict]:
     try:
         safe_url = validate_ollama_base_url(base_url)
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
 
+    if transport is None:
+        await _ensure_ollama_host_safe(safe_url)
+
     url = f"{safe_url}/api/tags"
+    client_kwargs: dict[str, Any] = {"timeout": httpx.Timeout(10.0)}
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             resp = await client.get(url)
             resp.raise_for_status()
             payload = resp.json()
@@ -111,12 +150,17 @@ async def chat_structured(
     messages: list[dict[str, str]],
     response_model: type[T],
     temperature: float = 0.1,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
     """Call Ollama /api/chat with JSON-schema constrained structured output."""
     try:
         safe_url = validate_ollama_base_url(base_url)
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
+
+    if transport is None:
+        await _ensure_ollama_host_safe(safe_url)
 
     url = f"{safe_url}/api/chat"
     payload = {
@@ -126,10 +170,14 @@ async def chat_structured(
         "format": response_model.model_json_schema(),
         "options": {"temperature": temperature},
     }
+    client_kwargs: dict[str, Any] = {
+        "timeout": httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
-        ) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -162,12 +210,17 @@ async def chat_stream(
     model: str,
     messages: list[dict[str, str]],
     temperature: float = 0.6,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[str]:
     """Stream tokens from Ollama /api/chat, checking mid-stream errors and clean completion."""
     try:
         safe_url = validate_ollama_base_url(base_url)
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
+
+    if transport is None:
+        await _ensure_ollama_host_safe(safe_url)
 
     url = f"{safe_url}/api/chat"
     payload = {
@@ -178,10 +231,14 @@ async def chat_stream(
     }
     saw_done = False
 
+    client_kwargs: dict[str, Any] = {
+        "timeout": httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
-        ) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             async with client.stream("POST", url, json=payload) as resp:
                 if resp.status_code >= 400:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
