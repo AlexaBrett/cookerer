@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.egg-info
+**/data
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/.DS_Store
+**/.env
+**/.env.*
+backend/tests
+.git
