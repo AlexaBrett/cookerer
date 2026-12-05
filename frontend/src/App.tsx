@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { BookOpen, ChefHat, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
@@ -14,25 +14,29 @@ function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
-  const refreshHealth = useCallback((signal?: AbortSignal) => {
+  const healthAbortRef = useRef<AbortController | null>(null);
+
+  const refreshHealth = useCallback(() => {
+    healthAbortRef.current?.abort();
+    const controller = new AbortController();
+    healthAbortRef.current = controller;
     api
-      .health(signal)
+      .health(controller.signal)
       .then((res) => {
-        if (!signal?.aborted) setHealth(res);
+        if (!controller.signal.aborted) setHealth(res);
       })
       .catch(() => {
-        if (!signal?.aborted) setHealth(null);
+        if (!controller.signal.aborted) setHealth(null);
       });
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    refreshHealth(controller.signal);
+    refreshHealth();
 
     const onRefresh = () => refreshHealth();
     window.addEventListener(HEALTH_REFRESH_EVENT, onRefresh);
     return () => {
-      controller.abort();
+      healthAbortRef.current?.abort();
       window.removeEventListener(HEALTH_REFRESH_EVENT, onRefresh);
     };
   }, [location.pathname, refreshHealth]);

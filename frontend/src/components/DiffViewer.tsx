@@ -234,6 +234,17 @@ export function DiffViewer({
                 className="rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2 text-[#1F1B18]"
               >
                 <TokenLine tokens={mod.tokens} />
+                {mod.ingredient_ids_changed && (
+                  <div className="mt-1 text-[11px] text-amber-900">
+                    Linked ingredients updated
+                    {mod.ingredient_ids_changed.added.length > 0
+                      ? ` (+${mod.ingredient_ids_changed.added.length})`
+                      : ''}
+                    {mod.ingredient_ids_changed.removed.length > 0
+                      ? ` (-${mod.ingredient_ids_changed.removed.length})`
+                      : ''}
+                  </div>
+                )}
               </li>
             ))}
             {diff.prep_tasks.added.map((p) => (

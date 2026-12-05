@@ -86,6 +86,7 @@ export function RecipeDetailPage() {
   const [chatError, setChatError] = useState<string | null>(null);
 
   const loadSeqRef = useRef(0);
+  const chatLoadSeqRef = useRef(0);
   const compareSeqRef = useRef(0);
   const chatAbortRef = useRef<AbortController | null>(null);
 
@@ -112,8 +113,10 @@ export function RecipeDetailPage() {
   const loadChat = useCallback(
     async (targetVersionId?: string) => {
       if (!id) return;
+      const seq = ++chatLoadSeqRef.current;
       try {
         const hist = await api.getChatHistory(id, targetVersionId);
+        if (seq !== chatLoadSeqRef.current) return;
         setChatMessages(hist.messages);
         setContextSummary(hist.context_summary);
       } catch {
@@ -122,6 +125,8 @@ export function RecipeDetailPage() {
     },
     [id]
   );
+
+  const handleCloseCookMode = useCallback(() => setCookModeOpen(false), []);
 
   // Reset transient state & abort any in-flight SSE stream when switching recipes or unmounting
   useEffect(() => {
@@ -133,6 +138,8 @@ export function RecipeDetailPage() {
     setCookModeOpen(false);
     setShowInlineDiff(false);
     setShowRawSource(false);
+    setChatMessages([]);
+    setContextSummary(null);
     setChatError(null);
     setIsStreaming(false);
     setStreamingText('');
@@ -443,7 +450,7 @@ export function RecipeDetailPage() {
           generatingPrep={generatingPrep}
           onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
-          onClose={() => setCookModeOpen(false)}
+          onClose={handleCloseCookMode}
         />
       )}
 
