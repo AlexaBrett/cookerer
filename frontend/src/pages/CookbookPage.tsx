@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed } from 'lucide-react';
 import { api } from '../api/client';
@@ -6,12 +6,10 @@ import type { RecipeListItemOut } from '../types/recipe';
 
 export function CookbookPage() {
   const [recipes, setRecipes] = useState<RecipeListItemOut[]>([]);
-  const [knownTags, setKnownTags] = useState<string[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [selectedTag, setSelectedTag] = useState('');
   const isFirstMount = useRef(true);
 
   useEffect(() => {
@@ -22,26 +20,10 @@ export function CookbookPage() {
     const timer = window.setTimeout(async () => {
       try {
         setFetching(true);
-        const list = await api.listRecipes(query, selectedTag, controller.signal);
+        const list = await api.listRecipes(query, '', controller.signal);
         if (controller.signal.aborted) return;
         setRecipes(list);
         setError(null);
-
-        // Preserve unfiltered tag catalog so active filters never hide tag chips
-        if (!query && !selectedTag) {
-          const counts = new Map<string, number>();
-          for (const r of list) {
-            for (const t of r.tags) {
-              counts.set(t, (counts.get(t) ?? 0) + 1);
-            }
-          }
-          setKnownTags(
-            Array.from(counts.entries())
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 12)
-              .map(([t]) => t)
-          );
-        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : 'Failed to load recipes');
@@ -57,16 +39,9 @@ export function CookbookPage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query, selectedTag]);
+  }, [query]);
 
-  const visibleTags = useMemo(() => {
-    if (selectedTag && !knownTags.includes(selectedTag)) {
-      return [selectedTag, ...knownTags];
-    }
-    return knownTags;
-  }, [knownTags, selectedTag]);
-
-  const hasFilters = Boolean(query.trim() || selectedTag);
+  const hasFilters = Boolean(query.trim());
 
   return (
     <div className="space-y-6">
@@ -89,51 +64,17 @@ export function CookbookPage() {
         </Link>
       </div>
 
-      {/* Search & Tag Filter */}
-      <div className="space-y-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6056]" />
-          <input
-            type="search"
-            aria-label="Search recipes"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by recipe title, ingredient, or tag..."
-            className="w-full rounded-2xl border border-[#E5DDD2] bg-white py-3 pl-10 pr-4 text-sm shadow-2xs focus:border-[#C8553D] focus:outline-none"
-          />
-        </div>
-
-        {(visibleTags.length > 0 || selectedTag) && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={selectedTag === ''}
-              onClick={() => setSelectedTag('')}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                selectedTag === ''
-                  ? 'bg-[#1F1B18] text-white'
-                  : 'border border-[#E5DDD2] bg-white text-[#6B6056] hover:text-[#1F1B18]'
-              }`}
-            >
-              All
-            </button>
-            {visibleTags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                aria-pressed={selectedTag === tag}
-                onClick={() => setSelectedTag((cur) => (cur === tag ? '' : tag))}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  selectedTag === tag
-                    ? 'bg-[#C8553D] text-white'
-                    : 'border border-[#E5DDD2] bg-white text-[#6B6056] hover:border-[#C8553D]/50 hover:text-[#1F1B18]'
-                }`}
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
-        )}
+      {/* Search */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6056]" />
+        <input
+          type="search"
+          aria-label="Search recipes"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by recipe title, ingredient, or tag..."
+          className="w-full rounded-2xl border border-[#E5DDD2] bg-white py-3 pl-10 pr-4 text-sm shadow-2xs focus:border-[#C8553D] focus:outline-none"
+        />
       </div>
 
       {error && (
@@ -162,19 +103,16 @@ export function CookbookPage() {
           </h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-[#6B6056]">
             {hasFilters
-              ? 'No recipes match your current search or tag filter.'
+              ? 'No recipes match your current search.'
               : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your local Ollama model will turn it into v1 with ingredients, steps, and mise en place.'}
           </p>
           {hasFilters ? (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setSelectedTag('');
-              }}
+              onClick={() => setQuery('')}
               className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#1F1B18] hover:bg-[#F2ECE3]"
             >
-              Clear filters
+              Clear search
             </button>
           ) : (
             <Link
