@@ -267,9 +267,9 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
             continue
         try:
             parsed_json = json.loads(raw_json, strict=False)
-        except json.JSONDecodeError:
+            recipe_node = _find_recipe_jsonld(parsed_json)
+        except (json.JSONDecodeError, RecursionError):
             continue
-        recipe_node = _find_recipe_jsonld(parsed_json)
         if recipe_node:
             return format_jsonld_for_llm(recipe_node), recipe_node
 
@@ -359,7 +359,11 @@ async def fetch_url_content(
                                 chunks.append(chunk)
 
                             encoding = resp.encoding or "utf-8"
-                            fetched_doc = b"".join(chunks).decode(encoding, errors="replace")
+                            raw_bytes = b"".join(chunks)
+                            try:
+                                fetched_doc = raw_bytes.decode(encoding, errors="replace")
+                            except LookupError:
+                                fetched_doc = raw_bytes.decode("utf-8", errors="replace")
                             break
                     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                         last_connect_err = exc

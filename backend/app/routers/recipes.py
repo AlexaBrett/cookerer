@@ -17,6 +17,7 @@ from app.schemas import (
     VersionSummaryOut,
     ensure_item_ids,
 )
+from app.services.diff_engine import compute_recipe_diff
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
 
@@ -232,7 +233,7 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
     if "source_url" in fields:
         recipe.source_url = payload.source_url
 
-    # Keep active version's title/description in sync so activate_version never silently reverts PATCH edits
+    # Keep active version's title/description and cached diffs in sync with PATCH edits
     if ("title" in fields or "description" in fields) and recipe.current_version_id:
         active_ver = db.get(RecipeVersion, recipe.current_version_id)
         if active_ver and active_ver.recipe_id == recipe.id:
@@ -242,6 +243,29 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
             if "description" in fields and payload.description is not None:
                 updated_json["description"] = recipe.description
             active_ver.data_json = updated_json
+            updated_data = RecipeData.model_validate(updated_json)
+
+            if active_ver.parent_version_id:
+                parent_ver = db.get(RecipeVersion, active_ver.parent_version_id)
+                if parent_ver and parent_ver.recipe_id == recipe.id:
+                    parent_data = RecipeData.model_validate(parent_ver.data_json)
+                    active_ver.diff_from_parent_json = compute_recipe_diff(
+                        parent_data, updated_data
+                    ).model_dump()
+
+            child_versions = (
+                db.query(RecipeVersion)
+                .filter(
+                    RecipeVersion.recipe_id == recipe.id,
+                    RecipeVersion.parent_version_id == active_ver.id,
+                )
+                .all()
+            )
+            for child in child_versions:
+                child_data = RecipeData.model_validate(child.data_json)
+                child.diff_from_parent_json = compute_recipe_diff(
+                    updated_data, child_data
+                ).model_dump()
 
     recipe.updated_at = utcnow()
     db.commit()

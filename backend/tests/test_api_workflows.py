@@ -320,6 +320,12 @@ def test_settings_validation_and_liveness(client: TestClient):
     assert client.put("/api/settings", json={"ollama_base_url": "http://a..b:11434"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": f"http://{'a' * 70}.example:11434"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://169.254.169.254"}).status_code == 422
+    # IDNA-normalized blocked IPs (ideographic dots / fullwidth digits) & whitespace/backslashes
+    assert client.put("/api/settings", json={"ollama_base_url": "http://169。254。169。254:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://１６９.２５４.１６９.２５４:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://0。0。0。0:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://foo bar:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://foo\\bar:11434"}).status_code == 422
     assert client.get("/api/settings/models", params={"base_url": "http://a..b:11434"}).status_code == 422
 
     r_put = client.put(
@@ -334,16 +340,34 @@ def test_settings_validation_and_liveness(client: TestClient):
 def test_patch_recipe_syncs_active_version_title(client: TestClient):
     created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
     rid = created["id"]
-    vid = created["active_version"]["id"]
+    v1_id = created["active_version"]["id"]
 
     patched = client.patch(f"/api/recipes/{rid}", json={"title": "Renamed Pasta"}).json()
     assert patched["title"] == "Renamed Pasta"
     assert patched["active_version"]["data"]["title"] == "Renamed Pasta"
 
     # Re-activating the same version must NOT revert the PATCHed title
-    client.post(f"/api/recipes/{rid}/versions/{vid}/activate")
+    client.post(f"/api/recipes/{rid}/versions/{v1_id}/activate")
     after = client.get(f"/api/recipes/{rid}").json()
     assert after["title"] == "Renamed Pasta"
+
+    # Create v2 with the same title as v1, then PATCH v2's title and confirm diff_from_parent updates
+    v2_data = dict(after["active_version"]["data"])
+    v2 = client.post(
+        f"/api/recipes/{rid}/versions",
+        json={"parent_version_id": v1_id, "label": "v2 tweak", "data": v2_data, "set_as_current": True},
+    ).json()
+    assert v2["diff_from_parent"]["metadata"] == []
+
+    patched_v2 = client.patch(f"/api/recipes/{rid}", json={"title": "Spicy Renamed Pasta"}).json()
+    meta_fields = [c["field"] for c in patched_v2["active_version"]["diff_from_parent"]["metadata"]]
+    assert "title" in meta_fields
+
+    # Activate v1 and PATCH v1 to match v2's title; child v2's cached diff_from_parent should recompute
+    client.post(f"/api/recipes/{rid}/versions/{v1_id}/activate")
+    client.patch(f"/api/recipes/{rid}", json={"title": "Spicy Renamed Pasta"})
+    v2_after_v1_patch = client.get(f"/api/recipes/{rid}", params={"version_id": v2["id"]}).json()
+    assert v2_after_v1_patch["active_version"]["diff_from_parent"]["metadata"] == []
 
 
 def test_spa_security_blocks_path_traversal_and_unknown_api(tmp_path, monkeypatch):

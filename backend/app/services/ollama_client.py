@@ -29,8 +29,12 @@ def _is_blocked_ollama_ip(ip_str: str) -> bool:
 def validate_ollama_base_url(raw_url: str) -> str:
     """Validate and canonicalize an Ollama base URL as a clean http(s) origin."""
     cleaned = (raw_url or "").strip()
-    if any(ch in cleaned for ch in ("?", "#", ";", "@")):
-        raise ValueError("Ollama base URL must not contain credentials, query strings, or fragments.")
+    if any(ch in cleaned for ch in ("?", "#", ";", "@", "\\")) or any(
+        ch.isspace() or ord(ch) < 32 for ch in cleaned
+    ):
+        raise ValueError(
+            "Ollama base URL must not contain credentials, whitespace, backslashes, query strings, or fragments."
+        )
 
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -61,6 +65,17 @@ def validate_ollama_base_url(raw_url: str) -> str:
             host_part = hostname.encode("idna").decode("ascii")
         except UnicodeError as exc:
             raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
+        # Re-check after IDNA normalization (e.g. fullwidth digits / ideographic dots -> IP literal)
+        try:
+            ipaddress.ip_address(host_part)
+        except ValueError:
+            pass
+        else:
+            if _is_blocked_ollama_ip(host_part):
+                raise ValueError(
+                    "Link-local, multicast, and unspecified IPs are not allowed for Ollama URL."
+                )
+            host_part = f"[{host_part}]" if ":" in host_part else host_part
 
     port_part = f":{port}" if port is not None else ""
     return f"{parsed.scheme}://{host_part}{port_part}"
@@ -199,7 +214,8 @@ async def chat_structured(
         detail = exc.response.text[:300]
         raise OllamaError(f"Ollama returned HTTP {exc.response.status_code}: {detail}") from exc
     except Exception as exc:
-        raise OllamaError(f"Failed calling Ollama at {safe_url}: {exc}") from exc
+        err_detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        raise OllamaError(f"Failed calling Ollama at {safe_url}: {err_detail}") from exc
 
     if not isinstance(data, dict):
         raise OllamaError("Ollama returned a non-object JSON payload.")
@@ -254,7 +270,7 @@ async def chat_stream(
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
             async with client.stream("POST", url, json=payload) as resp:
-                if resp.status_code >= 400:
+                if resp.status_code >= 300:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                     raise OllamaError(f"Ollama returned HTTP {resp.status_code}: {body}")
                 async for line in resp.aiter_lines():
@@ -275,7 +291,8 @@ async def chat_stream(
     except OllamaError:
         raise
     except Exception as exc:
-        raise OllamaError(f"Streaming error from Ollama at {safe_url}: {exc}") from exc
+        err_detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        raise OllamaError(f"Streaming error from Ollama at {safe_url}: {err_detail}") from exc
 
     if not saw_done:
         raise OllamaError("Ollama stream terminated unexpectedly before completion.")
