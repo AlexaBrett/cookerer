@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,7 @@ async def check_connection(
                 health_resp = await client.get(f"{safe_url}/health")
                 if health_resp.is_success:
                     return True, [], None
+                return False, [], f"Whisper server returned HTTP {health_resp.status_code}."
 
             return False, [], f"Whisper server returned HTTP {resp.status_code}."
     except Exception as exc:
@@ -102,7 +104,7 @@ async def transcribe_audio(
     if not audio_path.is_file():
         raise WhisperError("Audio file for transcription was not found.")
 
-    audio_bytes = audio_path.read_bytes()
+    audio_bytes = await asyncio.to_thread(audio_path.read_bytes)
     if not audio_bytes:
         raise WhisperError("Downloaded audio file was empty.")
 

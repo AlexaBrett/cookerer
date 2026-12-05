@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -18,16 +21,29 @@ from app.services import whisper_client
 
 MAX_VIDEO_DURATION_SECONDS = 600  # 10 minutes max for recipe reels/shorts
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB cap
+MAX_CAPTION_CHARS = 8_000
 MAX_SOCIAL_TEXT_CHARS = 16_000
 YTDLP_METADATA_TIMEOUT = 35.0
 YTDLP_DOWNLOAD_TIMEOUT = 90.0
 
 CommandRunner = Callable[[list[str], float], Awaitable[tuple[int, str, str]]]
 
-_RECIPE_MEASUREMENT_RE = re.compile(
-    r"(?:\b\d+(?:[./]\d+)?\s*(?:g|kg|ml|l|oz|lb|lbs|cup|cups|tbsp|tsp|tablespoons?|teaspoons?|cloves?|pinch|slices?|cans?)\b"
-    r"|\b(?:ingredients|directions|instructions|method|recipe|preheat|simmer|saut[eé]|whisk|bake|roast|marinate)\b"
-    r"|\b\d{3}\s*°?\s*[fc]\b)",
+_INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
+_TIKTOK_HOSTS = frozenset(
+    {"tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"}
+)
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
+
+_IG_CREATOR_PATH_RE = re.compile(r"^/[a-z0-9._]{1,64}/(?:reel|reels|p|tv)/", flags=re.IGNORECASE)
+
+_MEASUREMENT_RE = re.compile(
+    r"(?:\b\d+(?:[./]\d+)?|[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])\s*"
+    r"(?:g|kg|ml|l|oz|lb|lbs|cup|cups|tbsp|tsp|tablespoons?|teaspoons?|cloves?|pinch|slices?|cans?|sticks?|bunch(?:es)?)\b"
+    r"|\b\d{3}\s*°?\s*[fc]\b",
+    flags=re.IGNORECASE,
+)
+_CULINARY_CUE_RE = re.compile(
+    r"\b(?:ingredients|directions|instructions|method|preheat|simmer|saut[eé]|whisk|bake|roast|marinate|boil|chop|mince)\b",
     flags=re.IGNORECASE,
 )
 
@@ -43,44 +59,55 @@ class SocialExtractionResult:
     used_whisper: bool
 
 
-def _host_matches(hostname: str, domain: str) -> bool:
-    host = hostname.lower().rstrip(".")
-    return host == domain or host.endswith(f".{domain}")
-
-
 def is_social_video_url(raw_url: str) -> bool:
-    """Return True for supported short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
+    """Return True for allowlisted short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
     cleaned = (raw_url or "").strip()
-    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+    if not cleaned:
         return False
+    if any(ch in cleaned for ch in ("\\", ";")) or any(
+        ch.isspace() or ord(ch) < 32 for ch in cleaned
+    ):
+        return False
+
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
-    if parsed.username is not None or parsed.password is not None:
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        return False
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 80, 443):
         return False
 
     host = parsed.hostname.lower().rstrip(".")
     path = (parsed.path or "").lower()
 
-    if _host_matches(host, "instagram.com"):
-        return any(
-            path.startswith(prefix)
-            for prefix in ("/reel/", "/reels/", "/p/", "/tv/", "/share/reel/", "/share/p/")
-        )
-    if _host_matches(host, "tiktok.com"):
+    if host in _INSTAGRAM_HOSTS:
+        if any(path.startswith(prefix) for prefix in ("/reel/", "/reels/", "/p/", "/tv/", "/share/")):
+            return True
+        return bool(_IG_CREATOR_PATH_RE.match(path))
+    if host in _TIKTOK_HOSTS:
         return True
-    if _host_matches(host, "youtube.com") and path.startswith("/shorts/"):
+    if host in _YOUTUBE_HOSTS and path.startswith("/shorts/"):
         return True
     return False
 
 
 def caption_looks_like_recipe(caption: str) -> bool:
-    """Heuristic check: True when the caption itself likely contains an actual recipe."""
-    cleaned = (caption or "").strip()
-    if len(cleaned) < 180:
+    """Heuristic check: True when non-hashtag caption text likely contains real recipe measurements."""
+    stripped = re.sub(r"#\S+", " ", caption or "")
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    if len(stripped) < 180:
         return False
-    matches = _RECIPE_MEASUREMENT_RE.findall(cleaned)
-    return len(matches) >= 3
+    measurements = _MEASUREMENT_RE.findall(stripped)
+    if len(measurements) >= 3:
+        return True
+    if len(measurements) >= 2 and _CULINARY_CUE_RE.search(stripped):
+        return True
+    return False
 
 
 def _build_ytdlp_command(extra_args: list[str]) -> list[str]:
@@ -90,6 +117,22 @@ def _build_ytdlp_command(extra_args: list[str]) -> list[str]:
     return [sys.executable, "-m", "yt_dlp", *extra_args]
 
 
+async def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        if os.name == "posix" and proc.pid:
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5.0)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str, str]:
     cmd = _build_ytdlp_command(args)
     try:
@@ -97,6 +140,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=(os.name == "posix"),
         )
     except FileNotFoundError as exc:
         raise ValueError(
@@ -106,9 +150,11 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError as exc:
-        proc.kill()
-        await proc.communicate()
+        await _kill_process_group(proc)
         raise ValueError("Timed out while fetching social video metadata/audio.") from exc
+    except BaseException:
+        await _kill_process_group(proc)
+        raise
 
     return (
         proc.returncode if proc.returncode is not None else 1,
@@ -117,22 +163,31 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
     )
 
 
-def _friendly_ytdlp_error(stderr: str) -> str:
-    lower = (stderr or "").lower()
+def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | None = None) -> str:
+    combined = f"{stdout or ''}\n{stderr or ''}"
+    lower = combined.lower()
+    if "larger than max-filesize" in lower or "max-filesize" in lower:
+        return "Video audio exceeds the 25 MB transcription limit. Paste the recipe text instead."
     if "login required" in lower or "rate-limit" in lower or "cookies" in lower:
+        target_cookies = cookies_path or "/data/cookies.txt"
         return (
             "Instagram/TikTok requested authentication or rate-limited this request. "
-            "Mount a cookies.txt file at /data/cookies.txt (see Settings) or paste the caption directly."
+            f"Mount a cookies.txt file at {target_cookies} (see Settings) or paste the caption directly."
         )
     if "no module named yt_dlp" in lower:
         return "yt-dlp is not installed in the backend environment."
-    snippet = (stderr or "").strip().splitlines()[-1] if (stderr or "").strip() else "unknown error"
+    lines = [ln.strip() for ln in (stderr or stdout or "").splitlines() if ln.strip()]
+    snippet = lines[-1] if lines else "unknown error"
     return f"Could not extract social video ({snippet[:200]}). Paste the caption into the Paste Text tab instead."
 
 
 def _pick_downloaded_audio(tmpdir: Path) -> Path | None:
     files = sorted(
-        (p for p in tmpdir.iterdir() if p.is_file() and not p.name.endswith(".part")),
+        (
+            p
+            for p in tmpdir.iterdir()
+            if p.is_file() and p.name != "cookies.txt" and not p.name.endswith(".part")
+        ),
         key=lambda p: p.stat().st_size,
         reverse=True,
     )
@@ -155,61 +210,91 @@ async def extract_social_recipe_text(
         raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
 
     runner = run_cmd or _default_run_ytdlp
-    common_args = ["--no-playlist", "--no-warnings", "--socket-timeout", "15"]
-    if cookies_path and Path(cookies_path).is_file():
-        common_args.extend(["--cookies", cookies_path])
 
-    # Tier 1: Fetch metadata & caption without downloading media
-    meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
-    rc, stdout, stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
-    if rc != 0 or not stdout.strip():
-        raise ValueError(_friendly_ytdlp_error(stderr))
+    with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
+        tmpdir = Path(tmp_str)
+        common_args = [
+            "--ignore-config",
+            "--no-playlist",
+            "--no-warnings",
+            "--socket-timeout",
+            "15",
+        ]
 
-    try:
-        info = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
+        # Copy cookies.txt into per-request temp dir so yt-dlp never mutates or corrupts /data/cookies.txt
+        if cookies_path and Path(cookies_path).is_file():
+            temp_cookies = tmpdir / "cookies.txt"
+            await asyncio.to_thread(shutil.copyfile, cookies_path, temp_cookies)
+            common_args.extend(["--cookies", str(temp_cookies)])
 
-    if not isinstance(info, dict):
-        raise ValueError("yt-dlp returned unexpected metadata format.")
+        # Tier 1: Fetch metadata & caption without downloading media
+        meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
+        rc, stdout, stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
+        if rc != 0 or not stdout.strip():
+            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
 
-    title = str(info.get("title") or "").strip()
-    uploader = str(info.get("uploader") or info.get("channel") or "").strip()
-    caption = str(info.get("description") or "").strip()
-    duration_raw = info.get("duration")
-    duration = float(duration_raw) if isinstance(duration_raw, (int, float)) else None
+        try:
+            info = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
 
-    whisper_configured = bool((whisper_base_url or "").strip())
-    if transcribe_mode == "always" and not whisper_configured:
-        raise ValueError(
-            "Audio transcription was requested, but Whisper is not configured. "
-            "Add your Whisper server URL in Settings or switch Audio Transcription to Auto/Off."
-        )
+        if not isinstance(info, dict):
+            raise ValueError("yt-dlp returned unexpected metadata format.")
 
-    should_transcribe = False
-    if transcribe_mode == "always":
-        should_transcribe = True
-    elif transcribe_mode == "auto" and whisper_configured and not caption_looks_like_recipe(caption):
-        should_transcribe = True
+        title = str(info.get("title") or "").strip()
+        uploader = str(info.get("uploader") or info.get("channel") or "").strip()
+        caption = str(info.get("description") or "").strip()
 
-    transcript = ""
-    transcription_error: str | None = None
+        duration_raw = info.get("duration")
+        duration: float | None = None
+        if (
+            isinstance(duration_raw, (int, float))
+            and not isinstance(duration_raw, bool)
+            and math.isfinite(duration_raw)
+        ):
+            duration = float(duration_raw)
 
-    if should_transcribe:
-        if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
-            transcription_error = (
-                f"Video is too long to transcribe ({int(duration)}s; max {MAX_VIDEO_DURATION_SECONDS}s)."
+        whisper_configured = bool((whisper_base_url or "").strip())
+        if transcribe_mode == "always" and not whisper_configured:
+            raise ValueError(
+                "Audio transcription was requested, but Whisper is not configured. "
+                "Add your Whisper server URL in Settings or switch Audio Transcription to Auto/Off."
             )
-            if transcribe_mode == "always":
-                raise ValueError(transcription_error)
-        else:
-            with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
-                tmpdir = Path(tmp_str)
+
+        caption_has_recipe = caption_looks_like_recipe(caption)
+        should_transcribe = False
+        if transcribe_mode == "always":
+            should_transcribe = True
+        elif transcribe_mode == "auto" and whisper_configured and not caption_has_recipe:
+            should_transcribe = True
+
+        transcript = ""
+        transcription_error: str | None = None
+        whisper_exc: whisper_client.WhisperError | None = None
+
+        if should_transcribe:
+            if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
+                transcription_error = (
+                    f"Video is too long to transcribe ({int(duration)}s; max {MAX_VIDEO_DURATION_SECONDS}s)."
+                )
+            else:
                 out_template = str(tmpdir / "audio.%(ext)s")
+                if shutil.which("ffmpeg"):
+                    format_args = [
+                        "-f",
+                        "bestaudio/best",
+                        "-x",
+                        "--audio-format",
+                        "mp3",
+                        "--audio-quality",
+                        "5",
+                    ]
+                else:
+                    format_args = ["-f", "bestaudio[ext=m4a]/bestaudio/worst"]
+
                 dl_args = [
                     *common_args,
-                    "-f",
-                    "bestaudio[ext=m4a]/bestaudio/worst",
+                    *format_args,
                     "--max-filesize",
                     f"{MAX_AUDIO_BYTES}",
                     "-o",
@@ -217,11 +302,13 @@ async def extract_social_recipe_text(
                     "--",
                     cleaned_url,
                 ]
-                dl_rc, _, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
+                dl_rc, dl_stdout, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
                 audio_file = _pick_downloaded_audio(tmpdir) if dl_rc == 0 else None
 
                 if audio_file is None:
-                    transcription_error = _friendly_ytdlp_error(dl_stderr)
+                    transcription_error = _friendly_ytdlp_error(
+                        dl_stderr, dl_stdout, cookies_path=cookies_path
+                    )
                 elif audio_file.stat().st_size > MAX_AUDIO_BYTES:
                     transcription_error = "Downloaded audio exceeds the 25 MB limit."
                 else:
@@ -233,27 +320,16 @@ async def extract_social_recipe_text(
                             transport=whisper_transport,
                         )
                     except whisper_client.WhisperError as exc:
+                        whisper_exc = exc
                         transcription_error = str(exc)
 
-            if transcription_error and transcribe_mode == "always":
-                raise ValueError(transcription_error)
+            if transcription_error:
+                if transcribe_mode == "always" or not caption_has_recipe:
+                    if whisper_exc is not None:
+                        raise whisper_exc
+                    raise ValueError(transcription_error)
 
-    parts: list[str] = []
-    if title:
-        parts.append(f"Title: {title}")
-    if uploader:
-        parts.append(f"Creator: {uploader}")
-    if caption:
-        parts.append(f"\nCaption:\n{caption}")
-    if transcript:
-        parts.append(f"\nSpoken Audio Transcript:\n{transcript}")
-
-    combined = "\n".join(parts).strip()
     if len(caption) < 40 and not transcript:
-        if transcription_error:
-            raise ValueError(
-                f"Reel caption had little recipe text and audio transcription failed: {transcription_error}"
-            )
         if not whisper_configured:
             raise ValueError(
                 "This Reel's caption doesn't contain enough recipe text. "
@@ -263,6 +339,19 @@ async def extract_social_recipe_text(
         raise ValueError(
             "Could not extract enough recipe text from this Reel. Try pasting the recipe text manually."
         )
+
+    capped_caption = caption[:MAX_CAPTION_CHARS]
+    parts: list[str] = []
+    if title:
+        parts.append(f"Title: {title}")
+    if uploader:
+        parts.append(f"Creator: {uploader}")
+    if capped_caption:
+        parts.append(f"\nCaption:\n{capped_caption}")
+    if transcript:
+        parts.append(f"\nSpoken Audio Transcript:\n{transcript}")
+
+    combined = "\n".join(parts).strip()
 
     if caption and transcript:
         method = "social_caption+whisper"

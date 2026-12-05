@@ -18,7 +18,7 @@ from app.schemas import (
     RecipeData,
     ensure_item_ids,
 )
-from app.services import ollama_client, scraper, social_extractor
+from app.services import ollama_client, scraper, social_extractor, whisper_client
 from app.services.context_builder import format_recipe_markdown
 
 router = APIRouter(tags=["ingest"])
@@ -108,11 +108,15 @@ async def parse_recipe(payload: IngestParseRequest):
                 )
                 raw_text = social_res.text
                 social_method = social_res.extraction_method
+            except whisper_client.WhisperError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         else:
             try:
                 raw_text, jsonld_node = await scraper.fetch_url_content(url)
+            except whisper_client.WhisperError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     elif url:
