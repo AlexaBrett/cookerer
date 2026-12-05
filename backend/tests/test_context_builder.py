@@ -101,7 +101,7 @@ def test_context_builder_includes_active_recipe_diffs_and_version_pinned_notes()
     assert '[v2 note, cooked 2026-11-01, rated 5/5]: "Spot on texture! Try basil oil next time."' in prompt
 
 
-def test_context_builder_respects_budget_and_handles_legacy_diff_json():
+def test_context_builder_budget_reserves_active_and_stops_contiguously():
     v1_data = RecipeData(title="Pasta", steps=[StepItem(id="step_1", text="Boil.")])
     now = datetime.now(timezone.utc)
     recipe = Recipe(id="r1", title="Pasta", source_type="manual", created_at=now, updated_at=now)
@@ -113,7 +113,7 @@ def test_context_builder_respects_budget_and_handles_legacy_diff_json():
         parent_version_id=None,
         data_json=v1_data.model_dump(),
         diff_from_parent_json=None,
-        change_summary="x" * 200,
+        change_summary="tiny",
         created_at=now,
     )
     v2 = RecipeVersion(
@@ -124,13 +124,26 @@ def test_context_builder_respects_budget_and_handles_legacy_diff_json():
         parent_version_id="v1",
         data_json=v1_data.model_dump(),
         diff_from_parent_json={"ingredients": "not-a-dict"},
-        change_summary="Legacy fallback summary",
+        change_summary="huge " + ("x" * 200),
+        created_at=now,
+    )
+    v3 = RecipeVersion(
+        id="v3",
+        recipe_id="r1",
+        version_number=3,
+        label="v3",
+        parent_version_id="v2",
+        data_json=v1_data.model_dump(),
+        diff_from_parent_json=None,
+        change_summary="Final tweak",
         created_at=now,
     )
 
-    prompt, summary = build_recipe_system_prompt(recipe, [v1, v2], [], v2, max_history_chars=120)
-    assert "Legacy fallback summary" in prompt
-    assert "earlier version(s) omitted" in prompt
+    # Budget fits v3 (active), does NOT fit huge v2 -> should break and omit BOTH v1 and v2
+    prompt, summary = build_recipe_system_prompt(recipe, [v1, v2, v3], [], v3, max_history_chars=140)
+    assert "Final tweak" in prompt
+    assert "Omitted v1, v2" in prompt
+    assert "tiny" not in prompt
     assert summary.diffs_count == 0
 
 
@@ -149,15 +162,21 @@ def test_sqlite_in_memory_utc_roundtrip_unique_version_and_cascades():
                 version_number=1,
                 data_json=RecipeData(title="Chili").model_dump(),
             )
-            db.add(v1)
-            db.commit()
+            v2 = RecipeVersion(
+                recipe_id=recipe.id,
+                version_number=2,
+                parent_version_id=v1.id,
+                data_json=RecipeData(title="Chili v2").model_dump(),
+            )
+            db.add_all([v1, v2])
+            db.flush()
 
             # UTC tzinfo must survive SQLite round-trip
             loaded = db.get(Recipe, recipe.id)
             assert loaded is not None
             assert loaded.created_at.tzinfo == timezone.utc
 
-            # Duplicate (recipe_id, version_number) must be rejected by UniqueConstraint
+            # Duplicate (recipe_id, version_number) rejected by UniqueConstraint
             dup = RecipeVersion(
                 recipe_id=recipe.id,
                 version_number=1,
@@ -168,10 +187,59 @@ def test_sqlite_in_memory_utc_roundtrip_unique_version_and_cascades():
                 db.commit()
             db.rollback()
 
-            # Nullable recipe_id works for future global chat, but cannot have a version_id
-            global_msg = ChatMessage(recipe_id=None, version_id=None, role="user", content="Hello")
-            db.add(global_msg)
+            # Re-fetch after rollback and test constraints + cascades
+            recipe = Recipe(title="Chili Clean", source_type="manual")
+            db.add(recipe)
+            db.flush()
+            v1 = RecipeVersion(
+                recipe_id=recipe.id,
+                version_number=1,
+                data_json=RecipeData(title="Chili Clean").model_dump(),
+            )
+            v2 = RecipeVersion(
+                recipe_id=recipe.id,
+                version_number=2,
+                parent_version_id=v1.id,
+                data_json=RecipeData(title="Chili Clean v2").model_dump(),
+            )
+            db.add_all([v1, v2])
+            db.flush()
+
+            note_v2 = Note(recipe_id=recipe.id, version_id=v2.id, content="Loaded note on v2", rating=4)
+            note_v1 = Note(recipe_id=recipe.id, version_id=v1.id, content="Note on v1", rating=3)
+            msg = ChatMessage(recipe_id=recipe.id, version_id=v1.id, role="user", content="Tips?")
+            global_msg = ChatMessage(recipe_id=None, version_id=None, role="user", content="Global hi")
+            db.add_all([note_v1, note_v2, msg, global_msg])
             db.commit()
+
+            recipe_id, v1_id, v2_id = recipe.id, v1.id, v2.id
+            note_v1_id, note_v2_id = note_v1.id, note_v2.id
+            msg_id, global_msg_id = msg.id, global_msg.id
+
+            # Global chat row CANNOT carry a version_id (ck_chat_global_no_version)
+            bad_global = ChatMessage(recipe_id=None, version_id=v1_id, role="user", content="Invalid")
+            db.add(bad_global)
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+            # Deleting a RecipeVersion with loaded notes must cascade cleanly (no NOT NULL error)
+            v2_loaded = db.get(RecipeVersion, v2_id)
+            assert v2_loaded is not None
+            assert len(v2_loaded.notes) == 1
+            db.delete(v2_loaded)
+            db.commit()
+            assert db.get(Note, note_v2_id) is None
+
+            # Deleting the Recipe cascades remaining versions, notes, and recipe chat
+            rec_loaded = db.get(Recipe, recipe_id)
+            assert rec_loaded is not None
+            db.delete(rec_loaded)
+            db.commit()
+            assert db.get(RecipeVersion, v1_id) is None
+            assert db.get(Note, note_v1_id) is None
+            assert db.get(ChatMessage, msg_id) is None
+            assert db.get(ChatMessage, global_msg_id) is not None
 
             # Whitespace-only DB setting override must be ignored
             db.add(AppSetting(key="ollama_model", value="   "))

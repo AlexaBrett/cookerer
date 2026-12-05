@@ -118,6 +118,7 @@ class RecipeVersion(Base):
     notes: Mapped[list[Note]] = relationship(
         "Note",
         back_populates="version",
+        cascade="all, delete",
         passive_deletes=True,
     )
 

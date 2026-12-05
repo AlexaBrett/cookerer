@@ -58,28 +58,46 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
     else:
         for idx, step in enumerate(data.steps, start=1):
             id_tag = f"[{step.id}]" if step.id else ""
-            timer = f" ({step.timer_minutes} min)" if step.timer_minutes is not None and step.timer_minutes > 0 else ""
+            timer = (
+                f" ({step.timer_minutes} min)"
+                if step.timer_minutes is not None and step.timer_minutes > 0
+                else ""
+            )
             prefix = f"{id_tag}{timer} " if (id_tag or timer) else ""
             lines.append(f"{idx}. {prefix}{step.text}")
 
     return "\n".join(lines)
 
 
-def _resolve_target_label(ver: RecipeVersion, target_type: str, target_id: str | None) -> str:
-    if not target_id or target_type == "recipe":
-        return ""
+def _build_target_lookup(ver: RecipeVersion) -> tuple[dict[str, str], dict[str, int]]:
+    """Parse version data once to resolve ingredient names and 1-based step indices."""
+    ing_names: dict[str, str] = {}
+    step_nums: dict[str, int] = {}
     try:
         data = RecipeData.model_validate(ver.data_json)
-        if target_type == "ingredient":
-            for ing in data.ingredients:
-                if ing.id == target_id:
-                    return f"on ingredient '{ing.item}'"
-        elif target_type == "step":
-            for idx, step in enumerate(data.steps, start=1):
-                if step.id == target_id:
-                    return f"on step {idx}"
+        for ing in data.ingredients:
+            if ing.id:
+                ing_names[ing.id] = ing.item
+        for idx, step in enumerate(data.steps, start=1):
+            if step.id:
+                step_nums[step.id] = idx
     except ValidationError:
         pass
+    return ing_names, step_nums
+
+
+def _resolve_target_label(
+    target_type: str,
+    target_id: str | None,
+    ing_names: dict[str, str],
+    step_nums: dict[str, int],
+) -> str:
+    if not target_id or target_type == "recipe":
+        return ""
+    if target_type == "ingredient" and target_id in ing_names:
+        return f"on ingredient '{ing_names[target_id]}'"
+    if target_type == "step" and target_id in step_nums:
+        return f"on step {step_nums[target_id]}"
     return f"on {target_type} {target_id}"
 
 
@@ -102,8 +120,8 @@ def build_recipe_system_prompt(
     active_data = RecipeData.model_validate(active_version.data_json)
     recipe_md = format_recipe_markdown(active_data, active_version.version_number, active_version.label)
 
-    # Render each version block so we can prioritize recent history if over budget
-    version_blocks: list[tuple[bool, int, int, str]] = []  # (is_active, has_diff, notes_in_block, text)
+    # Render each version block: (version_number, is_active, has_diff, notes_in_block, text)
+    version_blocks: list[tuple[int, bool, int, int, str]] = []
 
     for ver in sorted_versions:
         lines: list[str] = []
@@ -143,38 +161,59 @@ def build_recipe_system_prompt(
             lines.append(f"Summary: {ver.change_summary}")
 
         ver_notes = notes_by_version.get(ver.id, [])
-        for note in ver_notes:
-            meta_bits = [f"v{ver.version_number} note"]
-            if note.cooked_at:
-                meta_bits.append(f"cooked {note.cooked_at}")
-            if note.rating is not None:
-                meta_bits.append(f"rated {note.rating}/5")
-            target_lbl = _resolve_target_label(ver, note.target_type, note.target_id)
-            if target_lbl:
-                meta_bits.append(target_lbl)
-            lines.append(f'  * [{", ".join(meta_bits)}]: "{note.content}"')
+        if ver_notes:
+            has_targets = any(n.target_type != "recipe" and n.target_id for n in ver_notes)
+            ing_names, step_nums = _build_target_lookup(ver) if has_targets else ({}, {})
+            for note in ver_notes:
+                meta_bits = [f"v{ver.version_number} note"]
+                if note.cooked_at:
+                    meta_bits.append(f"cooked {note.cooked_at}")
+                if note.rating is not None:
+                    meta_bits.append(f"rated {note.rating}/5")
+                target_lbl = _resolve_target_label(
+                    note.target_type, note.target_id, ing_names, step_nums
+                )
+                if target_lbl:
+                    meta_bits.append(target_lbl)
+                lines.append(f'  * [{", ".join(meta_bits)}]: "{note.content}"')
 
-        version_blocks.append((ver.id == active_version.id, has_diff, len(ver_notes), "\n".join(lines)))
+        version_blocks.append(
+            (ver.version_number, ver.id == active_version.id, has_diff, len(ver_notes), "\n".join(lines))
+        )
 
-    # Enforce history character budget, keeping newest & active versions first
-    selected_indices: list[int] = []
+    # Reserve active version first, then add newest contiguous history within budget
+    selected_set: set[int] = set()
     used_chars = 0
+
+    for idx, (_, is_active, _, _, block_text) in enumerate(version_blocks):
+        if is_active:
+            selected_set.add(idx)
+            used_chars += len(block_text) + 1
+            break
+
     for idx in range(len(version_blocks) - 1, -1, -1):
-        is_active, _, _, block_text = version_blocks[idx]
-        block_len = len(block_text) + 1
-        if is_active or used_chars + block_len <= max_history_chars:
-            selected_indices.append(idx)
-            used_chars += block_len
+        if idx in selected_set:
+            continue
+        block_len = len(version_blocks[idx][4]) + 1
+        if used_chars + block_len > max_history_chars:
+            break
+        selected_set.add(idx)
+        used_chars += block_len
 
-    selected_indices.sort()
-    omitted = len(version_blocks) - len(selected_indices)
+    selected_indices = sorted(selected_set)
+    omitted_versions = [
+        f"v{version_blocks[i][0]}" for i in range(len(version_blocks)) if i not in selected_set
+    ]
 
-    rendered_blocks = [version_blocks[i][3] for i in selected_indices]
-    if omitted > 0:
-        rendered_blocks.insert(0, f"({omitted} earlier version(s) omitted to fit context budget.)")
+    rendered_blocks = [version_blocks[i][4] for i in selected_indices]
+    if omitted_versions:
+        rendered_blocks.insert(
+            0,
+            f"(Omitted {', '.join(omitted_versions)} to fit context budget.)",
+        )
 
-    diffs_count = sum(version_blocks[i][1] for i in selected_indices)
-    rendered_notes_count = sum(version_blocks[i][2] for i in selected_indices)
+    diffs_count = sum(version_blocks[i][2] for i in selected_indices)
+    rendered_notes_count = sum(version_blocks[i][3] for i in selected_indices)
 
     timeline_block = "\n".join(rendered_blocks)
 
