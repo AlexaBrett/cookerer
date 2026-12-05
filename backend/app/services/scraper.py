@@ -208,7 +208,10 @@ async def _resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, st
     except UnicodeError as exc:
         raise ValueError(f"Invalid hostname '{hostname}'.") from exc
 
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    explicit_port = parsed.port
+    if explicit_port is not None and not (1 <= explicit_port <= 65535):
+        raise ValueError("URL port must be between 1 and 65535.")
+    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
 
     try:
         infos = await asyncio.to_thread(socket.getaddrinfo, ascii_sni, port, type=socket.SOCK_STREAM)
@@ -240,12 +243,16 @@ async def _resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, st
     pinned_urls: list[str] = []
     for ip_str in ordered_ips:
         pinned_host = f"[{ip_str}]" if ":" in ip_str else ip_str
-        pinned_netloc = f"{pinned_host}:{parsed.port}" if parsed.port else pinned_host
+        pinned_netloc = f"{pinned_host}:{explicit_port}" if explicit_port is not None else pinned_host
         pinned_urls.append(
             urlunparse((parsed.scheme, pinned_netloc, parsed.path or "/", parsed.params, parsed.query, ""))
         )
 
-    return url.strip(), pinned_urls, parsed.netloc, ascii_sni
+    ascii_host_part = f"[{ascii_sni}]" if ":" in ascii_sni else ascii_sni
+    host_header = (
+        f"{ascii_host_part}:{explicit_port}" if explicit_port is not None else ascii_host_part
+    )
+    return url.strip(), pinned_urls, host_header, ascii_sni
 
 
 def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
@@ -354,11 +361,12 @@ async def fetch_url_content(
                             encoding = resp.encoding or "utf-8"
                             fetched_doc = b"".join(chunks).decode(encoding, errors="replace")
                             break
-                    except httpx.ConnectError as exc:
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                         last_connect_err = exc
                         continue
 
                 if redirect_target is not None:
+                    client.cookies.clear()
                     current_url = redirect_target
                     continue
                 if fetched_doc is not None:

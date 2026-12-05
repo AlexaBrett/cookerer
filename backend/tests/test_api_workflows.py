@@ -310,14 +310,17 @@ def test_streaming_chat_error_handling_and_draft_version(client: TestClient, mon
 def test_settings_validation_and_liveness(client: TestClient):
     assert client.get("/api/health/live").json() == {"status": "ok"}
 
-    # Invalid scheme, invalid port, malformed origin chars, and cloud metadata IP rejected
+    # Invalid scheme, invalid port, malformed origin/IDNA chars, and cloud metadata IP rejected
     assert client.put("/api/settings", json={"ollama_base_url": "ftp://bad-host"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:99999"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:abc"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:11434?"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:11434#"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://@192.168.1.50:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://a..b:11434"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": f"http://{'a' * 70}.example:11434"}).status_code == 422
     assert client.put("/api/settings", json={"ollama_base_url": "http://169.254.169.254"}).status_code == 422
+    assert client.get("/api/settings/models", params={"base_url": "http://a..b:11434"}).status_code == 422
 
     r_put = client.put(
         "/api/settings",
@@ -455,6 +458,63 @@ async def test_ollama_chat_stream_error_and_truncation_transport():
             transport=httpx.MockTransport(truncated_handler),
         ):
             pass
+
+
+async def test_scraper_idn_connect_timeout_fallback_redirect_ssrf_and_ollama_dns(monkeypatch):
+    def fake_getaddrinfo(host, port, **_kwargs):
+        if host == "metadata.example":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))]
+        if host == "127.0.0.1":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        # Two public IPv4 addresses for fallback test
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", port)),
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    # 1. Port 0 rejected
+    with pytest.raises(ValueError, match="port"):
+        await scraper.fetch_url_content("http://recipes.example.com:0/soup")
+
+    # 2. IDN URL uses ASCII punycode in both Host and sni_hostname, and falls back after ConnectTimeout
+    seen_hosts: list[str] = []
+    html_page = (
+        '<html><head><script type="application/ld+json">'
+        '{"@type": "Recipe", "name": "Bücher Soup", "recipeIngredient": ["water"], "recipeInstructions": "Boil."}'
+        "</script></head><body></body></html>"
+    )
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(request.url.host)
+        assert request.headers["host"] == "xn--bcher-kva.example"
+        assert request.extensions["sni_hostname"] == "xn--bcher-kva.example"
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectTimeout("first IP timed out")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=html_page)
+
+    text, node = await scraper.fetch_url_content(
+        "https://bücher.example/soup",
+        transport=httpx.MockTransport(fallback_handler),
+    )
+    assert seen_hosts == ["93.184.216.34", "93.184.216.35"]
+    assert node is not None and node["name"] == "Bücher Soup"
+    assert "Bücher Soup" in text
+
+    # 3. 302 redirect from public URL to loopback 127.0.0.1 blocked as SSRF
+    def redirect_to_loopback(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+
+    with pytest.raises(ValueError, match="blocked"):
+        await scraper.fetch_url_content(
+            "https://recipes.example.com/start",
+            transport=httpx.MockTransport(redirect_to_loopback),
+        )
+
+    # 4. Ollama DNS guard blocks hostname resolving to link-local metadata IP
+    with pytest.raises(ollama_client.OllamaError, match="blocked"):
+        await ollama_client._ensure_ollama_host_safe("http://metadata.example:11434")
 
 
 def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):

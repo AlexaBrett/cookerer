@@ -45,14 +45,23 @@ def validate_ollama_base_url(raw_url: str) -> str:
         raise ValueError("Ollama base URL port must be between 1 and 65535.")
 
     hostname = parsed.hostname
+    is_ip_literal = False
     try:
+        ipaddress.ip_address(hostname)
+        is_ip_literal = True
+    except ValueError:
+        pass
+
+    if is_ip_literal:
         if _is_blocked_ollama_ip(hostname):
             raise ValueError("Link-local, multicast, and unspecified IPs are not allowed for Ollama URL.")
-    except ValueError as exc:
-        if "not allowed" in str(exc):
-            raise
+        host_part = f"[{hostname}]" if ":" in hostname else hostname
+    else:
+        try:
+            host_part = hostname.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
 
-    host_part = f"[{hostname}]" if ":" in hostname else hostname
     port_part = f":{port}" if port is not None else ""
     return f"{parsed.scheme}://{host_part}{port_part}"
 
@@ -64,6 +73,8 @@ async def _ensure_ollama_host_safe(safe_url: str) -> None:
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
         infos = await asyncio.to_thread(socket.getaddrinfo, hostname, port, type=socket.SOCK_STREAM)
+    except UnicodeError as exc:
+        raise OllamaError(f"Invalid Ollama hostname '{hostname}'.") from exc
     except socket.gaierror:
         # Let httpx surface standard connection/DNS errors cleanly (or allow mocked transports)
         return
@@ -116,6 +127,9 @@ async def list_models(
             raise OllamaError("Unexpected 'models' payload from Ollama /api/tags.")
     except OllamaError:
         raise
+    except httpx.HTTPStatusError as exc:
+        detail = exc.response.text[:200]
+        raise OllamaError(f"Ollama returned HTTP {exc.response.status_code}: {detail}") from exc
     except Exception as exc:
         raise OllamaError(f"Could not reach Ollama at {safe_url}: {type(exc).__name__}") from exc
 
