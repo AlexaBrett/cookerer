@@ -79,10 +79,11 @@ export const api = {
       signal,
     }),
 
-  generateMiseEnPlace: (recipeId: string, versionId?: string) =>
+  generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     request<{ prep_tasks: PrepTaskItem[] }>(`/recipes/${enc(recipeId)}/mise-en-place/generate`, {
       method: 'POST',
       body: JSON.stringify({ version_id: versionId ?? null }),
+      signal,
     }),
 
   listRecipes: (q = '', tag = '', signal?: AbortSignal) => {
@@ -222,6 +223,7 @@ export const api = {
     let terminalReceived = false;
 
     const processLine = (line: string) => {
+      if (signal?.aborted) return;
       const trimmed = line.trim();
       if (!trimmed.startsWith('data:')) return;
       const jsonStr = trimmed.slice(5).trim();
@@ -260,7 +262,7 @@ export const api = {
       }
 
       // Flush any trailing buffered line without newline
-      if (buffer.trim()) {
+      if (!signal?.aborted && buffer.trim()) {
         for (const line of buffer.split('\n')) {
           processLine(line);
         }

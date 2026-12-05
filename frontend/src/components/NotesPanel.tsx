@@ -51,7 +51,7 @@ export function NotesPanel({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim()) return;
+    if (saving || !content.trim()) return;
     setSaving(true);
     setNoteError(null);
     try {

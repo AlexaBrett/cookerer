@@ -76,6 +76,7 @@ export function RecipeEditor({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     if (!title.trim()) {
       setError('Recipe title is required.');

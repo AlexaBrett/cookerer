@@ -90,6 +90,7 @@ export function RecipeDetailPage() {
   const compareSeqRef = useRef(0);
   const chatAbortRef = useRef<AbortController | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
+  const prepAbortRef = useRef<AbortController | null>(null);
 
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
@@ -133,6 +134,7 @@ export function RecipeDetailPage() {
   useEffect(() => {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
+    prepAbortRef.current?.abort();
     compareSeqRef.current += 1;
     setDetail(null);
     setViewedVersionId(undefined);
@@ -140,6 +142,7 @@ export function RecipeDetailPage() {
     setEditingNewVersion(false);
     setAiDraft(null);
     setDraftingAi(false);
+    setGeneratingPrep(false);
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
@@ -158,6 +161,7 @@ export function RecipeDetailPage() {
     return () => {
       chatAbortRef.current?.abort();
       draftAbortRef.current?.abort();
+      prepAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
 
@@ -170,9 +174,11 @@ export function RecipeDetailPage() {
   const handleSelectVersion = async (versionId: string) => {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
+    prepAbortRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
     setDraftingAi(false);
+    setGeneratingPrep(false);
     setEditingNewVersion(false);
     setAiDraft(null);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
@@ -258,12 +264,22 @@ export function RecipeDetailPage() {
 
   const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[]> => {
     if (!id || !detail) return [];
+    prepAbortRef.current?.abort();
+    const controller = new AbortController();
+    prepAbortRef.current = controller;
+
     setGeneratingPrep(true);
     try {
-      const res = await api.generateMiseEnPlace(id, detail.active_version.id);
+      const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
+      if (controller.signal.aborted) return [];
       return res.prep_tasks;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return [];
+      throw err;
     } finally {
-      setGeneratingPrep(false);
+      if (prepAbortRef.current === controller) {
+        setGeneratingPrep(false);
+      }
     }
   };
 
@@ -282,19 +298,41 @@ export function RecipeDetailPage() {
 
   const handleGenerateAndSaveMiseEnPlace = async () => {
     if (!id || !detail) return;
+    prepAbortRef.current?.abort();
+    const controller = new AbortController();
+    prepAbortRef.current = controller;
+
+    const targetRecipeId = id;
+    const baseVersionId = detail.active_version.id;
+    const baseData = detail.active_version.data;
+
     setGeneratingPrep(true);
     setError(null);
     try {
-      const res = await api.generateMiseEnPlace(id, detail.active_version.id);
+      const res = await api.generateMiseEnPlace(targetRecipeId, baseVersionId, controller.signal);
+      if (controller.signal.aborted) return;
       if (res.prep_tasks.length > 0) {
-        await handleSaveMiseEnPlaceTasks(res.prep_tasks);
+        const created = await api.createVersion(targetRecipeId, {
+          parent_version_id: baseVersionId,
+          label: 'Mise en Place',
+          change_summary: 'Added AI-generated Mise en Place prep checklist',
+          data: { ...baseData, prep_tasks: res.prep_tasks },
+          set_as_current: true,
+        });
+        if (controller.signal.aborted) return;
+        await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
       } else {
         setError('Ollama did not return any prep tasks for this recipe.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+      }
     } finally {
-      setGeneratingPrep(false);
+      if (prepAbortRef.current === controller) {
+        setGeneratingPrep(false);
+      }
     }
   };
 
@@ -363,6 +401,7 @@ export function RecipeDetailPage() {
         { message, version_id: detail.active_version.id },
         {
           onStart: (persistedUser, summary) => {
+            if (controller.signal.aborted) return;
             persistedUserConfirmed = true;
             setContextSummary(summary);
             setChatMessages((prev) =>
@@ -370,12 +409,15 @@ export function RecipeDetailPage() {
             );
           },
           onToken: (tok) => {
+            if (controller.signal.aborted) return;
             setStreamingText((prev) => prev + tok);
           },
           onDone: (assistantMsg) => {
+            if (controller.signal.aborted) return;
             setChatMessages((prev) => [...prev, assistantMsg]);
           },
           onError: (errMsg) => {
+            if (controller.signal.aborted) return;
             if (!persistedUserConfirmed) {
               setChatMessages((prev) => prev.filter((m) => m.id !== optimisticId));
             }

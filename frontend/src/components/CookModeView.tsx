@@ -69,7 +69,6 @@ export function CookModeView({
   // Screen Wake Lock
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-  const lockInFlightRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
@@ -183,21 +182,22 @@ export function CookModeView({
     };
   }, [onClose]);
 
-  // Acquire & re-acquire Screen Wake Lock safely (deduplicating overlapping calls)
+  // Acquire & re-acquire Screen Wake Lock safely (effect-scoped in-flight guard for StrictMode)
   useEffect(() => {
     let active = true;
+    let lockInFlight = false;
     const onRelease = () => {
       if (active) setWakeLockActive(false);
     };
 
     const requestLock = async () => {
-      if (lockInFlightRef.current) return;
+      if (lockInFlight) return;
       const nav = navigator as unknown as {
         wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
       };
       if (!nav.wakeLock || document.visibilityState !== 'visible') return;
 
-      lockInFlightRef.current = true;
+      lockInFlight = true;
       try {
         const lock = await nav.wakeLock.request('screen');
         if (!active) {
@@ -215,7 +215,7 @@ export function CookModeView({
       } catch {
         if (active) setWakeLockActive(false);
       } finally {
-        lockInFlightRef.current = false;
+        lockInFlight = false;
       }
     };
 

@@ -15,11 +15,12 @@ export function SettingsPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
 
-  const testSeqRef = useRef(0);
+  const testAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
+      testAbortRef.current?.abort();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -27,26 +28,30 @@ export function SettingsPage() {
   }, []);
 
   const loadModels = useCallback(async (urlToTest: string) => {
-    const seq = ++testSeqRef.current;
+    testAbortRef.current?.abort();
+    const controller = new AbortController();
+    testAbortRef.current = controller;
+
     setTesting(true);
     setTestStatus(null);
     try {
-      const res = await api.listOllamaModels(urlToTest);
-      if (seq !== testSeqRef.current) return;
+      const res = await api.listOllamaModels(urlToTest, controller.signal);
+      if (controller.signal.aborted) return;
       setModels(res.models);
       setTestStatus({
         ok: true,
         msg: `Connected to ${res.base_url} — found ${res.models.length} model(s).`,
       });
     } catch (err) {
-      if (seq !== testSeqRef.current) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (controller.signal.aborted) return;
       setModels([]);
       setTestStatus({
         ok: false,
         msg: err instanceof Error ? err.message : 'Could not connect to Ollama.',
       });
     } finally {
-      if (seq === testSeqRef.current) {
+      if (testAbortRef.current === controller) {
         setTesting(false);
       }
     }
@@ -74,6 +79,7 @@ export function SettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setSaveError(null);
     setSavedToast(false);
