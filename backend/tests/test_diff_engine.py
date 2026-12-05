@@ -1,7 +1,22 @@
 from __future__ import annotations
 
-from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem, ensure_item_ids
-from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
+import pytest
+from pydantic import ValidationError
+
+from app.schemas import (
+    IngredientItem,
+    NoteCreate,
+    PrepTaskItem,
+    RecipeCreate,
+    RecipeData,
+    StepItem,
+    ensure_item_ids,
+)
+from app.services.diff_engine import (
+    compute_recipe_diff,
+    compute_word_diff_tokens,
+    format_diff_for_llm,
+)
 
 
 def _sample_v1() -> RecipeData:
@@ -34,6 +49,7 @@ def test_identical_recipe_produces_no_changes():
     diff = compute_recipe_diff(v1, v1.model_copy(deep=True))
     assert diff.has_changes is False
     assert all(v == 0 for v in diff.stats.values())
+    assert "No structural changes" in format_diff_for_llm(diff, "v1", "v2")
 
 
 def test_stable_id_diff_detects_modifications_additions_and_removals():
@@ -42,16 +58,13 @@ def test_stable_id_diff_detects_modifications_additions_and_removals():
     v2.servings = "4"
     v2.cook_time_minutes = 15
     v2.tags = ["noodles", "spicy"]
-    # Modify garlic amount and notes, remove soy sauce, add smoked paprika
     v2.ingredients[0].amount = "4"
     v2.ingredients[0].notes = "finely minced"
     v2.ingredients.pop(1)
     v2.ingredients.append(
         IngredientItem(id="ing_4", item="smoked paprika", amount="1", unit="tsp", group="Sauce")
     )
-    # Modify prep task 1
     v2.prep_tasks[0].text = "Finely mince 4 cloves of garlic"
-    # Modify step 2 text & timer
     v2.steps[1].text = "Bloom minced garlic and smoked paprika in warm oil for 2 minutes."
     v2.steps[1].timer_minutes = 2
 
@@ -83,13 +96,12 @@ def test_stable_id_diff_detects_modifications_additions_and_removals():
     summary = format_diff_for_llm(diff, from_label="v1", to_label="v2", change_summary="More garlic")
     assert 'Changes v1 -> v2 ("More garlic")' in summary
     assert "garlic" in summary
-    assert "smoked paprika" in summary
+    assert "[Sauce] 1 tsp smoked paprika" in summary
     assert "Step 2 modified" in summary
 
 
 def test_fallback_matching_when_llm_omits_ids():
     v1 = _sample_v1()
-    # Simulate an LLM-drafted v2 that stripped all IDs
     v2 = RecipeData(
         title=v1.title,
         description=v1.description,
@@ -114,27 +126,140 @@ def test_fallback_matching_when_llm_omits_ids():
     )
 
     diff = compute_recipe_diff(v1, v2)
-    # Garlic should be matched as modified, not delete+add!
     assert len(diff.ingredients.added) == 0
     assert len(diff.ingredients.removed) == 0
     assert len(diff.ingredients.modified) == 1
     assert diff.ingredients.modified[0].changes["amount"] == {"before": "2", "after": "5"}
-
-    # Step 1 & Step 2 should match via text similarity
     assert len(diff.steps.added) == 0
     assert len(diff.steps.removed) == 0
     assert len(diff.steps.modified) == 2
 
 
-def test_ensure_item_ids_preserves_existing_and_fills_missing():
+def test_duplicate_ids_do_not_double_match():
+    before = RecipeData(
+        title="Test",
+        ingredients=[
+            IngredientItem(id="dup", item="salt", amount="1", unit="tsp"),
+            IngredientItem(id="dup", item="pepper", amount="1", unit="tsp"),
+        ],
+    )
+    after = RecipeData(
+        title="Test",
+        ingredients=[
+            IngredientItem(id="dup", item="salt", amount="2", unit="tsp"),
+        ],
+    )
+    diff = compute_recipe_diff(before, after)
+    assert len(diff.ingredients.modified) == 1
+    assert len(diff.ingredients.removed) == 1
+    assert diff.ingredients.removed[0].item == "pepper"
+
+
+def test_similarity_pass_does_not_steal_exact_match():
+    before = RecipeData(
+        title="Test",
+        steps=[
+            StepItem(id="", text="Add salt and pepper to taste."),
+            StepItem(id="", text="Add salt and pepper to taste and serve."),
+        ],
+    )
+    after = RecipeData(
+        title="Test",
+        steps=[
+            StepItem(id="", text="Add salt and pepper to taste and serve."),
+        ],
+    )
+    diff = compute_recipe_diff(before, after)
+    assert len(diff.steps.modified) == 0
+    assert len(diff.steps.removed) == 1
+    assert diff.steps.removed[0].text == "Add salt and pepper to taste."
+
+
+def test_duplicate_ingredient_names_across_groups_match_by_group():
+    before = RecipeData(
+        title="Chicken",
+        ingredients=[
+            IngredientItem(id="", item="salt", amount="1", unit="tsp", group="Marinade"),
+            IngredientItem(id="", item="salt", amount="1/2", unit="tsp", group="Sauce"),
+        ],
+    )
+    after = RecipeData(
+        title="Chicken",
+        ingredients=[
+            IngredientItem(id="", item="salt", amount="1/2", unit="tsp", group="Sauce"),
+        ],
+    )
+    diff = compute_recipe_diff(before, after)
+    assert len(diff.ingredients.modified) == 0
+    assert len(diff.ingredients.removed) == 1
+    assert diff.ingredients.removed[0].group == "Marinade"
+
+
+def test_none_timer_formatting_and_prep_reorder():
+    v1 = _sample_v1()
+    v2 = v1.model_copy(deep=True)
+    v2.prep_tasks.reverse()
+    v2.steps[2].timer_minutes = 5  # None -> 5
+
+    diff = compute_recipe_diff(v1, v2)
+    assert diff.prep_tasks.reordered is True
+    assert diff.stats["prep_reordered"] == 1
+    formatted = format_diff_for_llm(diff, "v1", "v2")
+    assert "Prep tasks reordered" in formatted
+    assert "[timer: none -> 5m]" in formatted
+    assert "Nonem" not in formatted
+
+
+def test_word_diff_appended_text_keeps_previous_word_equal():
+    tokens = compute_word_diff_tokens("Add salt", "Add salt and pepper")
+    assert [(t.op, t.text) for t in tokens] == [
+        ("equal", "Add salt"),
+        ("insert", " and pepper"),
+    ]
+
+
+def test_pydantic_handles_llm_edge_inputs_and_validates_urls():
+    # Comma-separated string tags, null lists/ids, empty optional ints
+    parsed = RecipeData.model_validate(
+        {
+            "title": "Soup",
+            "tags": "italian, quick, italian",
+            "prep_time_minutes": "",
+            "cook_time_minutes": None,
+            "ingredients": [{"id": None, "item": "onion", "amount": None}],
+            "prep_tasks": None,
+            "steps": [{"id": "   ", "text": "Simmer", "timer_minutes": ""}],
+        }
+    )
+    assert parsed.tags == ["italian", "quick"]
+    assert parsed.prep_time_minutes is None
+    assert parsed.prep_tasks == []
+    normalized = ensure_item_ids(parsed)
+    assert normalized.ingredients[0].id.startswith("ing_")
+    assert normalized.steps[0].id.startswith("step_")
+
+    # Reject javascript: URI in source_url
+    with pytest.raises(ValidationError):
+        RecipeCreate(source_url="javascript:alert(1)", data=parsed)
+
+    # Reject whitespace-only note content and mismatched target_id
+    with pytest.raises(ValidationError):
+        NoteCreate(version_id="v1", content="   ")
+    with pytest.raises(ValidationError):
+        NoteCreate(version_id="v1", content="Good", target_type="ingredient", target_id=None)
+
+
+def test_ensure_item_ids_preserves_existing_deduplicates_and_prunes_refs():
     data = RecipeData(
         title="Toast",
         ingredients=[
             IngredientItem(id="ing_keep", item="bread"),
             IngredientItem(id="", item="butter"),
-            IngredientItem(id="ing_keep", item="jam"),  # duplicate id should be deduplicated
+            IngredientItem(id="ing_keep", item="jam"),
         ],
-        prep_tasks=[PrepTaskItem(id="", text="Soften butter")],
+        prep_tasks=[
+            PrepTaskItem(id="", text="Soften butter", ingredient_ids=["ing_keep", "ing_missing", "ing_keep"])
+        ],
         steps=[StepItem(id="", text="Toast bread")],
     )
     out = ensure_item_ids(data)
@@ -143,4 +268,5 @@ def test_ensure_item_ids_preserves_existing_and_fills_missing():
     assert out.ingredients[2].id != "ing_keep"
     assert len({i.id for i in out.ingredients}) == 3
     assert out.prep_tasks[0].id.startswith("prep_")
+    assert out.prep_tasks[0].ingredient_ids == ["ing_keep"]
     assert out.steps[0].id.startswith("step_")

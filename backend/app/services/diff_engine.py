@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Callable
+from typing import TypeVar
 
 from app.schemas import (
     FieldChange,
@@ -23,15 +25,17 @@ from app.schemas import (
 _METADATA_FIELDS = ("title", "description", "servings", "prep_time_minutes", "cook_time_minutes")
 _INGREDIENT_FIELDS = ("item", "amount", "unit", "notes", "group")
 
+_T = TypeVar("_T")
+
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
 def compute_word_diff_tokens(before: str, after: str) -> list[TextDiffToken]:
-    """Produce word-level diff tokens for readable inline diffs."""
-    before_tokens = re.findall(r"\S+\s*", before or "")
-    after_tokens = re.findall(r"\S+\s*", after or "")
+    """Produce word-level diff tokens (keeping whitespace separate so appended words stay clean)."""
+    before_tokens = re.findall(r"\S+|\s+", before or "")
+    after_tokens = re.findall(r"\S+|\s+", after or "")
     matcher = difflib.SequenceMatcher(a=before_tokens, b=after_tokens, autojunk=False)
     result: list[TextDiffToken] = []
 
@@ -59,36 +63,133 @@ def compute_word_diff_tokens(before: str, after: str) -> list[TextDiffToken]:
     return result
 
 
-def _diff_ingredients(before_list: list[IngredientItem], after_list: list[IngredientItem]) -> IngredientDiff:
-    matched_pairs: list[tuple[int, IngredientItem, int, IngredientItem]] = []
+def _match_by_id_pass(
+    before_list: list[_T],
+    after_list: list[_T],
+    get_id: Callable[[_T], str],
+) -> tuple[list[tuple[int, _T, int, _T]], set[int], set[int]]:
+    """Match items 1-to-1 by stable ID using queues so duplicate IDs never collide."""
+    after_queues: dict[str, list[int]] = {}
+    for a_idx, item in enumerate(after_list):
+        item_id = get_id(item).strip()
+        if item_id:
+            after_queues.setdefault(item_id, []).append(a_idx)
+
+    matched: list[tuple[int, _T, int, _T]] = []
     used_before: set[int] = set()
     used_after: set[int] = set()
 
-    # Pass 1: Match by stable ID
-    after_by_id = {ing.id: idx for idx, ing in enumerate(after_list) if ing.id}
-    for b_idx, b_ing in enumerate(before_list):
-        if b_ing.id and b_ing.id in after_by_id:
-            a_idx = after_by_id[b_ing.id]
-            matched_pairs.append((b_idx, b_ing, a_idx, after_list[a_idx]))
+    for b_idx, b_item in enumerate(before_list):
+        item_id = get_id(b_item).strip()
+        if not item_id:
+            continue
+        queue = after_queues.get(item_id)
+        if queue:
+            a_idx = queue.pop(0)
+            matched.append((b_idx, b_item, a_idx, after_list[a_idx]))
             used_before.add(b_idx)
             used_after.add(a_idx)
 
-    # Pass 2: Fallback match by normalized ingredient item name
-    unmatched_after_by_name: dict[str, list[int]] = {}
-    for a_idx, a_ing in enumerate(after_list):
-        if a_idx not in used_after:
-            unmatched_after_by_name.setdefault(_norm(a_ing.item), []).append(a_idx)
+    return matched, used_before, used_after
 
-    for b_idx, b_ing in enumerate(before_list):
+
+def _match_by_key_tier(
+    before_list: list[_T],
+    after_list: list[_T],
+    used_before: set[int],
+    used_after: set[int],
+    matched: list[tuple[int, _T, int, _T]],
+    key_fn: Callable[[_T], tuple],
+) -> None:
+    after_by_key: dict[tuple, list[int]] = {}
+    for a_idx, a_item in enumerate(after_list):
+        if a_idx not in used_after:
+            after_by_key.setdefault(key_fn(a_item), []).append(a_idx)
+
+    for b_idx, b_item in enumerate(before_list):
         if b_idx in used_before:
             continue
-        key = _norm(b_ing.item)
-        candidates = unmatched_after_by_name.get(key)
+        candidates = after_by_key.get(key_fn(b_item))
         if candidates:
             a_idx = candidates.pop(0)
-            matched_pairs.append((b_idx, b_ing, a_idx, after_list[a_idx]))
+            matched.append((b_idx, b_item, a_idx, after_list[a_idx]))
             used_before.add(b_idx)
             used_after.add(a_idx)
+
+
+def _match_by_text_similarity(
+    before_list: list[_T],
+    after_list: list[_T],
+    used_before: set[int],
+    used_after: set[int],
+    matched: list[tuple[int, _T, int, _T]],
+    get_text: Callable[[_T], str],
+    threshold: float,
+) -> None:
+    """Exact normalized text pass first, then best-first global similarity matching."""
+    _match_by_key_tier(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched,
+        key_fn=lambda item: (_norm(get_text(item)),),
+    )
+
+    candidates: list[tuple[float, int, int, int]] = []
+    for b_idx, b_item in enumerate(before_list):
+        if b_idx in used_before:
+            continue
+        b_norm = _norm(get_text(b_item))
+        for a_idx, a_item in enumerate(after_list):
+            if a_idx in used_after:
+                continue
+            ratio = difflib.SequenceMatcher(a=b_norm, b=_norm(get_text(a_item))).ratio()
+            if ratio >= threshold:
+                # Prefer highest similarity, then closest index position
+                candidates.append((ratio, -abs(b_idx - a_idx), b_idx, a_idx))
+
+    candidates.sort(reverse=True)
+    for _, _, b_idx, a_idx in candidates:
+        if b_idx in used_before or a_idx in used_after:
+            continue
+        matched.append((b_idx, before_list[b_idx], a_idx, after_list[a_idx]))
+        used_before.add(b_idx)
+        used_after.add(a_idx)
+
+
+def _diff_ingredients(
+    before_list: list[IngredientItem], after_list: list[IngredientItem]
+) -> IngredientDiff:
+    matched_pairs, used_before, used_after = _match_by_id_pass(
+        before_list, after_list, lambda ing: ing.id
+    )
+
+    # Pass 2 (tiered fallback): full exact -> (item, group) -> item
+    _match_by_key_tier(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        key_fn=lambda i: (_norm(i.item), _norm(i.group), _norm(i.amount), _norm(i.unit), _norm(i.notes)),
+    )
+    _match_by_key_tier(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        key_fn=lambda i: (_norm(i.item), _norm(i.group)),
+    )
+    _match_by_key_tier(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        key_fn=lambda i: (_norm(i.item),),
+    )
 
     modified: list[IngredientModification] = []
     for _, b_ing, _, a_ing in sorted(matched_pairs, key=lambda t: t[2]):
@@ -111,53 +212,45 @@ def _diff_ingredients(before_list: list[IngredientItem], after_list: list[Ingred
     removed = [ing for idx, ing in enumerate(before_list) if idx not in used_before]
     added = [ing for idx, ing in enumerate(after_list) if idx not in used_after]
 
-    # Check if relative order of matched items changed
     before_order = [pair[2] for pair in sorted(matched_pairs, key=lambda t: t[0])]
     reordered = before_order != sorted(before_order)
 
     return IngredientDiff(added=added, removed=removed, modified=modified, reordered=reordered)
 
 
-def _diff_prep_tasks(before_list: list[PrepTaskItem], after_list: list[PrepTaskItem]) -> PrepTaskDiff:
-    matched_pairs: list[tuple[int, PrepTaskItem, int, PrepTaskItem]] = []
-    used_before: set[int] = set()
-    used_after: set[int] = set()
-
-    after_by_id = {p.id: idx for idx, p in enumerate(after_list) if p.id}
-    for b_idx, b_item in enumerate(before_list):
-        if b_item.id and b_item.id in after_by_id:
-            a_idx = after_by_id[b_item.id]
-            matched_pairs.append((b_idx, b_item, a_idx, after_list[a_idx]))
-            used_before.add(b_idx)
-            used_after.add(a_idx)
-
-    # Pass 2: Similarity fallback >= 0.65
-    for b_idx, b_item in enumerate(before_list):
-        if b_idx in used_before:
-            continue
-        best_ratio = 0.0
-        best_a_idx: int | None = None
-        for a_idx, a_item in enumerate(after_list):
-            if a_idx in used_after:
-                continue
-            ratio = difflib.SequenceMatcher(a=_norm(b_item.text), b=_norm(a_item.text)).ratio()
-            if ratio >= 0.65 and ratio > best_ratio:
-                best_ratio = ratio
-                best_a_idx = a_idx
-        if best_a_idx is not None:
-            matched_pairs.append((b_idx, b_item, best_a_idx, after_list[best_a_idx]))
-            used_before.add(b_idx)
-            used_after.add(best_a_idx)
+def _diff_prep_tasks(
+    before_list: list[PrepTaskItem], after_list: list[PrepTaskItem]
+) -> PrepTaskDiff:
+    matched_pairs, used_before, used_after = _match_by_id_pass(
+        before_list, after_list, lambda p: p.id
+    )
+    _match_by_text_similarity(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        get_text=lambda p: p.text,
+        threshold=0.65,
+    )
 
     modified: list[PrepTaskModification] = []
     for _, b_item, _, a_item in sorted(matched_pairs, key=lambda t: t[2]):
-        if b_item.text != a_item.text or set(b_item.ingredient_ids) != set(a_item.ingredient_ids):
+        before_refs = set(b_item.ingredient_ids)
+        after_refs = set(a_item.ingredient_ids)
+        refs_changed = (
+            {"added": sorted(after_refs - before_refs), "removed": sorted(before_refs - after_refs)}
+            if before_refs != after_refs
+            else None
+        )
+        if b_item.text != a_item.text or refs_changed is not None:
             modified.append(
                 PrepTaskModification(
                     id=a_item.id or b_item.id,
                     before=b_item,
                     after=a_item,
                     tokens=compute_word_diff_tokens(b_item.text, a_item.text),
+                    ingredient_ids_changed=refs_changed,
                 )
             )
 
@@ -171,36 +264,18 @@ def _diff_prep_tasks(before_list: list[PrepTaskItem], after_list: list[PrepTaskI
 
 
 def _diff_steps(before_list: list[StepItem], after_list: list[StepItem]) -> StepDiff:
-    matched_pairs: list[tuple[int, StepItem, int, StepItem]] = []
-    used_before: set[int] = set()
-    used_after: set[int] = set()
-
-    # Pass 1: Stable ID match
-    after_by_id = {s.id: idx for idx, s in enumerate(after_list) if s.id}
-    for b_idx, b_step in enumerate(before_list):
-        if b_step.id and b_step.id in after_by_id:
-            a_idx = after_by_id[b_step.id]
-            matched_pairs.append((b_idx, b_step, a_idx, after_list[a_idx]))
-            used_before.add(b_idx)
-            used_after.add(a_idx)
-
-    # Pass 2: Text similarity fallback >= 0.60
-    for b_idx, b_step in enumerate(before_list):
-        if b_idx in used_before:
-            continue
-        best_ratio = 0.0
-        best_a_idx: int | None = None
-        for a_idx, a_step in enumerate(after_list):
-            if a_idx in used_after:
-                continue
-            ratio = difflib.SequenceMatcher(a=_norm(b_step.text), b=_norm(a_step.text)).ratio()
-            if ratio >= 0.60 and ratio > best_ratio:
-                best_ratio = ratio
-                best_a_idx = a_idx
-        if best_a_idx is not None:
-            matched_pairs.append((b_idx, b_step, best_a_idx, after_list[best_a_idx]))
-            used_before.add(b_idx)
-            used_after.add(best_a_idx)
+    matched_pairs, used_before, used_after = _match_by_id_pass(
+        before_list, after_list, lambda s: s.id
+    )
+    _match_by_text_similarity(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        get_text=lambda s: s.text,
+        threshold=0.60,
+    )
 
     modified: list[StepModification] = []
     for b_idx, b_step, a_idx, a_step in sorted(matched_pairs, key=lambda t: t[2]):
@@ -258,20 +333,18 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
         "ingredients_added": len(ingredients.added),
         "ingredients_removed": len(ingredients.removed),
         "ingredients_modified": len(ingredients.modified),
+        "ingredients_reordered": 1 if ingredients.reordered else 0,
         "prep_added": len(prep_tasks.added),
         "prep_removed": len(prep_tasks.removed),
         "prep_modified": len(prep_tasks.modified),
+        "prep_reordered": 1 if prep_tasks.reordered else 0,
         "steps_added": len(steps.added),
         "steps_removed": len(steps.removed),
         "steps_modified": len(steps.modified),
+        "steps_reordered": 1 if steps.reordered else 0,
     }
 
-    has_changes = (
-        any(v > 0 for v in stats.values())
-        or ingredients.reordered
-        or prep_tasks.reordered
-        or steps.reordered
-    )
+    has_changes = any(v > 0 for v in stats.values())
 
     return RecipeDiff(
         has_changes=has_changes,
@@ -287,9 +360,15 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
 def _fmt_ingredient(ing: IngredientItem) -> str:
     parts = [p for p in [ing.amount, ing.unit, ing.item] if p]
     base = " ".join(parts)
+    if ing.group:
+        base = f"[{ing.group}] {base}"
     if ing.notes:
         base += f" ({ing.notes})"
     return base
+
+
+def _fmt_timer(minutes: int | None) -> str:
+    return f"{minutes}m" if minutes is not None else "none"
 
 
 def format_diff_for_llm(
@@ -320,7 +399,10 @@ def format_diff_for_llm(
     for ing in diff.ingredients.removed:
         lines.append(f"  - Ingredient removed: {_fmt_ingredient(ing)}")
     for mod in diff.ingredients.modified:
-        change_bits = [f"{k}: {v['before'] or '(none)'} -> {v['after'] or '(none)'}" for k, v in mod.changes.items()]
+        change_bits = [
+            f"{k}: {v['before'] or '(none)'} -> {v['after'] or '(none)'}"
+            for k, v in mod.changes.items()
+        ]
         lines.append(f"  ~ Ingredient modified ({mod.after.item}): {', '.join(change_bits)}")
     if diff.ingredients.reordered:
         lines.append("  ~ Ingredients reordered")
@@ -330,7 +412,16 @@ def format_diff_for_llm(
     for p in diff.prep_tasks.removed:
         lines.append(f"  - Prep task removed: {p.text}")
     for mod in diff.prep_tasks.modified:
-        lines.append(f'  ~ Prep task modified: "{mod.before.text}" -> "{mod.after.text}"')
+        if mod.before.text != mod.after.text:
+            lines.append(f'  ~ Prep task modified: "{mod.before.text}" -> "{mod.after.text}"')
+        elif mod.ingredient_ids_changed:
+            lines.append(
+                f'  ~ Prep task links updated ("{mod.after.text}"): '
+                f"+{mod.ingredient_ids_changed.get('added', [])} "
+                f"-{mod.ingredient_ids_changed.get('removed', [])}"
+            )
+    if diff.prep_tasks.reordered:
+        lines.append("  ~ Prep tasks reordered")
 
     for s in diff.steps.added:
         lines.append(f"  + Step added: {s.text}")
@@ -340,7 +431,10 @@ def format_diff_for_llm(
         step_num = mod.after_index + 1
         extra = ""
         if mod.timer_changed:
-            extra = f" [timer: {mod.timer_changed['before']}m -> {mod.timer_changed['after']}m]"
+            extra = (
+                f" [timer: {_fmt_timer(mod.timer_changed['before'])}"
+                f" -> {_fmt_timer(mod.timer_changed['after'])}]"
+            )
         lines.append(f'  ~ Step {step_num} modified{extra}: "{mod.before.text}" -> "{mod.after.text}"')
     if diff.steps.reordered:
         lines.append("  ~ Steps reordered")

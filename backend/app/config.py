@@ -22,14 +22,14 @@ settings = Settings()
 
 
 def get_effective_ollama_config(db: Session) -> tuple[str, str]:
-    """Return (ollama_base_url, ollama_model), letting DB overrides win over env defaults."""
+    """Return (ollama_base_url, ollama_model), letting non-blank DB overrides win over env defaults."""
     from app.models import AppSetting
 
     rows = db.query(AppSetting).filter(
         AppSetting.key.in_(["ollama_base_url", "ollama_model"])
     ).all()
-    overrides = {r.key: r.value for r in rows if r.value}
+    overrides = {r.key: r.value.strip() for r in rows if r.value and r.value.strip()}
 
-    base_url = overrides.get("ollama_base_url", settings.ollama_base_url).rstrip("/")
-    model = overrides.get("ollama_model", settings.ollama_model)
+    base_url = overrides.get("ollama_base_url", settings.ollama_base_url).strip().rstrip("/")
+    model = overrides.get("ollama_model", settings.ollama_model).strip()
     return base_url, model

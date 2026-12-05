@@ -3,8 +3,29 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def _coerce_optional_int(v: Any) -> Any:
+    if v is None:
+        return None
+    if isinstance(v, str) and not v.strip():
+        return None
+    return v
+
+
+def _validate_http_url(v: str | None) -> str | None:
+    if v is None:
+        return None
+    cleaned = str(v).strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("URL must use http:// or https:// with a valid host.")
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -20,7 +41,7 @@ class IngredientItem(BaseModel):
     notes: str = ""
     group: str = ""
 
-    @field_validator("item", "amount", "unit", "notes", "group", mode="before")
+    @field_validator("id", "item", "amount", "unit", "notes", "group", mode="before")
     @classmethod
     def _coerce_str(cls, v: Any) -> str:
         if v is None:
@@ -33,10 +54,21 @@ class PrepTaskItem(BaseModel):
     text: str = Field(..., min_length=1)
     ingredient_ids: list[str] = Field(default_factory=list)
 
-    @field_validator("text", mode="before")
+    @field_validator("id", "text", mode="before")
     @classmethod
     def _strip_text(cls, v: Any) -> str:
         return "" if v is None else str(v).strip()
+
+    @field_validator("ingredient_ids", mode="before")
+    @classmethod
+    def _coerce_ing_ids(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return [s.strip() for s in v.split(",") if s.strip()]
+        if isinstance(v, (list, tuple, set)):
+            return [str(s).strip() for s in v if s is not None and str(s).strip()]
+        return []
 
 
 class StepItem(BaseModel):
@@ -44,10 +76,15 @@ class StepItem(BaseModel):
     text: str = Field(..., min_length=1)
     timer_minutes: int | None = Field(default=None, ge=0)
 
-    @field_validator("text", mode="before")
+    @field_validator("id", "text", mode="before")
     @classmethod
     def _strip_text(cls, v: Any) -> str:
         return "" if v is None else str(v).strip()
+
+    @field_validator("timer_minutes", mode="before")
+    @classmethod
+    def _coerce_timer(cls, v: Any) -> Any:
+        return _coerce_optional_int(v)
 
 
 class RecipeData(BaseModel):
@@ -68,14 +105,34 @@ class RecipeData(BaseModel):
             return ""
         return str(v).strip()
 
+    @field_validator("prep_time_minutes", "cook_time_minutes", mode="before")
+    @classmethod
+    def _coerce_times(cls, v: Any) -> Any:
+        return _coerce_optional_int(v)
+
+    @field_validator("ingredients", "prep_tasks", "steps", mode="before")
+    @classmethod
+    def _coerce_lists(cls, v: Any) -> Any:
+        if v is None:
+            return []
+        return v
+
     @field_validator("tags", mode="before")
     @classmethod
     def _normalize_tags(cls, v: Any) -> list[str]:
         if not v:
             return []
+        if isinstance(v, str):
+            raw_items: list[Any] = v.split(",")
+        elif isinstance(v, (list, tuple, set)):
+            raw_items = list(v)
+        else:
+            raise ValueError("tags must be a list of strings or comma-separated string.")
         seen: set[str] = set()
         out: list[str] = []
-        for raw in v:
+        for raw in raw_items:
+            if raw is None:
+                continue
             tag = str(raw).strip().lower()
             if tag and tag not in seen:
                 seen.add(tag)
@@ -84,23 +141,34 @@ class RecipeData(BaseModel):
 
 
 def ensure_item_ids(data: RecipeData) -> RecipeData:
-    """Ensure every ingredient, prep task, and step has a unique stable ID."""
+    """Ensure every ingredient, prep task, and step has a unique stable ID and clean references."""
     cloned = data.model_copy(deep=True)
 
     used_ing: set[str] = set()
     for ing in cloned.ingredients:
+        ing.id = ing.id.strip()
         if not ing.id or ing.id in used_ing:
             ing.id = f"ing_{uuid.uuid4().hex[:8]}"
         used_ing.add(ing.id)
 
     used_prep: set[str] = set()
     for prep in cloned.prep_tasks:
+        prep.id = prep.id.strip()
         if not prep.id or prep.id in used_prep:
             prep.id = f"prep_{uuid.uuid4().hex[:8]}"
         used_prep.add(prep.id)
+        # Prune unknown or duplicate ingredient references
+        seen_ref: set[str] = set()
+        clean_refs: list[str] = []
+        for ref in prep.ingredient_ids:
+            if ref in used_ing and ref not in seen_ref:
+                seen_ref.add(ref)
+                clean_refs.append(ref)
+        prep.ingredient_ids = clean_refs
 
     used_step: set[str] = set()
     for step in cloned.steps:
+        step.id = step.id.strip()
         if not step.id or step.id in used_step:
             step.id = f"step_{uuid.uuid4().hex[:8]}"
         used_step.add(step.id)
@@ -148,6 +216,7 @@ class PrepTaskModification(BaseModel):
     before: PrepTaskItem
     after: PrepTaskItem
     tokens: list[TextDiffToken] = Field(default_factory=list)
+    ingredient_ids_changed: dict[str, list[str]] | None = None
 
 
 class PrepTaskDiff(BaseModel):
@@ -204,17 +273,39 @@ class NoteOut(BaseModel):
 
 class NoteCreate(BaseModel):
     version_id: str
-    content: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1, max_length=10000)
     rating: int | None = Field(default=None, ge=1, le=5)
     cooked_at: str | None = None
     target_type: Literal["recipe", "ingredient", "step"] = "recipe"
     target_id: str | None = None
 
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> NoteCreate:
+        cleaned_tid = self.target_id.strip() if isinstance(self.target_id, str) else None
+        self.target_id = cleaned_tid or None
+        if self.target_type == "recipe" and self.target_id is not None:
+            raise ValueError("target_id must be omitted when target_type is 'recipe'.")
+        if self.target_type != "recipe" and self.target_id is None:
+            raise ValueError("target_id is required when target_type is 'ingredient' or 'step'.")
+        return self
+
 
 class NoteUpdate(BaseModel):
-    content: str | None = Field(default=None, min_length=1)
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
     rating: int | None = Field(default=None, ge=1, le=5)
     cooked_at: str | None = None
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        return v.strip() if isinstance(v, str) else v
 
 
 class VersionSummaryOut(BaseModel):
@@ -252,15 +343,32 @@ class VersionCreate(BaseModel):
 class RecipeCreate(BaseModel):
     source_url: str | None = None
     source_type: Literal["paste", "url", "manual"] = "paste"
-    source_raw: str = ""
+    source_raw: str = Field(default="", max_length=100000)
     label: str = ""
     data: RecipeData
 
+    @field_validator("source_url", mode="before")
+    @classmethod
+    def _check_source_url(cls, v: Any) -> str | None:
+        return _validate_http_url(v)
+
 
 class RecipeUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=1)
+    title: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     source_url: str | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _strip_title(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("source_url", mode="before")
+    @classmethod
+    def _check_source_url(cls, v: Any) -> str | None:
+        return _validate_http_url(v)
 
 
 class RecipeListItemOut(BaseModel):
@@ -303,8 +411,16 @@ class CompareVersionsOut(BaseModel):
 
 
 class IngestParseRequest(BaseModel):
-    text: str = ""
-    url: str = ""
+    text: str = Field(default="", max_length=50000)
+    url: str = Field(default="", max_length=2048)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _check_url(cls, v: Any) -> str:
+        if v is None or not str(v).strip():
+            return ""
+        validated = _validate_http_url(str(v))
+        return validated or ""
 
 
 class IngestParseResponse(BaseModel):
@@ -317,7 +433,7 @@ class IngestParseResponse(BaseModel):
 
 class DraftVersionRequest(BaseModel):
     base_version_id: str | None = None
-    instruction: str = ""
+    instruction: str = Field(default="", max_length=4000)
     include_notes: bool = True
     include_chat: bool = True
 
@@ -361,8 +477,13 @@ class ChatHistoryOut(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1)
+    message: str = Field(..., min_length=1, max_length=8000)
     version_id: str | None = None
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def _strip_message(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
 
 
 class SettingsOut(BaseModel):
