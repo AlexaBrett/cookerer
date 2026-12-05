@@ -429,6 +429,7 @@ class CompareVersionsOut(BaseModel):
 class IngestParseRequest(BaseModel):
     text: str = Field(default="", max_length=50000)
     url: str = Field(default="", max_length=2048)
+    transcribe_mode: Literal["auto", "always", "never"] = "auto"
 
     @field_validator("url", mode="before")
     @classmethod
@@ -505,6 +506,10 @@ class ChatRequest(BaseModel):
 class SettingsOut(BaseModel):
     ollama_base_url: str
     ollama_model: str
+    whisper_base_url: str = ""
+    whisper_model: str = ""
+    cookies_file_present: bool = False
+    ytdlp_cookies_path: str = ""
     database_path: str
     env_defaults: dict[str, str]
 
@@ -512,6 +517,8 @@ class SettingsOut(BaseModel):
 class SettingsUpdate(BaseModel):
     ollama_base_url: str | None = None
     ollama_model: str | None = None
+    whisper_base_url: str | None = None
+    whisper_model: str | None = None
 
     @field_validator("ollama_base_url", mode="before")
     @classmethod
@@ -519,3 +526,13 @@ class SettingsUpdate(BaseModel):
         if v is None:
             return None
         return _validate_http_url(str(v))
+
+    @field_validator("whisper_base_url", mode="before")
+    @classmethod
+    def _check_whisper_url(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        if not cleaned:
+            return ""
+        return _validate_http_url(cleaned)

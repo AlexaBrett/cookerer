@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
 import app.db as db_module
-from app.config import get_effective_ollama_config
+from app.config import get_effective_ollama_config, get_effective_whisper_config, settings
 from app.models import Recipe
 from app.schemas import (
     IngestParseRequest,
@@ -18,7 +18,7 @@ from app.schemas import (
     RecipeData,
     ensure_item_ids,
 )
-from app.services import ollama_client, scraper
+from app.services import ollama_client, scraper, social_extractor
 from app.services.context_builder import format_recipe_markdown
 
 router = APIRouter(tags=["ingest"])
@@ -38,10 +38,12 @@ class _PrepTasksEnvelope(BaseModel):
     prep_tasks: list[PrepTaskItem] = Field(default_factory=list)
 
 
-def _read_ollama_config() -> tuple[str, str]:
+def _read_ingest_configs() -> tuple[str, str, str, str]:
     db = db_module.SessionLocal()
     try:
-        return get_effective_ollama_config(db)
+        ollama_url, ollama_model = get_effective_ollama_config(db)
+        whisper_url, whisper_model = get_effective_whisper_config(db)
+        return ollama_url, ollama_model, whisper_url, whisper_model
     finally:
         db.close()
 
@@ -88,18 +90,33 @@ async def parse_recipe(payload: IngestParseRequest):
     source_type: str = "paste"
     source_url: str | None = None
     jsonld_node: dict | None = None
+    social_method: str | None = None
+
+    base_url, model, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
 
     if url and not raw_text:
         source_type = "url"
         source_url = url
-        try:
-            raw_text, jsonld_node = await scraper.fetch_url_content(url)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if social_extractor.is_social_video_url(url):
+            try:
+                social_res = await social_extractor.extract_social_recipe_text(
+                    url,
+                    whisper_base_url=whisper_base_url,
+                    whisper_model=whisper_model,
+                    transcribe_mode=payload.transcribe_mode,
+                    cookies_path=settings.ytdlp_cookies_path,
+                )
+                raw_text = social_res.text
+                social_method = social_res.extraction_method
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        else:
+            try:
+                raw_text, jsonld_node = await scraper.fetch_url_content(url)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
     elif url:
         source_url = url
-
-    base_url, model = await asyncio.to_thread(_read_ollama_config)
 
     try:
         parsed = await ollama_client.chat_structured(
@@ -112,7 +129,12 @@ async def parse_recipe(payload: IngestParseRequest):
             response_model=RecipeData,
             temperature=0.1,
         )
-        extraction_method = "jsonld+ollama" if jsonld_node else "ollama"
+        if social_method:
+            extraction_method = f"{social_method}+ollama"
+        elif jsonld_node:
+            extraction_method = "jsonld+ollama"
+        else:
+            extraction_method = "ollama"
         return IngestParseResponse(
             source_type="url" if source_type == "url" else "paste",
             source_url=source_url,

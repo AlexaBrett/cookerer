@@ -4,7 +4,7 @@ A self-hosted cooking app powered by your local Ollama LLM, packaged as a **sing
 
 ## Features
 
-* **Paste-Anything Recipe Ingestion:** Paste messy Instagram captions, food blog text, or URLs (reads Schema.org JSON-LD or scrapes readable text) and extract clean structured ingredients, steps, timers, and **Mise en Place** prep tasks via Ollama structured outputs.
+* **Paste-Anything & Social Reels Ingestion:** Paste messy Instagram captions, food blog URLs, or share **Instagram Reels / TikTok / YouTube Shorts** directly from your phone. Cookerer pulls captions via `yt-dlp`, optionally transcribes spoken audio via an external GPU Whisper server, and extracts structured ingredients, steps, timers, and **Mise en Place** prep tasks via Ollama.
 * **Versioned Recipes + Structured Diffs:** Every recipe version (`v1`, `v2`, `v3`…) saves a full normalized snapshot **and** computes a structured diff against its parent using stable ingredient/step IDs (with fuzzy fallback matching). Inspect inline word-level diffs or compare *any* two versions.
 * **Version-Pinned Cook Notes:** Attach cooking notes, dates, and 1–5 star ratings to specific recipe versions (`v1`, `v2`). Both you and the LLM see exactly which version each note applies to.
 * **Version-Aware Chef Chat:** Real-time streaming chat with your local Ollama model that automatically reads the active recipe, its version diff history, and all version-pinned notes.
@@ -51,6 +51,13 @@ services:
   * `PUID` = `99`, `PGID` = `100` (Unraid default `nobody:users`; the entrypoint adjusts `/data` ownership and drops privileges via `gosu`)
   * `OLLAMA_BASE_URL` = `http://<unraid-ip>:11434` (or `http://ollama:11434` if on the same custom Docker bridge network as Ollama; if targeting `host.docker.internal`, add `--add-host=host.docker.internal:host-gateway` to Extra Parameters)
   * `OLLAMA_MODEL` = `qwen4:32b` (you can also switch models live inside the **Settings** tab!)
+  * *(Optional)* `WHISPER_BASE_URL` = `http://<unraid-ip>:8001` (OpenAI-compatible Whisper container such as `ghcr.io/speaches-ai/speaches:latest-cuda` for transcribing spoken Reels/TikToks)
+  * *(Optional)* `WHISPER_MODEL` = `Systran/faster-whisper-small`
+  * *(Optional)* Mount a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt` if Instagram rate-limits anonymous Reel fetches.
+
+### Sharing Reels from Your Phone
+* **iOS (Apple Shortcut):** Open **Settings → Share from Phone** in Cookerer to copy your host's deep-link URL (`https://<your-cookerer>/import?url=`), then create a 2-action Shortcut enabled for the Share Sheet (*Receive URLs → Open URLs* pointing to that template + Shortcut Input).
+* **Android (PWA Share Target):** Open Cookerer over HTTPS (e.g., via Tailscale Serve or reverse proxy) in Chrome and tap **Install App / Add to Home Screen**. Cookerer will appear directly in Android's native Share Sheet.
 
 ---
 
