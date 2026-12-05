@@ -52,15 +52,23 @@ def create_app() -> FastAPI:
 
             @app.get("/{full_path:path}")
             async def serve_spa(full_path: str):
-                # Never mask unmatched /api/* routes as 200 HTML
-                if full_path == "api" or full_path.startswith("api/"):
+                rel = full_path.lstrip("/")
+                # Never mask unmatched /api/* (or //api/*) routes as 200 HTML
+                if rel == "api" or rel.startswith("api/"):
                     raise HTTPException(status_code=404, detail="Not found.")
 
-                rel = full_path.lstrip("/")
-                if rel:
-                    candidate = (static_root / rel).resolve()
-                    if candidate.is_relative_to(static_root) and candidate.is_file():
-                        return FileResponse(str(candidate))
+                if rel and "\x00" not in rel:
+                    try:
+                        candidate = (static_root / rel).resolve()
+                    except ValueError:
+                        candidate = None
+                    if (
+                        candidate is not None
+                        and candidate.is_relative_to(static_root)
+                        and candidate.is_file()
+                    ):
+                        headers = {"Cache-Control": "no-cache"} if candidate == index_file else None
+                        return FileResponse(str(candidate), headers=headers)
 
                 return FileResponse(
                     str(index_file),

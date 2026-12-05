@@ -7,7 +7,7 @@ import json
 import re
 import socket
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -42,7 +42,7 @@ def _parse_iso_duration_minutes(raw: Any) -> int | None:
     hours = int(match.group(3) or 0)
     minutes = int(match.group(4) or 0)
     seconds = int(match.group(5) or 0)
-    total = weeks * 7 * 1440 + days * 1440 + hours * 60 + minutes + (1 if seconds >= 30 else 0)
+    total = weeks * 7 * 1440 + days * 1440 + hours * 60 + minutes + round(seconds / 60)
     return total if total > 0 else None
 
 
@@ -113,7 +113,9 @@ def jsonld_to_recipe_data(node: dict) -> RecipeData:
 
     raw_yield = node.get("recipeYield")
     if isinstance(raw_yield, list):
-        first_valid = next((_clean_html_text(y) for y in raw_yield if y is not None and _clean_html_text(y)), "")
+        first_valid = next(
+            (_clean_html_text(y) for y in raw_yield if y is not None and _clean_html_text(y)), ""
+        )
         servings = first_valid
     else:
         servings = _clean_html_text(raw_yield)
@@ -128,7 +130,9 @@ def jsonld_to_recipe_data(node: dict) -> RecipeData:
     elif isinstance(raw_keywords, list):
         tags = [_clean_html_text(k).lower() for k in raw_keywords if k is not None and _clean_html_text(k)]
 
-    ingredients = [IngredientItem(item=line) for line in _normalize_ingredients_list(node.get("recipeIngredient"))]
+    ingredients = [
+        IngredientItem(item=line) for line in _normalize_ingredients_list(node.get("recipeIngredient"))
+    ]
     steps = [StepItem(text=s) for s in _extract_instructions_list(node.get("recipeInstructions"))]
 
     return ensure_item_ids(
@@ -167,8 +171,23 @@ def format_jsonld_for_llm(node: dict) -> str:
     return "\n".join(parts)
 
 
-async def _validate_public_http_url(url: str) -> str:
-    """Validate URL scheme and ensure all resolved IPs are globally routable (SSRF protection)."""
+def _is_public_routable_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+async def _resolve_and_pin_public_url(url: str) -> tuple[str, str, str, str]:
+    """Validate URL + resolved IPs and return (original_url, pinned_ip_url, host_header, hostname)."""
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Please enter a valid http:// or https:// URL.")
@@ -186,19 +205,28 @@ async def _validate_public_http_url(url: str) -> str:
     if not infos:
         raise ValueError(f"Could not resolve hostname '{hostname}'.")
 
+    validated_ips: list[str] = []
     for info in infos:
         ip_str = info[4][0]
-        ip = ipaddress.ip_address(ip_str)
-        if not ip.is_global:
-            raise ValueError("URLs pointing to private, loopback, or internal network addresses are blocked.")
+        if not _is_public_routable_ip(ip_str):
+            raise ValueError(
+                "URLs pointing to private, loopback, multicast, or internal network addresses are blocked."
+            )
+        validated_ips.append(ip_str)
 
-    return url.strip()
+    # Pin the first validated IP into the connect URL to prevent DNS rebinding TOCTOU
+    pinned_ip = validated_ips[0]
+    pinned_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    pinned_netloc = f"{pinned_host}:{parsed.port}" if parsed.port else pinned_host
+    pinned_url = urlunparse(
+        (parsed.scheme, pinned_netloc, parsed.path or "/", parsed.params, parsed.query, "")
+    )
+    return url.strip(), pinned_url, parsed.netloc, hostname
 
 
 def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
     soup = BeautifulSoup(html_doc, "html.parser")
 
-    # 1. Look for Schema.org Recipe JSON-LD (case-insensitive, allowing charset suffix)
     for script in soup.find_all("script"):
         script_type = (script.get("type") or "").lower()
         if "application/ld+json" not in script_type:
@@ -214,7 +242,6 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
         if recipe_node:
             return format_jsonld_for_llm(recipe_node), recipe_node
 
-    # 2. Fallback: extract clean readable text
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "aside"]):
         tag.decompose()
 
@@ -229,10 +256,10 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
 
 
 async def fetch_url_content(url: str) -> tuple[str, dict | None]:
-    """Fetch a public recipe URL safely (SSRF-checked per redirect, size-capped) and parse it."""
-    current_url = await _validate_public_http_url(url)
+    """Fetch a public recipe URL safely (IP-pinned against DNS rebinding, size-capped) and parse it."""
+    current_url = url.strip()
 
-    headers = {
+    base_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -243,27 +270,43 @@ async def fetch_url_content(url: str) -> tuple[str, dict | None]:
 
     html_doc = ""
     try:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=httpx.Timeout(15.0)) as client:
+        async with httpx.AsyncClient(
+            follow_redirects=False,
+            trust_env=False,
+            timeout=httpx.Timeout(15.0),
+        ) as client:
             for _ in range(MAX_REDIRECTS + 1):
-                async with client.stream("GET", current_url, headers=headers) as resp:
+                orig_url, pinned_url, host_header, hostname = await _resolve_and_pin_public_url(
+                    current_url
+                )
+                req_headers = {**base_headers, "Host": host_header}
+                extensions = {"sni_hostname": hostname.encode("ascii", errors="ignore")}
+
+                async with client.stream(
+                    "GET", pinned_url, headers=req_headers, extensions=extensions
+                ) as resp:
                     if resp.status_code in (301, 302, 303, 307, 308):
                         location = resp.headers.get("location")
                         if not location:
                             raise ValueError("Redirect response missing Location header.")
-                        current_url = await _validate_public_http_url(urljoin(current_url, location))
+                        current_url = urljoin(orig_url, location)
                         continue
 
                     resp.raise_for_status()
                     ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
                     if ctype and ctype not in _ALLOWED_CONTENT_TYPES:
-                        raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
+                        raise ValueError(
+                            f"Unsupported content type '{ctype}'. Expected an HTML recipe page."
+                        )
 
                     chunks: list[bytes] = []
                     total_bytes = 0
                     async for chunk in resp.aiter_bytes():
                         total_bytes += len(chunk)
                         if total_bytes > MAX_RESPONSE_BYTES:
-                            raise ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead.")
+                            raise ValueError(
+                                "Page is too large to scrape (>3 MB). Paste the recipe text instead."
+                            )
                         chunks.append(chunk)
 
                     encoding = resp.encoding or "utf-8"

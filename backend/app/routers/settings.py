@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -29,7 +31,7 @@ def liveness_check():
 
 @router.get("/health")
 async def health_check():
-    base_url, model = _read_effective_config()
+    base_url, model = await asyncio.to_thread(_read_effective_config)
     reachable, models, error = await ollama_client.check_connection(base_url)
     model_available = False
     if reachable:
@@ -91,7 +93,7 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
 @router.get("/settings/models")
 async def list_ollama_models(base_url: str | None = None):
-    effective_url, _ = _read_effective_config()
+    effective_url, _ = await asyncio.to_thread(_read_effective_config)
     raw_target = base_url if base_url is not None else effective_url
     try:
         target_url = ollama_client.validate_ollama_base_url(raw_target)

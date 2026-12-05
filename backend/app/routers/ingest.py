@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
@@ -36,6 +38,45 @@ class _PrepTasksEnvelope(BaseModel):
     prep_tasks: list[PrepTaskItem] = Field(default_factory=list)
 
 
+def _read_ollama_config() -> tuple[str, str]:
+    db = db_module.SessionLocal()
+    try:
+        return get_effective_ollama_config(db)
+    finally:
+        db.close()
+
+
+def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[RecipeData, str, str, str]:
+    db = db_module.SessionLocal()
+    try:
+        recipe = (
+            db.query(Recipe)
+            .options(selectinload(Recipe.versions))
+            .filter(Recipe.id == recipe_id)
+            .first()
+        )
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+        versions = sorted(recipe.versions, key=lambda v: v.version_number)
+        if not versions:
+            raise HTTPException(status_code=400, detail="Recipe has no versions.")
+
+        ver_by_id = {v.id: v for v in versions}
+        if version_id:
+            version = ver_by_id.get(version_id)
+            if not version:
+                raise HTTPException(status_code=404, detail="Recipe version not found.")
+        else:
+            version = ver_by_id.get(recipe.current_version_id or "") or versions[-1]
+
+        data = RecipeData.model_validate(version.data_json)
+        recipe_md = format_recipe_markdown(data, version.version_number, version.label)
+        base_url, model = get_effective_ollama_config(db)
+        return data, recipe_md, base_url, model
+    finally:
+        db.close()
+
+
 @router.post("/ingest/parse", response_model=IngestParseResponse)
 async def parse_recipe(payload: IngestParseRequest):
     raw_text = payload.text.strip()
@@ -58,12 +99,7 @@ async def parse_recipe(payload: IngestParseRequest):
     elif url:
         source_url = url
 
-    # Read Ollama settings in a short-lived DB session so no connection is held during LLM inference
-    db = db_module.SessionLocal()
-    try:
-        base_url, model = get_effective_ollama_config(db)
-    finally:
-        db.close()
+    base_url, model = await asyncio.to_thread(_read_ollama_config)
 
     try:
         parsed = await ollama_client.chat_structured(
@@ -111,33 +147,9 @@ async def generate_mise_en_place(
     recipe_id: str,
     payload: MiseEnPlaceGenerateRequest,
 ):
-    db = db_module.SessionLocal()
-    try:
-        recipe = (
-            db.query(Recipe)
-            .options(selectinload(Recipe.versions))
-            .filter(Recipe.id == recipe_id)
-            .first()
-        )
-        if not recipe:
-            raise HTTPException(status_code=404, detail="Recipe not found.")
-        versions = sorted(recipe.versions, key=lambda v: v.version_number)
-        if not versions:
-            raise HTTPException(status_code=400, detail="Recipe has no versions.")
-
-        ver_by_id = {v.id: v for v in versions}
-        if payload.version_id:
-            version = ver_by_id.get(payload.version_id)
-            if not version:
-                raise HTTPException(status_code=404, detail="Recipe version not found.")
-        else:
-            version = ver_by_id.get(recipe.current_version_id or "") or versions[-1]
-
-        data = RecipeData.model_validate(version.data_json)
-        recipe_md = format_recipe_markdown(data, version.version_number, version.label)
-        base_url, model = get_effective_ollama_config(db)
-    finally:
-        db.close()
+    data, recipe_md, base_url, model = await asyncio.to_thread(
+        _load_recipe_for_prep, recipe_id, payload.version_id
+    )
 
     prompt = (
         "Generate a practical Mise en Place checklist for this recipe: every chopping, measuring, "

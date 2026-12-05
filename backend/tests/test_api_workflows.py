@@ -212,13 +212,20 @@ def test_ingest_parse_and_jsonld_fallback(client: TestClient, monkeypatch):
     assert body_url["data"]["steps"][0]["text"] == "Whisk & cook."
 
 
-def test_ssrf_blocks_loopback_and_private_urls(client: TestClient):
+def test_ssrf_blocks_loopback_private_multicast_and_iso_seconds(client: TestClient):
     r_loopback = client.post("/api/ingest/parse", json={"url": "http://127.0.0.1:8000/api/settings"})
     assert r_loopback.status_code == 422
     assert "blocked" in r_loopback.json()["detail"].lower()
 
     r_meta = client.post("/api/ingest/parse", json={"url": "http://169.254.169.254/latest/meta-data/"})
     assert r_meta.status_code == 422
+
+    r_multicast = client.post("/api/ingest/parse", json={"url": "http://224.0.0.1/test"})
+    assert r_multicast.status_code == 422
+
+    # ISO duration seconds rounding (PT180S == 3 minutes)
+    assert scraper._parse_iso_duration_minutes("PT180S") == 3
+    assert scraper._parse_iso_duration_minutes("PT1H30M") == 90
 
 
 def test_streaming_chat_error_handling_and_draft_version(client: TestClient, monkeypatch):
@@ -301,9 +308,11 @@ def test_streaming_chat_error_handling_and_draft_version(client: TestClient, mon
 def test_settings_validation_and_liveness(client: TestClient):
     assert client.get("/api/health/live").json() == {"status": "ok"}
 
-    # Invalid URL rejected
-    r_bad = client.put("/api/settings", json={"ollama_base_url": "ftp://bad-host"})
-    assert r_bad.status_code == 422
+    # Invalid scheme, invalid port, and cloud metadata link-local IP rejected
+    assert client.put("/api/settings", json={"ollama_base_url": "ftp://bad-host"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:99999"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://192.168.1.50:abc"}).status_code == 422
+    assert client.put("/api/settings", json={"ollama_base_url": "http://169.254.169.254"}).status_code == 422
 
     r_put = client.put(
         "/api/settings",
@@ -312,6 +321,21 @@ def test_settings_validation_and_liveness(client: TestClient):
     assert r_put.status_code == 200
     assert r_put.json()["ollama_base_url"] == "http://192.168.1.50:11434"
     assert r_put.json()["ollama_model"] == "qwen4:32b"
+
+
+def test_patch_recipe_syncs_active_version_title(client: TestClient):
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    rid = created["id"]
+    vid = created["active_version"]["id"]
+
+    patched = client.patch(f"/api/recipes/{rid}", json={"title": "Renamed Pasta"}).json()
+    assert patched["title"] == "Renamed Pasta"
+    assert patched["active_version"]["data"]["title"] == "Renamed Pasta"
+
+    # Re-activating the same version must NOT revert the PATCHed title
+    client.post(f"/api/recipes/{rid}/versions/{vid}/activate")
+    after = client.get(f"/api/recipes/{rid}").json()
+    assert after["title"] == "Renamed Pasta"
 
 
 def test_spa_security_blocks_path_traversal_and_unknown_api(tmp_path, monkeypatch):
@@ -336,9 +360,17 @@ def test_spa_security_blocks_path_traversal_and_unknown_api(tmp_path, monkeypatc
             r_trav = tc.get("/%2e%2e/secret.txt")
             assert "TOP_SECRET" not in r_trav.text
 
-            # Unmatched /api/* must return 404 JSON, not 200 HTML
+            # Unmatched /api/* and //api/* must return 404 JSON, not 200 HTML
             r_api_404 = tc.get("/api/does-not-exist")
             assert r_api_404.status_code == 404
             assert r_api_404.headers["content-type"].startswith("application/json")
+
+            r_double_slash_api = tc.get("http://testserver//api/does-not-exist")
+            assert r_double_slash_api.status_code == 404
+
+            # Null byte in path must not crash with 500
+            r_null = tc.get("/foo%00bar")
+            assert r_null.status_code == 200
+            assert "Cookerer" in r_null.text
     finally:
         test_engine.dispose()

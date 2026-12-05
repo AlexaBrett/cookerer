@@ -231,6 +231,18 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
         recipe.description = payload.description.strip()
     if "source_url" in fields:
         recipe.source_url = payload.source_url
+
+    # Keep active version's title/description in sync so activate_version never silently reverts PATCH edits
+    if ("title" in fields or "description" in fields) and recipe.current_version_id:
+        active_ver = db.get(RecipeVersion, recipe.current_version_id)
+        if active_ver and active_ver.recipe_id == recipe.id:
+            updated_json = dict(active_ver.data_json)
+            if "title" in fields and payload.title is not None:
+                updated_json["title"] = recipe.title
+            if "description" in fields and payload.description is not None:
+                updated_json["description"] = recipe.description
+            active_ver.data_json = updated_json
+
     recipe.updated_at = utcnow()
     db.commit()
     return load_recipe_detail(db, recipe.id)

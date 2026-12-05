@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
@@ -36,6 +38,55 @@ class _DraftVersionEnvelope(BaseModel):
     @classmethod
     def _strip_summary(cls, v):
         return v.strip() if isinstance(v, str) else v
+
+
+def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
+    db = db_module.SessionLocal()
+    try:
+        recipe = (
+            db.query(Recipe)
+            .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
+            .filter(Recipe.id == recipe_id)
+            .first()
+        )
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+
+        versions = sorted(recipe.versions, key=lambda v: v.version_number)
+        if not versions:
+            raise HTTPException(status_code=400, detail="Recipe has no versions.")
+
+        version_by_id = {v.id: v for v in versions}
+        base_ver = (
+            version_by_id.get(payload.base_version_id)
+            if payload.base_version_id
+            else version_by_id.get(recipe.current_version_id or "") or versions[-1]
+        )
+        if not base_ver:
+            raise HTTPException(status_code=404, detail="Base version not found.")
+
+        notes_for_context = recipe.notes if payload.include_notes else []
+        system_prompt, _ = build_recipe_system_prompt(recipe, versions, notes_for_context, base_ver)
+
+        chat_snippet = ""
+        if payload.include_chat:
+            recent_chat = (
+                db.query(ChatMessage)
+                .filter(ChatMessage.recipe_id == recipe.id)
+                .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+                .limit(10)
+                .all()
+            )
+            if recent_chat:
+                recent_chat.reverse()
+                lines = [f"{m.role.upper()}: {m.content}" for m in recent_chat]
+                chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
+
+        base_data = RecipeData.model_validate(base_ver.data_json)
+        base_url, model = get_effective_ollama_config(db)
+        return base_ver.id, base_ver.version_number, base_data, system_prompt, chat_snippet, base_url, model
+    finally:
+        db.close()
 
 
 @router.get("/versions", response_model=list[VersionSummaryOut])
@@ -187,53 +238,15 @@ async def draft_next_version(
     payload: DraftVersionRequest,
 ):
     """Ask Ollama to propose v(N+1) incorporating cook notes, chat advice, and/or instructions."""
-    db = db_module.SessionLocal()
-    try:
-        recipe = (
-            db.query(Recipe)
-            .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
-            .filter(Recipe.id == recipe_id)
-            .first()
-        )
-        if not recipe:
-            raise HTTPException(status_code=404, detail="Recipe not found.")
-
-        versions = sorted(recipe.versions, key=lambda v: v.version_number)
-        if not versions:
-            raise HTTPException(status_code=400, detail="Recipe has no versions.")
-
-        version_by_id = {v.id: v for v in versions}
-        base_ver = (
-            version_by_id.get(payload.base_version_id)
-            if payload.base_version_id
-            else version_by_id.get(recipe.current_version_id or "") or versions[-1]
-        )
-        if not base_ver:
-            raise HTTPException(status_code=404, detail="Base version not found.")
-
-        notes_for_context = recipe.notes if payload.include_notes else []
-        system_prompt, _ = build_recipe_system_prompt(recipe, versions, notes_for_context, base_ver)
-
-        chat_snippet = ""
-        if payload.include_chat:
-            recent_chat = (
-                db.query(ChatMessage)
-                .filter(ChatMessage.recipe_id == recipe.id)
-                .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
-                .limit(10)
-                .all()
-            )
-            if recent_chat:
-                recent_chat.reverse()
-                lines = [f"{m.role.upper()}: {m.content}" for m in recent_chat]
-                chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
-
-        base_ver_id = base_ver.id
-        base_ver_num = base_ver.version_number
-        base_data = RecipeData.model_validate(base_ver.data_json)
-        base_url, model = get_effective_ollama_config(db)
-    finally:
-        db.close()
+    (
+        base_ver_id,
+        base_ver_num,
+        base_data,
+        system_prompt,
+        chat_snippet,
+        base_url,
+        model,
+    ) = await asyncio.to_thread(_load_draft_context, recipe_id, payload)
 
     user_goal = payload.instruction.strip() or (
         "Incorporate the cook notes and recent chat suggestions into an improved next version of this recipe."

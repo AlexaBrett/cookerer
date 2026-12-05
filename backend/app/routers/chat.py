@@ -55,33 +55,7 @@ def _load_recipe_context(db: Session, recipe_id: str, version_id: str | None = N
     return recipe, active, system_prompt, summary
 
 
-@router.get("", response_model=ChatHistoryOut)
-def get_chat_history(recipe_id: str, version_id: str | None = None, db: Session = Depends(get_db)):
-    _, _, _, summary = _load_recipe_context(db, recipe_id, version_id=version_id)
-    messages = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.recipe_id == recipe_id)
-        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
-        .all()
-    )
-    return ChatHistoryOut(
-        messages=[_to_chat_out(m) for m in messages],
-        context_summary=summary,
-    )
-
-
-@router.delete("", status_code=204)
-def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
-    recipe = db.get(Recipe, recipe_id)
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
-    db.query(ChatMessage).filter(ChatMessage.recipe_id == recipe_id).delete()
-    db.commit()
-
-
-@router.post("")
-async def send_chat_message(recipe_id: str, payload: ChatRequest):
-    # Use a short-lived DB session so no connection is held open across the SSE stream
+def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
     db = db_module.SessionLocal()
     try:
         recipe, active_ver, system_prompt, summary = _load_recipe_context(
@@ -113,12 +87,76 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
             {"role": m.role, "content": m.content} for m in recent_turns
         ]
 
-        user_msg_out = _to_chat_out(user_msg).model_dump(mode="json")
-        active_ver_id = active_ver.id
-        recipe_id_val = recipe.id
-        summary_dict = summary.model_dump()
+        return (
+            base_url,
+            model,
+            recipe.id,
+            active_ver.id,
+            ollama_messages,
+            _to_chat_out(user_msg).model_dump(mode="json"),
+            summary.model_dump(),
+        )
     finally:
         db.close()
+
+
+def _persist_assistant_turn(recipe_id: str, version_id: str, content: str, model: str) -> dict:
+    save_db = db_module.SessionLocal()
+    try:
+        assistant_msg = ChatMessage(
+            recipe_id=recipe_id,
+            version_id=version_id,
+            role="assistant",
+            content=content,
+            model_used=model,
+        )
+        save_db.add(assistant_msg)
+        save_db.commit()
+        save_db.refresh(assistant_msg)
+        return _to_chat_out(assistant_msg).model_dump(mode="json")
+    except Exception:
+        save_db.rollback()
+        raise
+    finally:
+        save_db.close()
+
+
+@router.get("", response_model=ChatHistoryOut)
+def get_chat_history(recipe_id: str, version_id: str | None = None, db: Session = Depends(get_db)):
+    _, _, _, summary = _load_recipe_context(db, recipe_id, version_id=version_id)
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.recipe_id == recipe_id)
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+        .all()
+    )
+    return ChatHistoryOut(
+        messages=[_to_chat_out(m) for m in messages],
+        context_summary=summary,
+    )
+
+
+@router.delete("", status_code=204)
+def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
+    recipe = db.get(Recipe, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+    db.query(ChatMessage).filter(ChatMessage.recipe_id == recipe_id).delete()
+    db.commit()
+
+
+@router.post("")
+async def send_chat_message(recipe_id: str, payload: ChatRequest):
+    # Offload sync SQLite read/write to a worker thread and close DB before streaming
+    (
+        base_url,
+        model,
+        recipe_id_val,
+        active_ver_id,
+        ollama_messages,
+        user_msg_out,
+        summary_dict,
+    ) = await asyncio.to_thread(_prepare_chat_turn, recipe_id, payload)
 
     async def event_stream():
         yield f"data: {json.dumps({'type': 'start', 'user_message': user_msg_out, 'context_summary': summary_dict})}\n\n"
@@ -132,8 +170,6 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
             ):
                 collected.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
-        except asyncio.CancelledError:
-            return
         except ollama_client.OllamaError as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
             return
@@ -146,25 +182,13 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
             yield f"data: {json.dumps({'type': 'error', 'error': 'Ollama returned an empty reply.'})}\n\n"
             return
 
-        save_db = db_module.SessionLocal()
         try:
-            assistant_msg = ChatMessage(
-                recipe_id=recipe_id_val,
-                version_id=active_ver_id,
-                role="assistant",
-                content=full_reply,
-                model_used=model,
+            assistant_out = await asyncio.to_thread(
+                _persist_assistant_turn, recipe_id_val, active_ver_id, full_reply, model
             )
-            save_db.add(assistant_msg)
-            save_db.commit()
-            save_db.refresh(assistant_msg)
-            assistant_out = _to_chat_out(assistant_msg).model_dump(mode="json")
         except Exception as exc:
-            save_db.rollback()
             yield f"data: {json.dumps({'type': 'error', 'error': f'Failed to save reply: {type(exc).__name__}'})}\n\n"
             return
-        finally:
-            save_db.close()
 
         yield f"data: {json.dumps({'type': 'done', 'assistant_message': assistant_out})}\n\n"
 
