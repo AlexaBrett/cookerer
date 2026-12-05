@@ -159,6 +159,9 @@ export function ImportRecipePage() {
         urlParam && !/^[a-z][a-z0-9+.-]*:/i.test(urlParam) ? urlParam : '';
       const combinedText = [titleParam, textParam, safeFallbackUrlText].filter(Boolean).join('\n\n');
       if (combinedText) {
+        parseAbortRef.current?.abort();
+        setPendingAutoUrl(null);
+        setParsing(false);
         setMode('paste');
         setRawText(combinedText);
         setParsedDraft(null);

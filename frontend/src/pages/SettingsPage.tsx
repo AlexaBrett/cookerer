@@ -184,15 +184,13 @@ export function SettingsPage() {
       if (prevUrl !== updated.ollama_base_url) {
         loadModels(updated.ollama_base_url);
       }
-      if (prevWhisperUrl !== updated.whisper_base_url) {
-        if (updated.whisper_base_url) {
-          testWhisperConnection(updated.whisper_base_url);
-        } else {
-          whisperAbortRef.current?.abort();
-          setWhisperTesting(false);
-          setWhisperStatus(null);
-          setWhisperModels([]);
-        }
+      if (!updated.whisper_base_url) {
+        whisperAbortRef.current?.abort();
+        setWhisperTesting(false);
+        setWhisperStatus(null);
+        setWhisperModels([]);
+      } else if (prevWhisperUrl !== updated.whisper_base_url) {
+        testWhisperConnection(updated.whisper_base_url);
       }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -463,8 +461,10 @@ export function SettingsPage() {
                     {m}
                   </option>
                 ))}
-                {!whisperModels.includes(whisperModel) && whisperModel.trim() && (
-                  <option value="__custom__">Custom: {whisperModel}</option>
+                {!whisperModels.includes(whisperModel) && (
+                  <option value="__custom__">
+                    Custom: {whisperModel.trim() || '(default)'}
+                  </option>
                 )}
               </select>
             )}
@@ -544,6 +544,9 @@ export function SettingsPage() {
                 </>
               )}
             </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copiedShortcut ? 'Shortcut URL template copied to clipboard.' : ''}
+            </span>
           </div>
         </div>
 
