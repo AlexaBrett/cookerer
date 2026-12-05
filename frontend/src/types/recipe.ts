@@ -1,0 +1,247 @@
+export interface IngredientItem {
+  id: string;
+  item: string;
+  amount: string;
+  unit: string;
+  notes: string;
+  group: string;
+}
+
+export interface PrepTaskItem {
+  id: string;
+  text: string;
+  ingredient_ids: string[];
+}
+
+export interface StepItem {
+  id: string;
+  text: string;
+  timer_minutes: number | null;
+}
+
+export interface RecipeData {
+  title: string;
+  description: string;
+  servings: string;
+  prep_time_minutes: number | null;
+  cook_time_minutes: number | null;
+  tags: string[];
+  ingredients: IngredientItem[];
+  prep_tasks: PrepTaskItem[];
+  steps: StepItem[];
+}
+
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface TagDiff {
+  added: string[];
+  removed: string[];
+}
+
+export interface IngredientModification {
+  id: string;
+  before: IngredientItem;
+  after: IngredientItem;
+  changes: Record<string, { before: string; after: string }>;
+}
+
+export interface IngredientDiff {
+  added: IngredientItem[];
+  removed: IngredientItem[];
+  modified: IngredientModification[];
+  reordered: boolean;
+}
+
+export interface TextDiffToken {
+  op: 'equal' | 'delete' | 'insert';
+  text: string;
+}
+
+export interface PrepTaskModification {
+  id: string;
+  before: PrepTaskItem;
+  after: PrepTaskItem;
+  tokens: TextDiffToken[];
+}
+
+export interface PrepTaskDiff {
+  added: PrepTaskItem[];
+  removed: PrepTaskItem[];
+  modified: PrepTaskModification[];
+  reordered: boolean;
+}
+
+export interface StepModification {
+  id: string;
+  before_index: number;
+  after_index: number;
+  before: StepItem;
+  after: StepItem;
+  tokens: TextDiffToken[];
+  timer_changed: { before: number | null; after: number | null } | null;
+}
+
+export interface StepDiff {
+  added: StepItem[];
+  removed: StepItem[];
+  modified: StepModification[];
+  reordered: boolean;
+}
+
+export interface RecipeDiff {
+  has_changes: boolean;
+  metadata: FieldChange[];
+  tags: TagDiff;
+  ingredients: IngredientDiff;
+  prep_tasks: PrepTaskDiff;
+  steps: StepDiff;
+  stats: Record<string, number>;
+}
+
+export interface NoteOut {
+  id: string;
+  recipe_id: string;
+  version_id: string;
+  version_number: number | null;
+  content: string;
+  rating: number | null;
+  cooked_at: string | null;
+  target_type: string;
+  target_id: string | null;
+  created_at: string;
+}
+
+export interface VersionSummaryOut {
+  id: string;
+  recipe_id: string;
+  version_number: number;
+  label: string;
+  parent_version_id: string | null;
+  change_summary: string;
+  diff_stats: Record<string, number>;
+  notes_count: number;
+  created_at: string;
+}
+
+export interface VersionDetailOut {
+  id: string;
+  recipe_id: string;
+  version_number: number;
+  label: string;
+  parent_version_id: string | null;
+  data: RecipeData;
+  diff_from_parent: RecipeDiff | null;
+  change_summary: string;
+  created_at: string;
+}
+
+export interface RecipeListItemOut {
+  id: string;
+  title: string;
+  description: string;
+  source_type: string;
+  current_version_id: string | null;
+  current_version_number: number;
+  versions_count: number;
+  notes_count: number;
+  latest_rating: number | null;
+  tags: string[];
+  prep_time_minutes: number | null;
+  cook_time_minutes: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecipeDetailOut {
+  id: string;
+  title: string;
+  description: string;
+  source_url: string | null;
+  source_type: string;
+  source_raw: string;
+  current_version_id: string | null;
+  active_version: VersionDetailOut;
+  versions: VersionSummaryOut[];
+  notes: NoteOut[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CompareVersionsOut {
+  from_version: VersionSummaryOut;
+  to_version: VersionSummaryOut;
+  diff: RecipeDiff;
+  summary_text: string;
+}
+
+export interface IngestParseResponse {
+  source_type: 'paste' | 'url';
+  source_url: string | null;
+  source_raw: string;
+  extraction_method: string;
+  data: RecipeData;
+}
+
+export interface DraftVersionResponse {
+  base_version_id: string;
+  base_version_number: number;
+  proposed_data: RecipeData;
+  change_summary: string;
+  diff: RecipeDiff;
+}
+
+export interface ChatMessageOut {
+  id: string;
+  recipe_id: string | null;
+  version_id: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  model_used: string;
+  created_at: string;
+}
+
+export interface ChatContextSummary {
+  active_version_number: number;
+  versions_count: number;
+  diffs_count: number;
+  notes_count: number;
+}
+
+export interface ChatHistoryOut {
+  messages: ChatMessageOut[];
+  context_summary: ChatContextSummary;
+}
+
+export interface HealthResponse {
+  status: string;
+  ollama: {
+    base_url: string;
+    model: string;
+    reachable: boolean;
+    models_count: number;
+    model_available: boolean;
+    error: string | null;
+  };
+}
+
+export interface SettingsOut {
+  ollama_base_url: string;
+  ollama_model: string;
+  database_path: string;
+  env_defaults: {
+    ollama_base_url: string;
+    ollama_model: string;
+  };
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  size: number | null;
+  modified_at: string | null;
+  parameter_size: string | null;
+  quantization_level: string | null;
+}
