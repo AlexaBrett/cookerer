@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /app/backend \
 
 COPY --from=frontend-builder /build/frontend/dist /app/static
 COPY docker/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh && mkdir -p /data
+RUN chmod +x /app/entrypoint.sh && mkdir -p /data && chown 99:100 /data
 
 EXPOSE 8000
 
