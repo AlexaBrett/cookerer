@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session, selectinload
+
+import app.db as db_module
+from app.config import get_effective_ollama_config
+from app.db import get_db
+from app.models import ChatMessage, Recipe
+from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest
+from app.services import ollama_client
+from app.services.context_builder import build_recipe_system_prompt
+
+router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
+
+
+def _to_chat_out(msg: ChatMessage) -> ChatMessageOut:
+    return ChatMessageOut(
+        id=msg.id,
+        recipe_id=msg.recipe_id,
+        version_id=msg.version_id,
+        role="assistant" if msg.role == "assistant" else "user",
+        content=msg.content,
+        model_used=msg.model_used,
+        created_at=msg.created_at,
+    )
+
+
+def _load_recipe_context(db: Session, recipe_id: str, version_id: str | None = None):
+    recipe = (
+        db.query(Recipe)
+        .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
+        .filter(Recipe.id == recipe_id)
+        .first()
+    )
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+    versions = sorted(recipe.versions, key=lambda v: v.version_number)
+    if not versions:
+        raise HTTPException(status_code=400, detail="Recipe has no versions.")
+
+    ver_by_id = {v.id: v for v in versions}
+    if version_id is not None:
+        active = ver_by_id.get(version_id)
+        if not active:
+            raise HTTPException(status_code=404, detail="Recipe version not found.")
+    else:
+        active = ver_by_id.get(recipe.current_version_id or "") or versions[-1]
+
+    system_prompt, summary = build_recipe_system_prompt(recipe, versions, recipe.notes, active)
+    return recipe, active, system_prompt, summary
+
+
+def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
+    db = db_module.SessionLocal()
+    try:
+        recipe, active_ver, system_prompt, summary = _load_recipe_context(
+            db, recipe_id, version_id=payload.version_id
+        )
+        base_url, model = get_effective_ollama_config(db)
+
+        user_msg = ChatMessage(
+            recipe_id=recipe.id,
+            version_id=active_ver.id,
+            role="user",
+            content=payload.message.strip(),
+            model_used=model,
+        )
+        db.add(user_msg)
+        db.commit()
+        db.refresh(user_msg)
+
+        recent_turns = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.recipe_id == recipe.id)
+            .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+            .limit(20)
+            .all()
+        )
+        recent_turns.reverse()
+
+        ollama_messages = [{"role": "system", "content": system_prompt}] + [
+            {"role": m.role, "content": m.content} for m in recent_turns
+        ]
+
+        return (
+            base_url,
+            model,
+            recipe.id,
+            active_ver.id,
+            ollama_messages,
+            _to_chat_out(user_msg).model_dump(mode="json"),
+            summary.model_dump(),
+        )
+    finally:
+        db.close()
+
+
+def _persist_assistant_turn(recipe_id: str, version_id: str, content: str, model: str) -> dict:
+    save_db = db_module.SessionLocal()
+    try:
+        assistant_msg = ChatMessage(
+            recipe_id=recipe_id,
+            version_id=version_id,
+            role="assistant",
+            content=content,
+            model_used=model,
+        )
+        save_db.add(assistant_msg)
+        save_db.commit()
+        save_db.refresh(assistant_msg)
+        return _to_chat_out(assistant_msg).model_dump(mode="json")
+    except Exception:
+        save_db.rollback()
+        raise
+    finally:
+        save_db.close()
+
+
+@router.get("", response_model=ChatHistoryOut)
+def get_chat_history(recipe_id: str, version_id: str | None = None, db: Session = Depends(get_db)):
+    _, _, _, summary = _load_recipe_context(db, recipe_id, version_id=version_id)
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.recipe_id == recipe_id)
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+        .all()
+    )
+    return ChatHistoryOut(
+        messages=[_to_chat_out(m) for m in messages],
+        context_summary=summary,
+    )
+
+
+@router.delete("", status_code=204)
+def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
+    recipe = db.get(Recipe, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+    db.query(ChatMessage).filter(ChatMessage.recipe_id == recipe_id).delete()
+    db.commit()
+
+
+@router.post("")
+async def send_chat_message(recipe_id: str, payload: ChatRequest):
+    # Offload sync SQLite read/write to a worker thread and close DB before streaming
+    (
+        base_url,
+        model,
+        recipe_id_val,
+        active_ver_id,
+        ollama_messages,
+        user_msg_out,
+        summary_dict,
+    ) = await asyncio.to_thread(_prepare_chat_turn, recipe_id, payload)
+
+    async def event_stream():
+        yield f"data: {json.dumps({'type': 'start', 'user_message': user_msg_out, 'context_summary': summary_dict})}\n\n"
+
+        collected: list[str] = []
+        try:
+            async for token in ollama_client.chat_stream(
+                base_url=base_url,
+                model=model,
+                messages=ollama_messages,
+            ):
+                collected.append(token)
+                yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+        except ollama_client.OllamaError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+            return
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Unexpected stream error: {type(exc).__name__}'})}\n\n"
+            return
+
+        full_reply = "".join(collected).strip()
+        if not full_reply:
+            yield f"data: {json.dumps({'type': 'error', 'error': 'Ollama returned an empty reply.'})}\n\n"
+            return
+
+        try:
+            assistant_out = await asyncio.to_thread(
+                _persist_assistant_turn, recipe_id_val, active_ver_id, full_reply, model
+            )
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Failed to save reply: {type(exc).__name__}'})}\n\n"
+            return
+
+        yield f"data: {json.dumps({'type': 'done', 'assistant_message': assistant_out})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
