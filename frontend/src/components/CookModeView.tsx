@@ -1,0 +1,830 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChefHat,
+  Clock,
+  Flame,
+  ListChecks,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Sun,
+  X,
+} from 'lucide-react';
+import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
+
+interface CookModeViewProps {
+  recipeTitle: string;
+  versionNumber: number;
+  data: RecipeData;
+  generatingPrep?: boolean;
+  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
+  onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
+  onClose: () => void;
+}
+
+interface TimerState {
+  remainingSec: number;
+  endsAt: number | null;
+  finished: boolean;
+}
+
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+  addEventListener: (event: 'release', handler: () => void) => void;
+  removeEventListener: (event: 'release', handler: () => void) => void;
+}
+
+function formatSeconds(totalSec: number): string {
+  const clamped = Math.max(0, totalSec);
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function CookModeView({
+  recipeTitle,
+  versionNumber,
+  data,
+  generatingPrep = false,
+  onGenerateMiseEnPlace,
+  onSaveMiseEnPlace,
+  onClose,
+}: CookModeViewProps) {
+  // Default into Mise en Place so all prep is completed before turning on the heat
+  const [stage, setStage] = useState<'prep' | 'cook'>('prep');
+  const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
+  const [prepUnsaved, setPrepUnsaved] = useState(false);
+  const [savingPrep, setSavingPrep] = useState(false);
+  const [prepError, setPrepError] = useState<string | null>(null);
+
+  const [checkedPrep, setCheckedPrep] = useState<Record<string, boolean>>({});
+  const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
+  const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
+  const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
+
+  // Screen Wake Lock
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const finishedChimedRef = useRef<Set<string>>(new Set());
+
+  const ensureAudioUnlocked = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // ignore unsupported audio environments
+    }
+  };
+
+  const playGentleChime = async () => {
+    try {
+      ensureAudioUnlocked();
+      const ctx = audioCtxRef.current;
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.65);
+    } catch {
+      // ignore audio errors
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+    };
+  }, []);
+
+  // Step Timers using wall-clock endsAt timestamps (accurate even when backgrounded)
+  const [timers, setTimers] = useState<Record<string, TimerState>>(() => {
+    const init: Record<string, TimerState> = {};
+    data.steps.forEach((s) => {
+      if (s.timer_minutes && s.timer_minutes > 0) {
+        init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
+      }
+    });
+    return init;
+  });
+
+  useEffect(() => {
+    setLocalPrepTasks(data.prep_tasks);
+    setPrepUnsaved(false);
+  }, [data.prep_tasks]);
+
+  const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
+  const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
+  const finishedTimerCount = Object.values(timers).filter((t) => t.finished).length;
+
+  const hasRunningTimerRef = useRef(false);
+  hasRunningTimerRef.current = hasRunningTimer;
+
+  const requestClose = () => {
+    if (
+      hasRunningTimerRef.current &&
+      !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
+    ) {
+      return;
+    }
+    onClose();
+  };
+
+  // Body scroll lock, focus management & Escape key to exit modal
+  useEffect(() => {
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialogRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (
+          hasRunningTimerRef.current &&
+          !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
+        ) {
+          return;
+        }
+        onClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!dialogRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (document.activeElement === first || document.activeElement === dialogRef.current) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      prevFocused?.focus?.();
+    };
+  }, [onClose]);
+
+  // Reset scroll position and keep focus trapped inside dialog when switching stages
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      dialogRef.current.focus();
+    }
+  }, [stage]);
+
+  // Acquire & re-acquire Screen Wake Lock safely (effect-scoped in-flight guard for StrictMode)
+  useEffect(() => {
+    let active = true;
+    let lockInFlight = false;
+    const onRelease = () => {
+      if (active) setWakeLockActive(false);
+    };
+
+    const requestLock = async () => {
+      if (lockInFlight) return;
+      const nav = navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+      };
+      if (!nav.wakeLock || document.visibilityState !== 'visible') return;
+
+      lockInFlight = true;
+      try {
+        const lock = await nav.wakeLock.request('screen');
+        if (!active) {
+          await lock.release().catch(() => {});
+          return;
+        }
+        const previous = wakeLockRef.current;
+        if (previous && previous !== lock) {
+          previous.removeEventListener('release', onRelease);
+          previous.release().catch(() => {});
+        }
+        lock.addEventListener('release', onRelease);
+        wakeLockRef.current = lock;
+        setWakeLockActive(true);
+      } catch {
+        if (active) setWakeLockActive(false);
+      } finally {
+        lockInFlight = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        requestLock();
+      }
+    };
+
+    requestLock();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const lock = wakeLockRef.current;
+      if (lock) {
+        lock.removeEventListener('release', onRelease);
+        lock.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, []);
+
+  // Stable interval only while at least one timer is actively running
+  useEffect(() => {
+    if (!hasRunningTimer) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTimers((prev) => {
+        let changed = false;
+        const next: Record<string, TimerState> = {};
+        for (const [k, t] of Object.entries(prev)) {
+          if (t.endsAt === null) {
+            next[k] = t;
+            continue;
+          }
+          const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
+          if (remaining <= 0) {
+            changed = true;
+            next[k] = { remainingSec: 0, endsAt: null, finished: true };
+          } else if (remaining !== t.remainingSec) {
+            changed = true;
+            next[k] = { ...t, remainingSec: remaining };
+          } else {
+            next[k] = t;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [hasRunningTimer]);
+
+  // Trigger chime outside state updater when any timer transitions to finished
+  useEffect(() => {
+    let shouldChime = false;
+    for (const [stepId, t] of Object.entries(timers)) {
+      if (t.finished && !finishedChimedRef.current.has(stepId)) {
+        finishedChimedRef.current.add(stepId);
+        shouldChime = true;
+      } else if (!t.finished) {
+        finishedChimedRef.current.delete(stepId);
+      }
+    }
+    if (shouldChime) playGentleChime();
+  }, [timers]);
+
+  const effectivePrepTasks: { id: string; text: string; derived: boolean }[] = useMemo(() => {
+    if (localPrepTasks.length > 0) {
+      return localPrepTasks.map((p) => ({ id: p.id, text: p.text, derived: false }));
+    }
+    return data.ingredients
+      .filter((ing) => ing.notes.trim().length > 0)
+      .map((ing) => {
+        const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+        return {
+          id: `derived-${ing.id}`,
+          text: `${ing.notes.charAt(0).toUpperCase() + ing.notes.slice(1)}: ${qty ? `${qty} ` : ''}${ing.item}`,
+          derived: true,
+        };
+      });
+  }, [localPrepTasks, data.ingredients]);
+
+  const groupedIngredients = useMemo(() => {
+    const map = new Map<string, IngredientItem[]>();
+    for (const ing of data.ingredients) {
+      const grp = ing.group.trim() || 'Ingredients';
+      const arr = map.get(grp) ?? [];
+      arr.push(ing);
+      map.set(grp, arr);
+    }
+    return Array.from(map.entries());
+  }, [data.ingredients]);
+
+  const totalPrepChecklist = effectivePrepTasks.length + data.ingredients.length;
+  const donePrepChecklist =
+    effectivePrepTasks.filter((p) => checkedPrep[p.id]).length +
+    data.ingredients.filter((i) => checkedIngredients[i.id]).length;
+  const prepPercent =
+    totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
+
+  const doneStepsCount = data.steps.filter((s) => checkedSteps[s.id]).length;
+
+  const toggleTimer = (stepId: string, defaultMinutes: number) => {
+    ensureAudioUnlocked();
+    setTimers((prev) => {
+      const cur = prev[stepId];
+      if (!cur) return prev;
+      if (cur.endsAt !== null) {
+        // Pause
+        const remaining = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
+        return { ...prev, [stepId]: { remainingSec: remaining, endsAt: null, finished: false } };
+      }
+      // Start (or restart from full duration if previously finished)
+      const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
+      return {
+        ...prev,
+        [stepId]: {
+          remainingSec: startSec,
+          endsAt: Date.now() + startSec * 1000,
+          finished: false,
+        },
+      };
+    });
+  };
+
+  const resetTimer = (stepId: string, minutes: number) => {
+    setTimers((prev) => ({
+      ...prev,
+      [stepId]: { remainingSec: minutes * 60, endsAt: null, finished: false },
+    }));
+  };
+
+  const handleGeneratePrep = async () => {
+    if (!onGenerateMiseEnPlace) return;
+    setPrepError(null);
+    try {
+      const generated = await onGenerateMiseEnPlace();
+      if (generated === null) return;
+      if (generated.length > 0) {
+        setLocalPrepTasks(generated);
+        setPrepUnsaved(true);
+      } else {
+        setPrepError('Ollama did not return any prep tasks for this recipe.');
+      }
+    } catch (err) {
+      setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+    }
+  };
+
+  const handleSavePrep = async () => {
+    if (!onSaveMiseEnPlace || localPrepTasks.length === 0) return;
+    setSavingPrep(true);
+    setPrepError(null);
+    try {
+      await onSaveMiseEnPlace(localPrepTasks);
+      setPrepUnsaved(false);
+    } catch (err) {
+      setPrepError(err instanceof Error ? err.message : 'Failed to save prep tasks to recipe.');
+    } finally {
+      setSavingPrep(false);
+    }
+  };
+
+  return (
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
+      className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
+    >
+      {/* Live region for screen-reader timer completion */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {finishedTimerCount > 0
+          ? `${finishedTimerCount} cooking timer${finishedTimerCount === 1 ? '' : 's'} finished.`
+          : ''}
+      </div>
+
+      {/* Top Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF5F2] text-[#3D6B56]">
+            <ChefHat className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-lg font-semibold text-[#1F1B18]">
+              {recipeTitle}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B6056]">
+              <span className="font-mono">v{versionNumber}</span>
+              {wakeLockActive && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">
+                  <Sun className="h-3 w-3" /> Screen awake
+                </span>
+              )}
+              {(runningTimerCount > 0 || finishedTimerCount > 0) && (
+                <button
+                  type="button"
+                  onClick={() => setStage('cook')}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
+                    finishedTimerCount > 0
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]'
+                  }`}
+                >
+                  <Clock className="h-3 w-3" />
+                  {finishedTimerCount > 0
+                    ? `${finishedTimerCount} timer done!`
+                    : `${runningTimerCount} running`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Two-Stage Mode Switcher */}
+        <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+          <button
+            type="button"
+            aria-pressed={stage === 'prep'}
+            onClick={() => setStage('prep')}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+              stage === 'prep'
+                ? 'bg-[#3D6B56] text-white shadow-sm'
+                : 'text-[#6B6056] hover:text-[#1F1B18]'
+            }`}
+          >
+            <ListChecks className="h-4 w-4" />
+            1. Mise en Place
+            <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+              {donePrepChecklist}/{totalPrepChecklist}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={stage === 'cook'}
+            onClick={() => setStage('cook')}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+              stage === 'cook'
+                ? 'bg-[#C8553D] text-white shadow-sm'
+                : 'text-[#6B6056] hover:text-[#1F1B18]'
+            }`}
+          >
+            <Flame className="h-4 w-4" />
+            2. Cook
+            <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+              {doneStepsCount}/{data.steps.length}
+            </span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={requestClose}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
+          aria-label="Exit cook mode"
+        >
+          <X className="h-4 w-4" /> Exit
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        {stage === 'prep' ? (
+          <div className="mx-auto max-w-4xl space-y-6">
+            {/* Progress Banner */}
+            <div className="rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-xl font-semibold text-[#1F1B18]">
+                    Mise en Place — Prep Everything First
+                  </h3>
+                  <p className="text-sm text-[#2E5443]">
+                    Measure ingredients and finish chopping before turning on the heat.
+                  </p>
+                </div>
+                <div className="text-right font-mono text-sm font-semibold text-[#2E5443]">
+                  {prepPercent}% ready
+                </div>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Mise en Place readiness"
+                aria-valuenow={prepPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/80"
+              >
+                <div
+                  className="h-full rounded-full bg-[#3D6B56] transition-all duration-300"
+                  style={{ width: `${prepPercent}%` }}
+                />
+              </div>
+            </div>
+
+            {prepError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                {prepError}
+              </div>
+            )}
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              {/* Prep Tasks Column */}
+              <section className="space-y-3 rounded-2xl border border-[#E5DDD2] bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-display text-lg font-semibold text-[#1F1B18]">Prep Tasks</h4>
+                  <div className="flex items-center gap-1.5">
+                    {prepUnsaved && onSaveMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleSavePrep}
+                        disabled={savingPrep}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#3D6B56] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2E5443] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingPrep ? 'Saving...' : 'Save to recipe'}
+                      </button>
+                    )}
+                    {onGenerateMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleGeneratePrep}
+                        disabled={generatingPrep}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {generatingPrep
+                          ? 'Organizing prep...'
+                          : localPrepTasks.length > 0
+                          ? 'Refresh with AI'
+                          : 'Generate with AI'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {effectivePrepTasks.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#E5DDD2] p-4 text-sm text-[#6B6056]">
+                    No separate prep tasks listed. Check off your ingredients on the right, or click{' '}
+                    <strong>Generate with AI</strong> to build a chopping &amp; preheating
+                    checklist.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {effectivePrepTasks.map((task) => {
+                      const done = !!checkedPrep[task.id];
+                      return (
+                        <li key={task.id}>
+                          <button
+                            type="button"
+                            aria-pressed={done}
+                            onClick={() =>
+                              setCheckedPrep((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
+                            }
+                            className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                              done
+                                ? 'border-[#3D6B56]/30 bg-[#EFF5F2]/70 text-[#6B6056]'
+                                : 'border-[#E5DDD2] bg-white text-[#1F1B18] hover:border-[#3D6B56]/50'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                done
+                                  ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
+                                  : 'border-[#C8BEB0] bg-white'
+                              }`}
+                            >
+                              {done && <Check className="h-3.5 w-3.5" />}
+                            </span>
+                            <span className={`text-base leading-snug ${done ? 'line-through' : ''}`}>
+                              {task.text}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              {/* Gather Ingredients Column */}
+              <section className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-5">
+                <h4 className="font-display text-lg font-semibold text-[#1F1B18]">
+                  Gather &amp; Measure Ingredients
+                </h4>
+                {groupedIngredients.map(([group, items]) => (
+                  <div key={group} className="space-y-2">
+                    {groupedIngredients.length > 1 && (
+                      <h5 className="text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+                        {group}
+                      </h5>
+                    )}
+                    <ul className="space-y-1.5">
+                      {items.map((ing) => {
+                        const done = !!checkedIngredients[ing.id];
+                        const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                        return (
+                          <li key={ing.id}>
+                            <button
+                              type="button"
+                              aria-pressed={done}
+                              onClick={() =>
+                                setCheckedIngredients((prev) => ({
+                                  ...prev,
+                                  [ing.id]: !prev[ing.id],
+                                }))
+                              }
+                              className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                                done
+                                  ? 'border-[#3D6B56]/30 bg-[#EFF5F2]/60 text-[#6B6056]'
+                                  : 'border-[#E5DDD2] bg-[#FAF7F2]/50 text-[#1F1B18] hover:border-[#3D6B56]/50'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                  done
+                                    ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
+                                    : 'border-[#C8BEB0] bg-white'
+                                }`}
+                              >
+                                {done && <Check className="h-3.5 w-3.5" />}
+                              </span>
+                              <span className={`text-base ${done ? 'line-through' : ''}`}>
+                                {qty && <strong className="font-semibold">{qty} </strong>}
+                                {ing.item}
+                                {ing.notes && (
+                                  <span className="text-sm text-[#6B6056]"> — {ing.notes}</span>
+                                )}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </section>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setStage('cook')}
+                className="inline-flex items-center gap-2 rounded-2xl bg-[#C8553D] px-6 py-3.5 text-base font-semibold text-white shadow-md hover:bg-[#A9422D]"
+              >
+                {prepPercent === 100 ? 'All Prepped — Start Cooking' : 'Start Cooking Steps'}
+                <ArrowRight className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-3xl space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-2xl font-semibold text-[#1F1B18]">Cooking Steps</h3>
+              <button
+                type="button"
+                aria-expanded={showIngredientsDrawer}
+                onClick={() => setShowIngredientsDrawer((v) => !v)}
+                className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
+              >
+                {showIngredientsDrawer ? 'Hide Ingredients' : 'Quick Peek Ingredients'}
+              </button>
+            </div>
+
+            {showIngredientsDrawer && (
+              <div className="rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-sm">
+                <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
+                  {data.ingredients.map((ing) => {
+                    const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                    return (
+                      <li key={ing.id} className="text-[#1F1B18]">
+                        <span className="font-semibold">{qty}</span> {ing.item}
+                        {ing.notes ? <span className="text-[#6B6056]"> ({ing.notes})</span> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            <ol className="space-y-4">
+              {data.steps.map((step, idx) => {
+                const done = !!checkedSteps[step.id];
+                const timer = timers[step.id];
+                const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
+                return (
+                  <li
+                    key={step.id}
+                    className={`rounded-2xl border p-5 transition ${
+                      done
+                        ? 'border-[#3D6B56]/30 bg-[#EFF5F2]/50 opacity-70'
+                        : 'border-[#E5DDD2] bg-white shadow-sm'
+                    }`}
+                  >
+                    <div className="flex items-start gap-4">
+                      <button
+                        type="button"
+                        aria-pressed={done}
+                        aria-label={`Mark step ${idx + 1} ${done ? 'not done' : 'done'}`}
+                        onClick={() =>
+                          setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
+                        }
+                        className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm font-bold transition ${
+                          done
+                            ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
+                            : 'border-[#C8553D] text-[#C8553D] hover:bg-[#FDF1EE]'
+                        }`}
+                      >
+                        {done ? <Check className="h-4 w-4" /> : idx + 1}
+                      </button>
+
+                      <div className="flex-1 space-y-3">
+                        <p
+                          onClick={() =>
+                            setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
+                          }
+                          className={`cursor-pointer text-lg leading-relaxed ${
+                            done ? 'text-[#6B6056] line-through' : 'text-[#1F1B18]'
+                          }`}
+                        >
+                          {step.text}
+                        </p>
+
+                        {timer && step.timer_minutes && (
+                          <div
+                            className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 ${
+                              timer.finished
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                : isRunning
+                                ? 'border-[#C8553D]/40 bg-[#FDF1EE] text-[#C8553D]'
+                                : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18]'
+                            }`}
+                          >
+                            <Clock className="h-4 w-4" />
+                            <span className="font-mono text-base font-semibold">
+                              {timer.finished ? 'Done!' : formatSeconds(timer.remainingSec)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleTimer(step.id, step.timer_minutes!)}
+                              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
+                              aria-label={
+                                isRunning
+                                  ? `Pause step ${idx + 1} timer`
+                                  : `Start step ${idx + 1} timer`
+                              }
+                            >
+                              {isRunning ? (
+                                <Pause className="h-5 w-5" />
+                              ) : (
+                                <Play className="h-5 w-5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => resetTimer(step.id, step.timer_minutes!)}
+                              className="ml-1 flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
+                              aria-label={`Reset step ${idx + 1} timer`}
+                            >
+                              <RotateCcw className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
