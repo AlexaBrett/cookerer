@@ -77,12 +77,15 @@ export function RecipeDetailPage() {
   const [compareToId, setCompareToId] = useState('');
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareResult, setCompareResult] = useState<CompareVersionsOut | null>(null);
+  const compareContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Chat state + AbortController
   const [chatMessages, setChatMessages] = useState<ChatMessageOut[]>([]);
   const [contextSummary, setContextSummary] = useState<ChatContextSummary | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const isStreamingRef = useRef(false);
+  isStreamingRef.current = isStreaming;
   const [chatError, setChatError] = useState<string | null>(null);
 
   const loadSeqRef = useRef(0);
@@ -113,14 +116,16 @@ export function RecipeDetailPage() {
   );
 
   const loadChat = useCallback(
-    async (targetVersionId?: string) => {
+    async (targetVersionId?: string, opts?: { preserveMessagesWhileStreaming?: boolean }) => {
       if (!id) return;
       const seq = ++chatLoadSeqRef.current;
       try {
         const hist = await api.getChatHistory(id, targetVersionId);
         if (seq !== chatLoadSeqRef.current) return;
-        setChatMessages(hist.messages);
         setContextSummary(hist.context_summary);
+        if (!(opts?.preserveMessagesWhileStreaming && isStreamingRef.current)) {
+          setChatMessages(hist.messages);
+        }
       } catch {
         // non-fatal
       }
@@ -128,7 +133,11 @@ export function RecipeDetailPage() {
     [id]
   );
 
-  const handleCloseCookMode = useCallback(() => setCookModeOpen(false), []);
+  const handleCloseCookMode = useCallback(() => {
+    prepAbortRef.current?.abort();
+    setGeneratingPrep(false);
+    setCookModeOpen(false);
+  }, []);
 
   // Reset transient state & abort any in-flight requests when switching recipes or unmounting
   useEffect(() => {
@@ -186,6 +195,15 @@ export function RecipeDetailPage() {
 
   const handleActivateVersion = async (versionId: string) => {
     if (!id) return;
+    chatAbortRef.current?.abort();
+    draftAbortRef.current?.abort();
+    prepAbortRef.current?.abort();
+    setIsStreaming(false);
+    setStreamingText('');
+    setDraftingAi(false);
+    setGeneratingPrep(false);
+    setEditingNewVersion(false);
+    setAiDraft(null);
     try {
       await api.activateVersion(id, versionId);
       await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
@@ -262,8 +280,8 @@ export function RecipeDetailPage() {
     }
   };
 
-  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[]> => {
-    if (!id || !detail) return [];
+  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[] | null> => {
+    if (!id || !detail) return null;
     prepAbortRef.current?.abort();
     const controller = new AbortController();
     prepAbortRef.current = controller;
@@ -271,10 +289,11 @@ export function RecipeDetailPage() {
     setGeneratingPrep(true);
     try {
       const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
-      if (controller.signal.aborted) return [];
+      if (controller.signal.aborted) return null;
       return res.prep_tasks;
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return [];
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
+      if (controller.signal.aborted) return null;
       throw err;
     } finally {
       if (prepAbortRef.current === controller) {
@@ -344,6 +363,9 @@ export function RecipeDetailPage() {
     setCompareOpen(true);
     setCompareLoading(true);
     setCompareResult(null);
+    window.requestAnimationFrame(() => {
+      compareContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     try {
       const res = await api.compareVersions(id, fromId, toId);
       if (seq !== compareSeqRef.current) return;
@@ -364,12 +386,18 @@ export function RecipeDetailPage() {
   }) => {
     if (!id) return;
     await api.createNote(id, payload);
-    await Promise.all([loadRecipe(viewedVersionId), loadChat(viewedVersionId)]);
+    await Promise.all([
+      loadRecipe(viewedVersionId),
+      loadChat(viewedVersionId, { preserveMessagesWhileStreaming: true }),
+    ]);
   };
 
   const handleDeleteNote = async (noteId: string) => {
     await api.deleteNote(noteId);
-    await Promise.all([loadRecipe(viewedVersionId), loadChat(viewedVersionId)]);
+    await Promise.all([
+      loadRecipe(viewedVersionId),
+      loadChat(viewedVersionId, { preserveMessagesWhileStreaming: true }),
+    ]);
   };
 
   const handleSendChat = async (message: string) => {
@@ -690,7 +718,10 @@ export function RecipeDetailPage() {
 
       {/* Compare Any Two Versions Panel */}
       {compareOpen && (
-        <div className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-5 shadow-md">
+        <div
+          ref={compareContainerRef}
+          className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-5 shadow-md"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <GitCompare className="h-4 w-4 text-[#C8553D]" />
@@ -941,6 +972,7 @@ export function RecipeDetailPage() {
                   <button
                     key={t.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRightTab(t.id as 'chat' | 'notes' | 'history')}
                     className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
                       active

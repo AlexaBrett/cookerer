@@ -152,7 +152,7 @@ export function CookbookPage() {
             />
           ))}
         </div>
-      ) : recipes.length === 0 ? (
+      ) : recipes.length === 0 && !error ? (
         <div className="rounded-3xl border border-dashed border-[#D8CEC0] bg-white/60 px-6 py-16 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FDF1EE] text-[#C8553D]">
             <UtensilsCrossed className="h-6 w-6" />

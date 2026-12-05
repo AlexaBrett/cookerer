@@ -21,7 +21,7 @@ interface CookModeViewProps {
   versionNumber: number;
   data: RecipeData;
   generatingPrep?: boolean;
-  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[]>;
+  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
   onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
   onClose: () => void;
 }
@@ -172,6 +172,25 @@ export function CookModeView({
           return;
         }
         onClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || document.activeElement === dialogRef.current) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -354,6 +373,7 @@ export function CookModeView({
     setPrepError(null);
     try {
       const generated = await onGenerateMiseEnPlace();
+      if (generated === null) return;
       if (generated.length > 0) {
         setLocalPrepTasks(generated);
         setPrepUnsaved(true);
@@ -388,6 +408,11 @@ export function CookModeView({
       aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
       className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
     >
+      {/* Live region for screen-reader timer completion */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {finishedTimerCount > 0 ? `${finishedTimerCount} cooking timer finished.` : ''}
+      </div>
+
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
@@ -429,6 +454,7 @@ export function CookModeView({
         <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
           <button
             type="button"
+            aria-pressed={stage === 'prep'}
             onClick={() => setStage('prep')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
               stage === 'prep'
@@ -444,6 +470,7 @@ export function CookModeView({
           </button>
           <button
             type="button"
+            aria-pressed={stage === 'cook'}
             onClick={() => setStage('cook')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
               stage === 'cook'
@@ -702,7 +729,7 @@ export function CookModeView({
                         onClick={() =>
                           setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
                         }
-                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm font-bold transition ${
+                        className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm font-bold transition ${
                           done
                             ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
                             : 'border-[#C8553D] text-[#C8553D] hover:bg-[#FDF1EE]'

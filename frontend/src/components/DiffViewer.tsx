@@ -64,11 +64,13 @@ export function DiffViewer({
   const prepDelta =
     (diff.stats.prep_added ?? 0) +
     (diff.stats.prep_removed ?? 0) +
-    (diff.stats.prep_modified ?? 0);
+    (diff.stats.prep_modified ?? 0) +
+    (diff.stats.prep_reordered ?? 0);
   const stepDelta =
     (diff.stats.steps_added ?? 0) +
     (diff.stats.steps_removed ?? 0) +
-    (diff.stats.steps_modified ?? 0);
+    (diff.stats.steps_modified ?? 0) +
+    (diff.stats.steps_reordered ?? 0);
 
   return (
     <div className="space-y-4">

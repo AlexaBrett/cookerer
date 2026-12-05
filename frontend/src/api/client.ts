@@ -206,6 +206,7 @@ export const api = {
         signal,
       });
     } catch (err) {
+      if (signal?.aborted) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       callbacks.onError?.(err instanceof Error ? err.message : 'Network error connecting to chat.');
       return;
@@ -213,6 +214,7 @@ export const api = {
 
     if (!resp.ok || !resp.body) {
       const raw = await resp.text().catch(() => '');
+      if (signal?.aborted) return;
       callbacks.onError?.(extractErrorMessage(raw, resp.status));
       return;
     }

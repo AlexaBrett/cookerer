@@ -88,11 +88,15 @@ export function SettingsPage() {
         ollama_base_url: baseUrl.trim(),
         ollama_model: model.trim(),
       });
+      const prevUrl = settings?.ollama_base_url;
       setSettings(updated);
       setBaseUrl(updated.ollama_base_url);
       setModel(updated.ollama_model);
       setSavedToast(true);
       window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
+      if (prevUrl !== updated.ollama_base_url) {
+        loadModels(updated.ollama_base_url);
+      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -136,14 +140,14 @@ export function SettingsPage() {
           >
             Ollama Base URL
           </label>
-          <div className="mt-1.5 flex gap-2">
+          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
             <input
               id="ollama-base-url"
               type="url"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="http://192.168.1.50:11434"
-              className="flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
               required
             />
             <button
