@@ -29,9 +29,18 @@ export function VersionTimeline({
         const ingChanges =
           (stats.ingredients_added ?? 0) +
           (stats.ingredients_removed ?? 0) +
-          (stats.ingredients_modified ?? 0);
+          (stats.ingredients_modified ?? 0) +
+          (stats.ingredients_reordered ?? 0);
+        const prepChanges =
+          (stats.prep_added ?? 0) +
+          (stats.prep_removed ?? 0) +
+          (stats.prep_modified ?? 0) +
+          (stats.prep_reordered ?? 0);
         const stepChanges =
-          (stats.steps_added ?? 0) + (stats.steps_removed ?? 0) + (stats.steps_modified ?? 0);
+          (stats.steps_added ?? 0) +
+          (stats.steps_removed ?? 0) +
+          (stats.steps_modified ?? 0) +
+          (stats.steps_reordered ?? 0);
 
         return (
           <div
@@ -73,17 +82,22 @@ export function VersionTimeline({
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
                 {ingChanges > 0 && (
-                  <span className="rounded bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056] border border-[#E5DDD2]">
+                  <span className="rounded border border-[#E5DDD2] bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056]">
                     {ingChanges} ing Δ
                   </span>
                 )}
+                {prepChanges > 0 && (
+                  <span className="rounded border border-[#3D6B56]/30 bg-[#EFF5F2] px-1.5 py-0.5 text-[#2E5443]">
+                    {prepChanges} prep Δ
+                  </span>
+                )}
                 {stepChanges > 0 && (
-                  <span className="rounded bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056] border border-[#E5DDD2]">
+                  <span className="rounded border border-[#E5DDD2] bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056]">
                     {stepChanges} step Δ
                   </span>
                 )}
                 {ver.notes_count > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056] border border-[#E5DDD2]">
+                  <span className="inline-flex items-center gap-1 rounded border border-[#E5DDD2] bg-[#FAF7F2] px-1.5 py-0.5 text-[#6B6056]">
                     <MessageSquareText className="h-3 w-3" />
                     {ver.notes_count}
                   </span>

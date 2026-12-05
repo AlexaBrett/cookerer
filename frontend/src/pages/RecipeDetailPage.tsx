@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -35,6 +35,19 @@ import type {
   RecipeDetailOut,
 } from '../types/recipe';
 
+function getSafeExternalUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return null;
+}
+
 export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -51,36 +64,46 @@ export function RecipeDetailPage() {
 
   // Version editing & AI drafting state
   const [editingNewVersion, setEditingNewVersion] = useState(false);
+  const [editorSession, setEditorSession] = useState(0);
   const [savingVersion, setSavingVersion] = useState(false);
   const [aiDraft, setAiDraft] = useState<DraftVersionResponse | null>(null);
   const [draftingAi, setDraftingAi] = useState(false);
   const [generatingPrep, setGeneratingPrep] = useState(false);
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Arbitrary Version Comparison Modal
+  // Arbitrary Version Comparison Panel
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareFromId, setCompareFromId] = useState('');
   const [compareToId, setCompareToId] = useState('');
+  const [compareLoading, setCompareLoading] = useState(false);
   const [compareResult, setCompareResult] = useState<CompareVersionsOut | null>(null);
 
-  // Chat state
+  // Chat state + AbortController
   const [chatMessages, setChatMessages] = useState<ChatMessageOut[]>([]);
   const [contextSummary, setContextSummary] = useState<ChatContextSummary | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
+  const compareSeqRef = useRef(0);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
       if (!id) return;
+      const seq = ++loadSeqRef.current;
       try {
         const res = await api.getRecipe(id, targetVersionId);
+        if (seq !== loadSeqRef.current) return;
         setDetail(res);
         setViewedVersionId(res.active_version.id);
         setError(null);
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         setError(err instanceof Error ? err.message : 'Failed to load recipe.');
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
       }
     },
     [id]
@@ -100,23 +123,49 @@ export function RecipeDetailPage() {
     [id]
   );
 
+  // Reset transient state & abort any in-flight SSE stream when switching recipes or unmounting
   useEffect(() => {
+    chatAbortRef.current?.abort();
+    setEditingNewVersion(false);
+    setAiDraft(null);
+    setCompareOpen(false);
+    setCompareResult(null);
+    setCookModeOpen(false);
+    setShowInlineDiff(false);
+    setShowRawSource(false);
+    setChatError(null);
+    setIsStreaming(false);
+    setStreamingText('');
     setLoading(true);
     loadRecipe();
     loadChat();
-  }, [loadRecipe, loadChat]);
+
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, [id, loadRecipe, loadChat]);
+
+  const scrollEditorIntoView = () => {
+    window.requestAnimationFrame(() => {
+      editorContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const handleSelectVersion = async (versionId: string) => {
     setViewedVersionId(versionId);
-    await loadRecipe(versionId);
-    await loadChat(versionId);
+    setEditingNewVersion(false);
+    setAiDraft(null);
+    await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
   };
 
   const handleActivateVersion = async (versionId: string) => {
     if (!id) return;
-    await api.activateVersion(id, versionId);
-    await loadRecipe(versionId);
-    await loadChat(versionId);
+    try {
+      await api.activateVersion(id, versionId);
+      await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to set active version.');
+    }
   };
 
   const handleSaveNewVersion = async ({
@@ -141,8 +190,7 @@ export function RecipeDetailPage() {
       setEditingNewVersion(false);
       setAiDraft(null);
       setShowInlineDiff(true);
-      await loadRecipe(created.id);
-      await loadChat(created.id);
+      await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
     } finally {
       setSavingVersion(false);
     }
@@ -164,7 +212,9 @@ export function RecipeDetailPage() {
         include_chat: source === 'chat',
       });
       setAiDraft(draft);
+      setEditorSession((s) => s + 1);
       setEditingNewVersion(true);
+      scrollEditorIntoView();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not draft next version with Ollama.');
     } finally {
@@ -172,47 +222,63 @@ export function RecipeDetailPage() {
     }
   };
 
-  const handleGenerateMiseEnPlace = async (): Promise<PrepTaskItem[] | null> => {
-    if (!id || !detail) return null;
+  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[]> => {
+    if (!id || !detail) return [];
     setGeneratingPrep(true);
-    setError(null);
     try {
       const res = await api.generateMiseEnPlace(id, detail.active_version.id);
       return res.prep_tasks;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
-      return null;
     } finally {
       setGeneratingPrep(false);
     }
   };
 
-  const handleGenerateAndSaveMiseEnPlace = async () => {
-    if (!id || !detail) return;
-    const tasks = await handleGenerateMiseEnPlace();
-    if (!tasks || tasks.length === 0) return;
+  const handleSaveMiseEnPlaceTasks = async (tasks: PrepTaskItem[]) => {
+    if (!id || !detail || tasks.length === 0) return;
     const updatedData: RecipeData = { ...detail.active_version.data, prep_tasks: tasks };
     const created = await api.createVersion(id, {
       parent_version_id: detail.active_version.id,
-      label: detail.active_version.label || `v${detail.active_version.version_number + 1}`,
+      label: detail.active_version.label || `v${nextVersionNumber}`,
       change_summary: 'Added AI-generated Mise en Place prep checklist',
       data: updatedData,
       set_as_current: true,
     });
-    await loadRecipe(created.id);
-    await loadChat(created.id);
+    await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
+  };
+
+  const handleGenerateAndSaveMiseEnPlace = async () => {
+    if (!id || !detail) return;
+    setGeneratingPrep(true);
+    setError(null);
+    try {
+      const res = await api.generateMiseEnPlace(id, detail.active_version.id);
+      if (res.prep_tasks.length > 0) {
+        await handleSaveMiseEnPlaceTasks(res.prep_tasks);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+    } finally {
+      setGeneratingPrep(false);
+    }
   };
 
   const handleOpenCompare = async (fromId: string, toId: string) => {
     if (!id) return;
+    const seq = ++compareSeqRef.current;
     setCompareFromId(fromId);
     setCompareToId(toId);
     setCompareOpen(true);
+    setCompareLoading(true);
+    setCompareResult(null);
     try {
       const res = await api.compareVersions(id, fromId, toId);
+      if (seq !== compareSeqRef.current) return;
       setCompareResult(res);
     } catch (err) {
+      if (seq !== compareSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to compare versions.');
+    } finally {
+      if (seq === compareSeqRef.current) setCompareLoading(false);
     }
   };
 
@@ -224,24 +290,27 @@ export function RecipeDetailPage() {
   }) => {
     if (!id) return;
     await api.createNote(id, payload);
-    await loadRecipe(viewedVersionId);
-    await loadChat(viewedVersionId);
+    await Promise.all([loadRecipe(viewedVersionId), loadChat(viewedVersionId)]);
   };
 
   const handleDeleteNote = async (noteId: string) => {
     await api.deleteNote(noteId);
-    await loadRecipe(viewedVersionId);
-    await loadChat(viewedVersionId);
+    await Promise.all([loadRecipe(viewedVersionId), loadChat(viewedVersionId)]);
   };
 
   const handleSendChat = async (message: string) => {
     if (!id || !detail) return;
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
     setChatError(null);
     setIsStreaming(true);
     setStreamingText('');
 
+    const optimisticId = `temp-${Date.now()}`;
     const optimisticUser: ChatMessageOut = {
-      id: `temp-${Date.now()}`,
+      id: optimisticId,
       recipe_id: id,
       version_id: detail.active_version.id,
       role: 'user',
@@ -250,48 +319,75 @@ export function RecipeDetailPage() {
       created_at: new Date().toISOString(),
     };
     setChatMessages((prev) => [...prev, optimisticUser]);
+    let persistedUserConfirmed = false;
 
-    await api.streamChat(
-      id,
-      { message, version_id: detail.active_version.id },
-      {
-        onStart: (persistedUser, summary) => {
-          setContextSummary(summary);
-          setChatMessages((prev) =>
-            prev.map((m) => (m.id === optimisticUser.id ? persistedUser : m))
-          );
+    try {
+      await api.streamChat(
+        id,
+        { message, version_id: detail.active_version.id },
+        {
+          onStart: (persistedUser, summary) => {
+            persistedUserConfirmed = true;
+            setContextSummary(summary);
+            setChatMessages((prev) =>
+              prev.map((m) => (m.id === optimisticId ? persistedUser : m))
+            );
+          },
+          onToken: (tok) => {
+            setStreamingText((prev) => prev + tok);
+          },
+          onDone: (assistantMsg) => {
+            setChatMessages((prev) => [...prev, assistantMsg]);
+          },
+          onError: (errMsg) => {
+            if (!persistedUserConfirmed) {
+              setChatMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+            }
+            setChatError(errMsg);
+          },
         },
-        onToken: (tok) => {
-          setStreamingText((prev) => prev + tok);
-        },
-        onDone: (assistantMsg) => {
-          setIsStreaming(false);
-          setStreamingText('');
-          setChatMessages((prev) => [...prev, assistantMsg]);
-        },
-        onError: (errMsg) => {
-          setIsStreaming(false);
-          setStreamingText('');
-          setChatError(errMsg);
-        },
+        controller.signal
+      );
+    } finally {
+      if (chatAbortRef.current === controller) {
+        setIsStreaming(false);
+        setStreamingText('');
       }
-    );
+    }
   };
 
   const handleClearChat = async () => {
     if (!id) return;
-    await api.clearChatHistory(id);
-    setChatMessages([]);
+    chatAbortRef.current?.abort();
+    setIsStreaming(false);
+    setStreamingText('');
+    setChatError(null);
+    try {
+      await api.clearChatHistory(id);
+      setChatMessages([]);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Failed to clear chat history.');
+    }
   };
 
   const handleDeleteRecipe = async () => {
     if (!id || !detail) return;
     if (!window.confirm(`Delete "${detail.title}" and all its versions & notes?`)) return;
-    await api.deleteRecipe(id);
-    navigate('/');
+    try {
+      await api.deleteRecipe(id);
+      navigate('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete recipe.');
+    }
   };
 
   const activeVer = detail?.active_version;
+
+  const nextVersionNumber = useMemo(() => {
+    if (!detail || detail.versions.length === 0) return 2;
+    return Math.max(...detail.versions.map((v) => v.version_number), 0) + 1;
+  }, [detail]);
+
   const parentVer = useMemo(() => {
     if (!detail || !activeVer?.parent_version_id) return null;
     return detail.versions.find((v) => v.id === activeVer.parent_version_id) ?? null;
@@ -308,6 +404,8 @@ export function RecipeDetailPage() {
     }
     return Array.from(map.entries());
   }, [activeVer]);
+
+  const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
   if (loading) {
     return (
@@ -330,6 +428,9 @@ export function RecipeDetailPage() {
   }
 
   const data = activeVer.data;
+  const hasMetadata = Boolean(
+    data.servings || data.prep_time_minutes != null || data.cook_time_minutes != null || safeSourceUrl
+  );
 
   return (
     <div className="space-y-6">
@@ -340,7 +441,8 @@ export function RecipeDetailPage() {
           versionNumber={activeVer.version_number}
           data={data}
           generatingPrep={generatingPrep}
-          onGenerateMiseEnPlace={handleGenerateMiseEnPlace}
+          onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
+          onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
           onClose={() => setCookModeOpen(false)}
         />
       )}
@@ -358,6 +460,7 @@ export function RecipeDetailPage() {
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">{data.title}</h1>
             <select
+              aria-label="Select recipe version"
               value={activeVer.id}
               onChange={(e) => handleSelectVersion(e.target.value)}
               className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#C8553D] shadow-2xs focus:border-[#C8553D] focus:outline-none"
@@ -371,7 +474,9 @@ export function RecipeDetailPage() {
               ))}
             </select>
           </div>
-          {data.description && <p className="max-w-2xl text-sm text-[#6B6056]">{data.description}</p>}
+          {data.description && (
+            <p className="max-w-2xl text-sm text-[#6B6056]">{data.description}</p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -387,7 +492,9 @@ export function RecipeDetailPage() {
             type="button"
             onClick={() => {
               setAiDraft(null);
+              setEditorSession((s) => s + 1);
               setEditingNewVersion(true);
+              scrollEditorIntoView();
             }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#C8553D] px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#A9422D]"
           >
@@ -428,6 +535,7 @@ export function RecipeDetailPage() {
             onClick={handleDeleteRecipe}
             className="rounded-xl border border-[#E5DDD2] bg-white p-2 text-[#6B6056] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
             title="Delete recipe"
+            aria-label="Delete recipe"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -440,15 +548,18 @@ export function RecipeDetailPage() {
         </div>
       )}
 
-      {/* New Version / AI Draft Editor Modal */}
+      {/* New Version / AI Draft Editor */}
       {editingNewVersion && (
-        <div className="rounded-2xl border-2 border-[#C8553D]/40 bg-white p-6 shadow-lg space-y-5">
+        <div
+          ref={editorContainerRef}
+          className="space-y-5 rounded-2xl border-2 border-[#C8553D]/40 bg-white p-6 shadow-lg"
+        >
           <div className="flex items-center justify-between border-b border-[#E5DDD2] pb-3">
             <div>
               <h2 className="font-display text-2xl font-semibold text-[#1F1B18]">
                 {aiDraft
-                  ? `Review AI Draft for v${detail.versions.length + 1}`
-                  : `Create v${detail.versions.length + 1} (from v${activeVer.version_number})`}
+                  ? `Review AI Draft for v${nextVersionNumber}`
+                  : `Create v${nextVersionNumber} (from v${activeVer.version_number})`}
               </h2>
               <p className="text-xs text-[#6B6056]">
                 Changes are automatically stored as a structured diff against v
@@ -462,6 +573,7 @@ export function RecipeDetailPage() {
                 setAiDraft(null);
               }}
               className="rounded-lg p-1.5 text-[#6B6056] hover:bg-[#F2ECE3]"
+              aria-label="Close editor"
             >
               <X className="h-5 w-5" />
             </button>
@@ -472,7 +584,7 @@ export function RecipeDetailPage() {
               <DiffViewer
                 diff={aiDraft.diff}
                 fromLabel={`v${aiDraft.base_version_number}`}
-                toLabel={`Proposed v${detail.versions.length + 1}`}
+                toLabel={`Proposed v${nextVersionNumber}`}
                 changeSummary={aiDraft.change_summary}
                 compact
               />
@@ -480,8 +592,9 @@ export function RecipeDetailPage() {
           )}
 
           <RecipeEditor
+            key={`editor-${editorSession}-${aiDraft ? 'ai' : activeVer.id}`}
             initialData={aiDraft?.proposed_data ?? data}
-            submitLabel={`Save as v${detail.versions.length + 1}`}
+            submitLabel={`Save as v${nextVersionNumber}`}
             submitting={savingVersion}
             showVersionFields
             initialLabel={aiDraft ? 'AI-refined' : ''}
@@ -497,12 +610,13 @@ export function RecipeDetailPage() {
 
       {/* Compare Any Two Versions Panel */}
       {compareOpen && (
-        <div className="rounded-2xl border border-[#E5DDD2] bg-white p-5 shadow-md space-y-4">
+        <div className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-5 shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <GitCompare className="h-4 w-4 text-[#C8553D]" />
               <span className="font-display text-lg font-semibold">Compare Versions</span>
               <select
+                aria-label="From version"
                 value={compareFromId}
                 onChange={(e) => handleOpenCompare(e.target.value, compareToId)}
                 className="rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 font-mono text-xs"
@@ -515,6 +629,7 @@ export function RecipeDetailPage() {
               </select>
               <span className="text-xs text-[#6B6056]">to</span>
               <select
+                aria-label="To version"
                 value={compareToId}
                 onChange={(e) => handleOpenCompare(compareFromId, e.target.value)}
                 className="rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 font-mono text-xs"
@@ -530,17 +645,20 @@ export function RecipeDetailPage() {
               type="button"
               onClick={() => setCompareOpen(false)}
               className="rounded-lg p-1 text-[#6B6056] hover:bg-[#F2ECE3]"
+              aria-label="Close comparison"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          {compareResult && (
+          {compareLoading ? (
+            <div className="h-24 animate-pulse rounded-xl bg-[#FAF7F2]" />
+          ) : compareResult ? (
             <DiffViewer
               diff={compareResult.diff}
               fromLabel={`v${compareResult.from_version.version_number}`}
               toLabel={`v${compareResult.to_version.version_number}`}
             />
-          )}
+          ) : null}
         </div>
       )}
 
@@ -549,36 +667,38 @@ export function RecipeDetailPage() {
         {/* Left: Recipe Content */}
         <div className="space-y-6 lg:col-span-7">
           {/* Metadata Bar */}
-          <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E5DDD2] bg-white px-5 py-3.5 text-sm">
-            {data.servings && (
-              <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
-                <Users className="h-4 w-4 text-[#C8553D]" />
-                <strong>{data.servings}</strong>
-              </span>
-            )}
-            {data.prep_time_minutes != null && (
-              <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
-                <Clock className="h-4 w-4 text-[#3D6B56]" />
-                Prep: <strong>{data.prep_time_minutes}m</strong>
-              </span>
-            )}
-            {data.cook_time_minutes != null && (
-              <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
-                <Clock className="h-4 w-4 text-[#C8553D]" />
-                Cook: <strong>{data.cook_time_minutes}m</strong>
-              </span>
-            )}
-            {detail.source_url && (
-              <a
-                href={detail.source_url}
-                target="_blank"
-                rel="noreferrer"
-                className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-[#C8553D] hover:underline"
-              >
-                Source <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-          </div>
+          {hasMetadata && (
+            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E5DDD2] bg-white px-5 py-3.5 text-sm">
+              {data.servings && (
+                <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
+                  <Users className="h-4 w-4 text-[#C8553D]" />
+                  <strong>{data.servings}</strong>
+                </span>
+              )}
+              {data.prep_time_minutes != null && (
+                <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
+                  <Clock className="h-4 w-4 text-[#3D6B56]" />
+                  Prep: <strong>{data.prep_time_minutes}m</strong>
+                </span>
+              )}
+              {data.cook_time_minutes != null && (
+                <span className="inline-flex items-center gap-1.5 text-[#1F1B18]">
+                  <Clock className="h-4 w-4 text-[#C8553D]" />
+                  Cook: <strong>{data.cook_time_minutes}m</strong>
+                </span>
+              )}
+              {safeSourceUrl && (
+                <a
+                  href={safeSourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-[#C8553D] hover:underline"
+                >
+                  Source <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          )}
 
           {/* Inline Diff vs Parent */}
           {showInlineDiff && activeVer.diff_from_parent && (
@@ -593,7 +713,7 @@ export function RecipeDetailPage() {
           )}
 
           {/* Ingredients */}
-          <section className="rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs space-y-4">
+          <section className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-xl font-semibold text-[#1F1B18]">Ingredients</h2>
               <span className="font-mono text-xs text-[#6B6056]">
@@ -612,7 +732,10 @@ export function RecipeDetailPage() {
                   {items.map((ing) => {
                     const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
                     return (
-                      <li key={ing.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                      <li
+                        key={ing.id}
+                        className="flex items-baseline justify-between gap-3 py-2 text-sm"
+                      >
                         <span>
                           {qty && <strong className="font-semibold text-[#1F1B18]">{qty} </strong>}
                           <span className="text-[#1F1B18]">{ing.item}</span>
@@ -631,7 +754,7 @@ export function RecipeDetailPage() {
           </section>
 
           {/* Mise en Place Preview Card */}
-          <section className="rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2]/60 p-5 space-y-3">
+          <section className="space-y-3 rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2]/60 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ListChecks className="h-5 w-5 text-[#3D6B56]" />
@@ -683,18 +806,18 @@ export function RecipeDetailPage() {
           </section>
 
           {/* Steps */}
-          <section className="rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs space-y-4">
+          <section className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
             <h2 className="font-display text-xl font-semibold text-[#1F1B18]">Method</h2>
             <ol className="space-y-4">
               {data.steps.map((step, idx) => (
                 <li key={step.id} className="flex items-start gap-3.5">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D] border border-[#E5DDD2]">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E5DDD2] bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D]">
                     {idx + 1}
                   </span>
                   <div className="space-y-1">
                     <p className="text-sm leading-relaxed text-[#1F1B18]">{step.text}</p>
                     {step.timer_minutes != null && step.timer_minutes > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056] border border-[#E5DDD2]">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
                         <Clock className="h-3 w-3" /> {step.timer_minutes} min
                       </span>
                     )}
@@ -725,7 +848,7 @@ export function RecipeDetailPage() {
 
         {/* Right: Chef Chat, Cook Notes, Version History */}
         <aside className="lg:col-span-5">
-          <div className="sticky top-6 rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs">
+          <div className="sticky top-20 rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs">
             <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
               {[
                 { id: 'chat', label: 'Chef Chat', icon: Bot, count: chatMessages.length },
@@ -776,6 +899,7 @@ export function RecipeDetailPage() {
                 notes={detail.notes}
                 activeVersionId={activeVer.id}
                 activeVersionNumber={activeVer.version_number}
+                nextVersionNumber={nextVersionNumber}
                 onAddNote={handleAddNote}
                 onDeleteNote={handleDeleteNote}
                 onDraftFromNotes={() => handleDraftWithAi('notes')}

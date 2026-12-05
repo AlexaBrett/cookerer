@@ -66,6 +66,7 @@ export interface PrepTaskModification {
   before: PrepTaskItem;
   after: PrepTaskItem;
   tokens: TextDiffToken[];
+  ingredient_ids_changed?: { added: string[]; removed: string[] } | null;
 }
 
 export interface PrepTaskDiff {

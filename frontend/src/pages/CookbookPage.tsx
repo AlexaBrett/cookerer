@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed } from 'lucide-react';
 import { api } from '../api/client';
@@ -6,45 +6,67 @@ import type { RecipeListItemOut } from '../types/recipe';
 
 export function CookbookPage() {
   const [recipes, setRecipes] = useState<RecipeListItemOut[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
+  const isFirstMount = useRef(true);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const delay = isFirstMount.current ? 0 : 150;
+    isFirstMount.current = false;
+
     const timer = window.setTimeout(async () => {
       try {
-        setLoading(true);
-        const list = await api.listRecipes(query, selectedTag);
-        if (active) {
-          setRecipes(list);
-          setError(null);
+        setFetching(true);
+        const list = await api.listRecipes(query, selectedTag, controller.signal);
+        if (controller.signal.aborted) return;
+        setRecipes(list);
+        setError(null);
+
+        // Preserve unfiltered tag catalog so active filters never hide tag chips
+        if (!query && !selectedTag) {
+          const counts = new Map<string, number>();
+          for (const r of list) {
+            for (const t of r.tags) {
+              counts.set(t, (counts.get(t) ?? 0) + 1);
+            }
+          }
+          setKnownTags(
+            Array.from(counts.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 12)
+              .map(([t]) => t)
+          );
         }
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load recipes');
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : 'Failed to load recipes');
       } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) {
+          setInitialLoading(false);
+          setFetching(false);
+        }
       }
-    }, 150);
+    }, delay);
+
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [query, selectedTag]);
 
-  const allTags = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of recipes) {
-      for (const t of r.tags) {
-        counts.set(t, (counts.get(t) ?? 0) + 1);
-      }
+  const visibleTags = useMemo(() => {
+    if (selectedTag && !knownTags.includes(selectedTag)) {
+      return [selectedTag, ...knownTags];
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 12)
-      .map(([t]) => t);
-  }, [recipes]);
+    return knownTags;
+  }, [knownTags, selectedTag]);
+
+  const hasFilters = Boolean(query.trim() || selectedTag);
 
   return (
     <div className="space-y-6">
@@ -80,7 +102,7 @@ export function CookbookPage() {
           />
         </div>
 
-        {allTags.length > 0 && (
+        {(visibleTags.length > 0 || selectedTag) && (
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -93,7 +115,7 @@ export function CookbookPage() {
             >
               All
             </button>
-            {allTags.map((tag) => (
+            {visibleTags.map((tag) => (
               <button
                 key={tag}
                 type="button"
@@ -118,7 +140,7 @@ export function CookbookPage() {
       )}
 
       {/* Recipe Grid */}
-      {loading ? (
+      {initialLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((n) => (
             <div
@@ -133,14 +155,25 @@ export function CookbookPage() {
             <UtensilsCrossed className="h-6 w-6" />
           </div>
           <h2 className="font-display text-xl font-semibold text-[#1F1B18]">
-            {query || selectedTag ? 'No matching recipes' : 'Your recipe lab is empty'}
+            {hasFilters ? 'No matching recipes' : 'Your recipe lab is empty'}
           </h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-[#6B6056]">
-            {query || selectedTag
-              ? 'Try clearing your search or tag filter.'
+            {hasFilters
+              ? 'No recipes match your current search or tag filter.'
               : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your local Ollama model will turn it into v1 with ingredients, steps, and mise en place.'}
           </p>
-          {!query && !selectedTag && (
+          {hasFilters ? (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setSelectedTag('');
+              }}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#1F1B18] hover:bg-[#F2ECE3]"
+            >
+              Clear filters
+            </button>
+          ) : (
             <Link
               to="/import"
               className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#C8553D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#A9422D]"
@@ -150,7 +183,11 @@ export function CookbookPage() {
           )}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div
+          className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${
+            fetching ? 'opacity-60' : 'opacity-100'
+          }`}
+        >
           {recipes.map((recipe) => {
             const totalTime =
               (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
@@ -162,10 +199,10 @@ export function CookbookPage() {
               >
                 <div>
                   <div className="mb-2 flex items-start justify-between gap-2">
-                    <h2 className="font-display text-lg font-semibold leading-snug text-[#1F1B18] group-hover:text-[#C8553D] transition">
+                    <h2 className="font-display text-lg font-semibold leading-snug text-[#1F1B18] transition group-hover:text-[#C8553D]">
                       {recipe.title}
                     </h2>
-                    <span className="shrink-0 rounded-md bg-[#FAF7F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D] border border-[#E5DDD2]">
+                    <span className="shrink-0 rounded-md border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D]">
                       v{recipe.current_version_number}
                     </span>
                   </div>

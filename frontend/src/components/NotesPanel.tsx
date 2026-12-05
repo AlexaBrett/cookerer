@@ -6,6 +6,7 @@ interface NotesPanelProps {
   notes: NoteOut[];
   activeVersionId: string;
   activeVersionNumber: number;
+  nextVersionNumber: number;
   onAddNote: (payload: {
     version_id: string;
     content: string;
@@ -17,10 +18,19 @@ interface NotesPanelProps {
   drafting?: boolean;
 }
 
+function getLocalDateString(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function NotesPanel({
   notes,
   activeVersionId,
   activeVersionNumber,
+  nextVersionNumber,
   onAddNote,
   onDeleteNote,
   onDraftFromNotes,
@@ -28,8 +38,9 @@ export function NotesPanel({
 }: NotesPanelProps) {
   const [content, setContent] = useState('');
   const [rating, setRating] = useState<number | null>(null);
-  const [cookedAt, setCookedAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [cookedAt, setCookedAt] = useState(getLocalDateString);
   const [saving, setSaving] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'all' | 'current'>('all');
 
   const visibleNotes =
@@ -41,6 +52,7 @@ export function NotesPanel({
     e.preventDefault();
     if (!content.trim()) return;
     setSaving(true);
+    setNoteError(null);
     try {
       await onAddNote({
         version_id: activeVersionId,
@@ -50,13 +62,30 @@ export function NotesPanel({
       });
       setContent('');
       setRating(null);
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : 'Failed to save note.');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleDelete = async (noteId: string) => {
+    setNoteError(null);
+    try {
+      await onDeleteNote(noteId);
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : 'Failed to delete note.');
+    }
+  };
+
   return (
     <div className="flex h-full flex-col gap-4">
+      {noteError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          {noteError}
+        </div>
+      )}
+
       {/* Add Note Composer */}
       <form
         onSubmit={handleSubmit}
@@ -74,6 +103,7 @@ export function NotesPanel({
 
         <textarea
           rows={3}
+          aria-label="Cook note"
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
@@ -83,13 +113,15 @@ export function NotesPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             {/* Star Rating */}
-            <div className="flex items-center gap-0.5" title="Optional rating">
+            <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
                   key={star}
                   type="button"
+                  aria-label={`Rate ${star} out of 5`}
+                  aria-pressed={rating === star}
                   onClick={() => setRating((r) => (r === star ? null : star))}
-                  className="p-0.5 text-amber-500 hover:scale-110 transition"
+                  className="p-0.5 text-amber-500 transition hover:scale-110"
                 >
                   <Star
                     className={`h-4 w-4 ${
@@ -104,6 +136,7 @@ export function NotesPanel({
               <Calendar className="h-3.5 w-3.5" />
               <input
                 type="date"
+                aria-label="Date cooked"
                 value={cookedAt}
                 onChange={(e) => setCookedAt(e.target.value)}
                 className="rounded border border-[#E5DDD2] bg-white px-1.5 py-0.5 text-xs text-[#1F1B18]"
@@ -152,7 +185,7 @@ export function NotesPanel({
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8553D]/30 bg-[#FDF1EE] px-2.5 py-1.5 text-xs font-semibold text-[#C8553D] hover:bg-[#F9E3DD] disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {drafting ? 'Drafting...' : `Draft v${activeVersionNumber + 1} from notes`}
+            {drafting ? 'Drafting...' : `Draft v${nextVersionNumber} from notes`}
           </button>
         )}
       </div>
@@ -182,7 +215,7 @@ export function NotesPanel({
                     v{note.version_number ?? '?'}
                   </span>
                   {note.rating != null && (
-                    <span className="inline-flex items-center gap-0.5 text-amber-600 font-medium">
+                    <span className="inline-flex items-center gap-0.5 font-medium text-amber-600">
                       <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
                       {note.rating}/5
                     </span>
@@ -191,9 +224,10 @@ export function NotesPanel({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onDeleteNote(note.id)}
-                  className="opacity-0 group-hover:opacity-100 rounded p-1 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 transition"
+                  onClick={() => handleDelete(note.id)}
+                  className="rounded p-1 text-[#6B6056] transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                   title="Delete note"
+                  aria-label="Delete note"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

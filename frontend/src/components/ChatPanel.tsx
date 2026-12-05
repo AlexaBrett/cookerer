@@ -26,14 +26,24 @@ function SimpleFormattedText({ text }: { text: string }) {
     <div className="space-y-2 text-sm leading-relaxed">
       {blocks.map((block, bIdx) => {
         const lines = block.split('\n');
-        const isList = lines.every((l) => /^(\s*[-*•]|\s*\d+\.)\s+/.test(l));
-        if (isList) {
+        const isUnordered = lines.every((l) => /^\s*[-*•]\s+/.test(l));
+        const isOrdered = lines.every((l) => /^\s*\d+\.\s+/.test(l));
+        if (isUnordered) {
           return (
             <ul key={bIdx} className="list-disc space-y-1 pl-4">
               {lines.map((line, lIdx) => (
-                <li key={lIdx}>{renderInline(line.replace(/^(\s*[-*•]|\s*\d+\.)\s+/, ''))}</li>
+                <li key={lIdx}>{renderInline(line.replace(/^\s*[-*•]\s+/, ''))}</li>
               ))}
             </ul>
+          );
+        }
+        if (isOrdered) {
+          return (
+            <ol key={bIdx} className="list-decimal space-y-1 pl-5">
+              {lines.map((line, lIdx) => (
+                <li key={lIdx}>{renderInline(line.replace(/^\s*\d+\.\s+/, ''))}</li>
+              ))}
+            </ol>
           );
         }
         return (
@@ -79,18 +89,34 @@ export function ChatPanel({
   drafting = false,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedToBottomRef.current = distanceFromBottom < 80;
+  };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = listRef.current;
+    if (!el || !pinnedToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages.length, streamingText]);
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isStreaming) return;
+    pinnedToBottomRef.current = true;
     setInput('');
     await onSend(trimmed);
+  };
+
+  const handleClearClick = async () => {
+    if (!window.confirm('Clear all chat history for this recipe?')) return;
+    await onClear();
   };
 
   return (
@@ -128,10 +154,11 @@ export function ChatPanel({
               </button>
               <button
                 type="button"
-                onClick={onClear}
+                onClick={handleClearClick}
                 disabled={isStreaming}
                 className="rounded-md p-1 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
                 title="Clear chat history"
+                aria-label="Clear chat history"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -141,7 +168,11 @@ export function ChatPanel({
       </div>
 
       {/* Messages */}
-      <div className="flex-1 space-y-3 overflow-y-auto pr-1">
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="flex-1 space-y-3 overflow-y-auto pr-1"
+      >
         {messages.length === 0 && !isStreaming ? (
           <div className="space-y-3 py-4">
             <p className="text-center text-xs text-[#6B6056]">
@@ -153,8 +184,11 @@ export function ChatPanel({
                 <button
                   key={prompt}
                   type="button"
-                  onClick={() => onSend(prompt)}
-                  className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40 transition"
+                  onClick={() => {
+                    pinnedToBottomRef.current = true;
+                    onSend(prompt);
+                  }}
+                  className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] transition hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40"
                 >
                   “{prompt}”
                 </button>
@@ -212,17 +246,17 @@ export function ChatPanel({
             {error}
           </div>
         )}
-        <div ref={bottomRef} />
       </div>
 
       {/* Input */}
       <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-[#E5DDD2] pt-3">
         <textarea
           rows={2}
+          aria-label="Message to Chef Chat"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               handleSend();
             }
@@ -236,6 +270,7 @@ export function ChatPanel({
           disabled={isStreaming || !input.trim()}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8553D] text-white shadow-xs hover:bg-[#A9422D] disabled:opacity-40"
           title="Send message"
+          aria-label="Send message"
         >
           <Send className="h-4 w-4" />
         </button>

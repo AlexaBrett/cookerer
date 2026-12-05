@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
 
@@ -17,6 +17,10 @@ interface RecipeEditorProps {
   onCancel?: () => void;
 }
 
+type KeyedIngredient = IngredientItem & { _key: string };
+type KeyedPrep = PrepTaskItem & { _key: string };
+type KeyedStep = StepItem & { _key: string };
+
 export function RecipeEditor({
   initialData,
   submitLabel,
@@ -27,6 +31,9 @@ export function RecipeEditor({
   onSubmit,
   onCancel,
 }: RecipeEditorProps) {
+  const keySeq = useRef(0);
+  const nextKey = (prefix: string) => `${prefix}_${++keySeq.current}`;
+
   const [title, setTitle] = useState(initialData.title);
   const [description, setDescription] = useState(initialData.description);
   const [servings, setServings] = useState(initialData.servings);
@@ -37,30 +44,34 @@ export function RecipeEditor({
     initialData.cook_time_minutes != null ? String(initialData.cook_time_minutes) : ''
   );
   const [tagsText, setTagsText] = useState(initialData.tags.join(', '));
-  const [ingredients, setIngredients] = useState<IngredientItem[]>(
+  const [ingredients, setIngredients] = useState<KeyedIngredient[]>(() =>
     initialData.ingredients.length > 0
-      ? initialData.ingredients
-      : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }]
+      ? initialData.ingredients.map((i, idx) => ({ ...i, _key: i.id || `ing_init_${idx}` }))
+      : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: 'ing_init_0' }]
   );
-  const [prepTasks, setPrepTasks] = useState<PrepTaskItem[]>(initialData.prep_tasks);
-  const [steps, setSteps] = useState<StepItem[]>(
-    initialData.steps.length > 0 ? initialData.steps : [{ id: '', text: '', timer_minutes: null }]
+  const [prepTasks, setPrepTasks] = useState<KeyedPrep[]>(() =>
+    initialData.prep_tasks.map((p, idx) => ({ ...p, _key: p.id || `prep_init_${idx}` }))
+  );
+  const [steps, setSteps] = useState<KeyedStep[]>(() =>
+    initialData.steps.length > 0
+      ? initialData.steps.map((s, idx) => ({ ...s, _key: s.id || `step_init_${idx}` }))
+      : [{ id: '', text: '', timer_minutes: null, _key: 'step_init_0' }]
   );
 
   const [label, setLabel] = useState(initialLabel);
   const [changeSummary, setChangeSummary] = useState(initialChangeSummary);
   const [error, setError] = useState<string | null>(null);
 
-  const updateIngredient = (idx: number, patch: Partial<IngredientItem>) => {
-    setIngredients((prev) => prev.map((ing, i) => (i === idx ? { ...ing, ...patch } : ing)));
+  const updateIngredient = (key: string, patch: Partial<IngredientItem>) => {
+    setIngredients((prev) => prev.map((ing) => (ing._key === key ? { ...ing, ...patch } : ing)));
   };
 
-  const updatePrepTask = (idx: number, text: string) => {
-    setPrepTasks((prev) => prev.map((p, i) => (i === idx ? { ...p, text } : p)));
+  const updatePrepTask = (key: string, text: string) => {
+    setPrepTasks((prev) => prev.map((p) => (p._key === key ? { ...p, text } : p)));
   };
 
-  const updateStep = (idx: number, patch: Partial<StepItem>) => {
-    setSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  const updateStep = (key: string, patch: Partial<StepItem>) => {
+    setSteps((prev) => prev.map((s) => (s._key === key ? { ...s, ...patch } : s)));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -71,9 +82,15 @@ export function RecipeEditor({
       return;
     }
 
-    const cleanIngredients = ingredients.filter((i) => i.item.trim().length > 0);
-    const cleanPrep = prepTasks.filter((p) => p.text.trim().length > 0);
-    const cleanSteps = steps.filter((s) => s.text.trim().length > 0);
+    const cleanIngredients: IngredientItem[] = ingredients
+      .filter((i) => i.item.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => rest);
+    const cleanPrep: PrepTaskItem[] = prepTasks
+      .filter((p) => p.text.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => rest);
+    const cleanSteps: StepItem[] = steps
+      .filter((s) => s.text.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => rest);
 
     const data: RecipeData = {
       title: title.trim(),
@@ -108,10 +125,14 @@ export function RecipeEditor({
       {showVersionFields && (
         <div className="grid gap-4 rounded-2xl border border-[#C8553D]/25 bg-[#FDF1EE]/60 p-4 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+            <label
+              htmlFor="editor-version-label"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
               Version Label (optional)
             </label>
             <input
+              id="editor-version-label"
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -120,10 +141,14 @@ export function RecipeEditor({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
-              What changed & why?
+            <label
+              htmlFor="editor-change-summary"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
+              What changed &amp; why?
             </label>
             <input
+              id="editor-change-summary"
               type="text"
               value={changeSummary}
               onChange={(e) => setChangeSummary(e.target.value)}
@@ -137,10 +162,14 @@ export function RecipeEditor({
       {/* Metadata */}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <label
+            htmlFor="editor-title"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+          >
             Title
           </label>
           <input
+            id="editor-title"
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -151,10 +180,14 @@ export function RecipeEditor({
         </div>
 
         <div className="sm:col-span-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <label
+            htmlFor="editor-description"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+          >
             Short Description
           </label>
           <textarea
+            id="editor-description"
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -165,10 +198,14 @@ export function RecipeEditor({
 
         <div className="grid grid-cols-3 gap-3 sm:col-span-2">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+            <label
+              htmlFor="editor-servings"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
               Servings
             </label>
             <input
+              id="editor-servings"
               type="text"
               value={servings}
               onChange={(e) => setServings(e.target.value)}
@@ -177,10 +214,14 @@ export function RecipeEditor({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+            <label
+              htmlFor="editor-prep-time"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
               Prep (min)
             </label>
             <input
+              id="editor-prep-time"
               type="number"
               min={0}
               value={prepTime}
@@ -190,10 +231,14 @@ export function RecipeEditor({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+            <label
+              htmlFor="editor-cook-time"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
               Cook (min)
             </label>
             <input
+              id="editor-cook-time"
               type="number"
               min={0}
               value={cookTime}
@@ -205,10 +250,14 @@ export function RecipeEditor({
         </div>
 
         <div className="sm:col-span-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <label
+            htmlFor="editor-tags"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+          >
             Tags (comma separated)
           </label>
           <input
+            id="editor-tags"
             type="text"
             value={tagsText}
             onChange={(e) => setTagsText(e.target.value)}
@@ -227,7 +276,7 @@ export function RecipeEditor({
             onClick={() =>
               setIngredients((prev) => [
                 ...prev,
-                { id: '', item: '', amount: '', unit: '', notes: '', group: '' },
+                { id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: nextKey('ing') },
               ])
             }
             className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
@@ -237,51 +286,57 @@ export function RecipeEditor({
         </div>
 
         <div className="space-y-2">
-          {ingredients.map((ing, idx) => (
+          {ingredients.map((ing) => (
             <div
-              key={ing.id || `new-ing-${idx}`}
+              key={ing._key}
               className="grid grid-cols-12 gap-2 rounded-xl border border-[#E5DDD2] bg-white p-2.5"
             >
               <input
                 type="text"
+                aria-label="Amount"
                 value={ing.amount}
-                onChange={(e) => updateIngredient(idx, { amount: e.target.value })}
+                onChange={(e) => updateIngredient(ing._key, { amount: e.target.value })}
                 placeholder="Amt"
-                className="col-span-3 sm:col-span-2 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
+                className="col-span-3 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none sm:col-span-2"
               />
               <input
                 type="text"
+                aria-label="Unit"
                 value={ing.unit}
-                onChange={(e) => updateIngredient(idx, { unit: e.target.value })}
+                onChange={(e) => updateIngredient(ing._key, { unit: e.target.value })}
                 placeholder="Unit"
-                className="col-span-3 sm:col-span-2 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
+                className="col-span-3 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none sm:col-span-2"
               />
               <input
                 type="text"
+                aria-label="Ingredient name"
                 value={ing.item}
-                onChange={(e) => updateIngredient(idx, { item: e.target.value })}
+                onChange={(e) => updateIngredient(ing._key, { item: e.target.value })}
                 placeholder="Ingredient name"
-                className="col-span-6 sm:col-span-3 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-sm font-medium focus:border-[#C8553D] focus:outline-none"
+                className="col-span-6 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-sm font-medium focus:border-[#C8553D] focus:outline-none sm:col-span-3"
               />
               <input
                 type="text"
+                aria-label="Prep notes"
                 value={ing.notes}
-                onChange={(e) => updateIngredient(idx, { notes: e.target.value })}
+                onChange={(e) => updateIngredient(ing._key, { notes: e.target.value })}
                 placeholder="Prep note (minced...)"
-                className="col-span-6 sm:col-span-2 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
+                className="col-span-6 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none sm:col-span-2"
               />
               <input
                 type="text"
+                aria-label="Ingredient group"
                 value={ing.group}
-                onChange={(e) => updateIngredient(idx, { group: e.target.value })}
+                onChange={(e) => updateIngredient(ing._key, { group: e.target.value })}
                 placeholder="Group"
-                className="col-span-4 sm:col-span-2 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
+                className="col-span-4 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none sm:col-span-2"
               />
               <button
                 type="button"
-                onClick={() => setIngredients((prev) => prev.filter((_, i) => i !== idx))}
-                className="col-span-2 sm:col-span-1 flex items-center justify-center rounded-lg text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+                onClick={() => setIngredients((prev) => prev.filter((i) => i._key !== ing._key))}
+                className="col-span-2 flex items-center justify-center rounded-lg text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 sm:col-span-1"
                 title="Remove ingredient"
+                aria-label={`Remove ${ing.item || 'ingredient'}`}
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -304,7 +359,10 @@ export function RecipeEditor({
           <button
             type="button"
             onClick={() =>
-              setPrepTasks((prev) => [...prev, { id: '', text: '', ingredient_ids: [] }])
+              setPrepTasks((prev) => [
+                ...prev,
+                { id: '', text: '', ingredient_ids: [], _key: nextKey('prep') },
+              ])
             }
             className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1 text-xs font-medium text-[#2E5443] hover:bg-[#E2EDE8]"
           >
@@ -321,7 +379,7 @@ export function RecipeEditor({
           <div className="space-y-2">
             {prepTasks.map((task, idx) => (
               <div
-                key={task.id || `new-prep-${idx}`}
+                key={task._key}
                 className="flex items-center gap-2 rounded-xl border border-[#E5DDD2] bg-white p-2.5"
               >
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#EFF5F2] font-mono text-xs text-[#3D6B56]">
@@ -329,15 +387,18 @@ export function RecipeEditor({
                 </span>
                 <input
                   type="text"
+                  aria-label={`Prep task ${idx + 1}`}
                   value={task.text}
-                  onChange={(e) => updatePrepTask(idx, e.target.value)}
+                  onChange={(e) => updatePrepTask(task._key, e.target.value)}
                   placeholder="e.g. Finely mince 4 cloves of garlic and whisk sauce in a small bowl"
                   className="flex-1 rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#3D6B56] focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={() => setPrepTasks((prev) => prev.filter((_, i) => i !== idx))}
+                  onClick={() => setPrepTasks((prev) => prev.filter((p) => p._key !== task._key))}
                   className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+                  title="Remove prep task"
+                  aria-label={`Remove prep task ${idx + 1}`}
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -353,7 +414,12 @@ export function RecipeEditor({
           <h3 className="font-display text-lg font-semibold text-[#1F1B18]">Steps</h3>
           <button
             type="button"
-            onClick={() => setSteps((prev) => [...prev, { id: '', text: '', timer_minutes: null }])}
+            onClick={() =>
+              setSteps((prev) => [
+                ...prev,
+                { id: '', text: '', timer_minutes: null, _key: nextKey('step') },
+              ])
+            }
             className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
           >
             <Plus className="h-3.5 w-3.5" /> Add Step
@@ -363,7 +429,7 @@ export function RecipeEditor({
         <div className="space-y-2">
           {steps.map((step, idx) => (
             <div
-              key={step.id || `new-step-${idx}`}
+              key={step._key}
               className="flex items-start gap-2.5 rounded-xl border border-[#E5DDD2] bg-white p-3"
             >
               <span className="mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F2ECE3] font-mono text-xs font-semibold text-[#1F1B18]">
@@ -372,8 +438,9 @@ export function RecipeEditor({
               <div className="flex-1 space-y-2">
                 <textarea
                   rows={2}
+                  aria-label={`Step ${idx + 1}`}
                   value={step.text}
-                  onChange={(e) => updateStep(idx, { text: e.target.value })}
+                  onChange={(e) => updateStep(step._key, { text: e.target.value })}
                   placeholder="Describe this cooking step..."
                   className="w-full rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
                 />
@@ -382,10 +449,13 @@ export function RecipeEditor({
                   <input
                     type="number"
                     min={0}
+                    aria-label={`Step ${idx + 1} timer in minutes`}
                     value={step.timer_minutes ?? ''}
                     onChange={(e) =>
-                      updateStep(idx, {
-                        timer_minutes: e.target.value ? Math.max(0, parseInt(e.target.value, 10) || 0) : null,
+                      updateStep(step._key, {
+                        timer_minutes: e.target.value
+                          ? Math.max(0, parseInt(e.target.value, 10) || 0)
+                          : null,
                       })
                     }
                     placeholder="—"
@@ -395,8 +465,10 @@ export function RecipeEditor({
               </div>
               <button
                 type="button"
-                onClick={() => setSteps((prev) => prev.filter((_, i) => i !== idx))}
+                onClick={() => setSteps((prev) => prev.filter((s) => s._key !== step._key))}
                 className="mt-1 rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+                title="Remove step"
+                aria-label={`Remove step ${idx + 1}`}
               >
                 <Trash2 className="h-4 w-4" />
               </button>

@@ -16,24 +16,43 @@ import type {
   VersionDetailOut,
 } from '../types/recipe';
 
+const enc = encodeURIComponent;
+
+function extractErrorMessage(rawText: string, status: number): string {
+  const fallback = `HTTP ${status}`;
+  if (!rawText) return fallback;
+  try {
+    const parsed = JSON.parse(rawText);
+    if (typeof parsed?.detail === 'string' && parsed.detail) return parsed.detail;
+    if (Array.isArray(parsed?.detail)) {
+      const joined = parsed.detail
+        .map((d: { msg?: string; loc?: unknown[] }) => d?.msg)
+        .filter(Boolean)
+        .join('; ');
+      if (joined) return joined;
+    }
+    if (typeof parsed?.message === 'string' && parsed.message) return parsed.message;
+  } catch {
+    return rawText.slice(0, 240);
+  }
+  return fallback;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const resp = await fetch(`/api${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
+      ...headers,
+      ...(init?.headers as Record<string, string> | undefined),
     },
   });
   if (!resp.ok) {
-    let message = `HTTP ${resp.status}`;
-    try {
-      const errBody = await resp.json();
-      message = errBody.detail || errBody.message || message;
-    } catch {
-      const text = await resp.text();
-      if (text) message = text.slice(0, 240);
-    }
-    throw new Error(message);
+    const raw = await resp.text();
+    throw new Error(extractErrorMessage(raw, resp.status));
   }
   if (resp.status === 204) {
     return undefined as T;
@@ -42,14 +61,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<HealthResponse>('/health'),
+  health: (signal?: AbortSignal) => request<HealthResponse>('/health', { signal }),
 
   getSettings: () => request<SettingsOut>('/settings'),
   updateSettings: (payload: { ollama_base_url?: string; ollama_model?: string }) =>
     request<SettingsOut>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
-  listOllamaModels: (baseUrl?: string) =>
+  listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     request<{ base_url: string; models: OllamaModelInfo[] }>(
-      baseUrl ? `/settings/models?base_url=${encodeURIComponent(baseUrl)}` : '/settings/models'
+      baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models',
+      { signal }
     ),
 
   parseIngest: (payload: { text?: string; url?: string }) =>
@@ -59,17 +79,17 @@ export const api = {
     }),
 
   generateMiseEnPlace: (recipeId: string, versionId?: string) =>
-    request<{ prep_tasks: PrepTaskItem[] }>(`/recipes/${recipeId}/mise-en-place/generate`, {
+    request<{ prep_tasks: PrepTaskItem[] }>(`/recipes/${enc(recipeId)}/mise-en-place/generate`, {
       method: 'POST',
       body: JSON.stringify({ version_id: versionId ?? null }),
     }),
 
-  listRecipes: (q = '', tag = '') => {
+  listRecipes: (q = '', tag = '', signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (tag) params.set('tag', tag);
     const qs = params.toString();
-    return request<RecipeListItemOut[]>(`/recipes${qs ? `?${qs}` : ''}`);
+    return request<RecipeListItemOut[]>(`/recipes${qs ? `?${qs}` : ''}`, { signal });
   },
 
   createRecipe: (payload: {
@@ -84,15 +104,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getRecipe: (recipeId: string, versionId?: string) =>
+  getRecipe: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     request<RecipeDetailOut>(
       versionId
-        ? `/recipes/${recipeId}?version_id=${encodeURIComponent(versionId)}`
-        : `/recipes/${recipeId}`
+        ? `/recipes/${enc(recipeId)}?version_id=${enc(versionId)}`
+        : `/recipes/${enc(recipeId)}`,
+      { signal }
     ),
 
   deleteRecipe: (recipeId: string) =>
-    request<void>(`/recipes/${recipeId}`, { method: 'DELETE' }),
+    request<void>(`/recipes/${enc(recipeId)}`, { method: 'DELETE' }),
 
   createVersion: (
     recipeId: string,
@@ -104,19 +125,20 @@ export const api = {
       set_as_current?: boolean;
     }
   ) =>
-    request<VersionDetailOut>(`/recipes/${recipeId}/versions`, {
+    request<VersionDetailOut>(`/recipes/${enc(recipeId)}/versions`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   activateVersion: (recipeId: string, versionId: string) =>
-    request<VersionDetailOut>(`/recipes/${recipeId}/versions/${versionId}/activate`, {
+    request<VersionDetailOut>(`/recipes/${enc(recipeId)}/versions/${enc(versionId)}/activate`, {
       method: 'POST',
     }),
 
-  compareVersions: (recipeId: string, fromId: string, toId: string) =>
+  compareVersions: (recipeId: string, fromId: string, toId: string, signal?: AbortSignal) =>
     request<CompareVersionsOut>(
-      `/recipes/${recipeId}/compare?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`
+      `/recipes/${enc(recipeId)}/compare?from=${enc(fromId)}&to=${enc(toId)}`,
+      { signal }
     ),
 
   draftNextVersion: (
@@ -128,7 +150,7 @@ export const api = {
       include_chat?: boolean;
     }
   ) =>
-    request<DraftVersionResponse>(`/recipes/${recipeId}/versions/draft`, {
+    request<DraftVersionResponse>(`/recipes/${enc(recipeId)}/versions/draft`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -142,22 +164,23 @@ export const api = {
       cooked_at?: string | null;
     }
   ) =>
-    request<NoteOut>(`/recipes/${recipeId}/notes`, {
+    request<NoteOut>(`/recipes/${enc(recipeId)}/notes`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  deleteNote: (noteId: string) => request<void>(`/notes/${noteId}`, { method: 'DELETE' }),
+  deleteNote: (noteId: string) => request<void>(`/notes/${enc(noteId)}`, { method: 'DELETE' }),
 
-  getChatHistory: (recipeId: string, versionId?: string) =>
+  getChatHistory: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     request<ChatHistoryOut>(
       versionId
-        ? `/recipes/${recipeId}/chat?version_id=${encodeURIComponent(versionId)}`
-        : `/recipes/${recipeId}/chat`
+        ? `/recipes/${enc(recipeId)}/chat?version_id=${enc(versionId)}`
+        : `/recipes/${enc(recipeId)}/chat`,
+      { signal }
     ),
 
   clearChatHistory: (recipeId: string) =>
-    request<void>(`/recipes/${recipeId}/chat`, { method: 'DELETE' }),
+    request<void>(`/recipes/${enc(recipeId)}/chat`, { method: 'DELETE' }),
 
   async streamChat(
     recipeId: string,
@@ -167,54 +190,87 @@ export const api = {
       onToken: (token: string) => void;
       onDone?: (assistantMessage: ChatMessageOut) => void;
       onError?: (error: string) => void;
-    }
+    },
+    signal?: AbortSignal
   ): Promise<void> {
-    const resp = await fetch(`/api/recipes/${recipeId}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`/api/recipes/${enc(recipeId)}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      callbacks.onError?.(err instanceof Error ? err.message : 'Network error connecting to chat.');
+      return;
+    }
+
     if (!resp.ok || !resp.body) {
-      let msg = `HTTP ${resp.status}`;
-      try {
-        const j = await resp.json();
-        msg = j.detail || msg;
-      } catch {
-        // ignore
-      }
-      callbacks.onError?.(msg);
+      const raw = await resp.text().catch(() => '');
+      callbacks.onError?.(extractErrorMessage(raw, resp.status));
       return;
     }
 
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let terminalReceived = false;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr) return;
+      try {
+        const evt = JSON.parse(jsonStr);
+        if (evt.type === 'start') {
+          callbacks.onStart?.(evt.user_message, evt.context_summary);
+        } else if (evt.type === 'token') {
+          callbacks.onToken(evt.token);
+        } else if (evt.type === 'done') {
+          terminalReceived = true;
+          callbacks.onDone?.(evt.assistant_message);
+        } else if (evt.type === 'error') {
+          terminalReceived = true;
+          callbacks.onError?.(evt.error);
+        }
+      } catch {
+        // ignore malformed partial JSON chunk
+      }
+    };
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data: ')) continue;
-        try {
-          const evt = JSON.parse(trimmed.slice(6));
-          if (evt.type === 'start') {
-            callbacks.onStart?.(evt.user_message, evt.context_summary);
-          } else if (evt.type === 'token') {
-            callbacks.onToken(evt.token);
-          } else if (evt.type === 'done') {
-            callbacks.onDone?.(evt.assistant_message);
-          } else if (evt.type === 'error') {
-            callbacks.onError?.(evt.error);
-          }
-        } catch {
-          // ignore malformed partial chunk
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
         }
       }
+
+      // Flush any trailing buffered line without newline
+      if (buffer.trim()) {
+        for (const line of buffer.split('\n')) {
+          processLine(line);
+        }
+      }
+
+      if (!terminalReceived && !signal?.aborted) {
+        callbacks.onError?.('Chat stream ended unexpectedly before completing.');
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
+    } finally {
+      reader.releaseLock();
     }
   },
 };

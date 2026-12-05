@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Save,
   Sparkles,
   Sun,
   X,
@@ -20,41 +21,28 @@ interface CookModeViewProps {
   versionNumber: number;
   data: RecipeData;
   generatingPrep?: boolean;
-  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
+  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[]>;
+  onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
   onClose: () => void;
 }
 
 interface TimerState {
   remainingSec: number;
-  running: boolean;
+  endsAt: number | null;
   finished: boolean;
 }
 
-function formatSeconds(totalSec: number): string {
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+  addEventListener: (event: 'release', handler: () => void) => void;
+  removeEventListener: (event: 'release', handler: () => void) => void;
 }
 
-function playGentleChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.65);
-  } catch {
-    // ignore audio errors
-  }
+function formatSeconds(totalSec: number): string {
+  const clamped = Math.max(0, totalSec);
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function CookModeView({
@@ -63,11 +51,16 @@ export function CookModeView({
   data,
   generatingPrep = false,
   onGenerateMiseEnPlace,
+  onSaveMiseEnPlace,
   onClose,
 }: CookModeViewProps) {
   // Default into Mise en Place so all prep is completed before turning on the heat
   const [stage, setStage] = useState<'prep' | 'cook'>('prep');
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
+  const [prepUnsaved, setPrepUnsaved] = useState(false);
+  const [savingPrep, setSavingPrep] = useState(false);
+  const [prepError, setPrepError] = useState<string | null>(null);
+
   const [checkedPrep, setCheckedPrep] = useState<Record<string, boolean>>({});
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
@@ -75,14 +68,63 @@ export function CookModeView({
 
   // Screen Wake Lock
   const [wakeLockActive, setWakeLockActive] = useState(false);
-  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
-  // Step Timers
+  // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const finishedChimedRef = useRef<Set<string>>(new Set());
+
+  const ensureAudioUnlocked = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // ignore unsupported audio environments
+    }
+  };
+
+  const playGentleChime = () => {
+    try {
+      ensureAudioUnlocked();
+      const ctx = audioCtxRef.current;
+      if (!ctx) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.65);
+    } catch {
+      // ignore audio errors
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+    };
+  }, []);
+
+  // Step Timers using wall-clock endsAt timestamps (accurate even when backgrounded)
   const [timers, setTimers] = useState<Record<string, TimerState>>(() => {
     const init: Record<string, TimerState> = {};
     data.steps.forEach((s) => {
       if (s.timer_minutes && s.timer_minutes > 0) {
-        init[s.id] = { remainingSec: s.timer_minutes * 60, running: false, finished: false };
+        init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
       }
     });
     return init;
@@ -90,62 +132,116 @@ export function CookModeView({
 
   useEffect(() => {
     setLocalPrepTasks(data.prep_tasks);
+    setPrepUnsaved(false);
   }, [data.prep_tasks]);
 
-  // Acquire Wake Lock automatically when entering Cook Mode if browser supports it
+  // Body scroll lock & Escape key to exit modal
   useEffect(() => {
-    let mounted = true;
-    const acquire = async () => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
+
+  // Acquire & re-acquire Screen Wake Lock across visibility changes
+  useEffect(() => {
+    let active = true;
+    const onRelease = () => {
+      if (active) setWakeLockActive(false);
+    };
+
+    const requestLock = async () => {
       try {
         const nav = navigator as unknown as {
-          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+          wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
         };
-        if (nav.wakeLock) {
-          const lock = await nav.wakeLock.request('screen');
-          if (mounted) {
-            wakeLockRef.current = lock;
-            setWakeLockActive(true);
-          } else {
-            await lock.release();
-          }
+        if (!nav.wakeLock || document.visibilityState !== 'visible') return;
+        const lock = await nav.wakeLock.request('screen');
+        if (!active) {
+          await lock.release();
+          return;
         }
+        wakeLockRef.current?.removeEventListener('release', onRelease);
+        lock.addEventListener('release', onRelease);
+        wakeLockRef.current = lock;
+        setWakeLockActive(true);
       } catch {
-        // Wake Lock may be unavailable on desktop or insecure HTTP LAN origins
+        if (active) setWakeLockActive(false);
       }
     };
-    acquire();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        requestLock();
+      }
+    };
+
+    requestLock();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      mounted = false;
-      wakeLockRef.current?.release().catch(() => {});
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const lock = wakeLockRef.current;
+      if (lock) {
+        lock.removeEventListener('release', onRelease);
+        lock.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
     };
   }, []);
 
-  // Tick running timers every second
+  // Stable interval only while at least one timer is actively running
+  const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
+
   useEffect(() => {
-    const anyRunning = Object.values(timers).some((t) => t.running);
-    if (!anyRunning) return;
+    if (!hasRunningTimer) return;
     const id = window.setInterval(() => {
+      const now = Date.now();
       setTimers((prev) => {
+        let changed = false;
         const next: Record<string, TimerState> = {};
-        let chime = false;
         for (const [k, t] of Object.entries(prev)) {
-          if (!t.running) {
+          if (t.endsAt === null) {
             next[k] = t;
-          } else if (t.remainingSec <= 1) {
-            chime = true;
-            next[k] = { remainingSec: 0, running: false, finished: true };
+            continue;
+          }
+          const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
+          if (remaining <= 0) {
+            changed = true;
+            next[k] = { remainingSec: 0, endsAt: null, finished: true };
+          } else if (remaining !== t.remainingSec) {
+            changed = true;
+            next[k] = { ...t, remainingSec: remaining };
           } else {
-            next[k] = { ...t, remainingSec: t.remainingSec - 1 };
+            next[k] = t;
           }
         }
-        if (chime) playGentleChime();
-        return next;
+        return changed ? next : prev;
       });
-    }, 1000);
+    }, 250);
     return () => window.clearInterval(id);
+  }, [hasRunningTimer]);
+
+  // Trigger chime outside state updater when any timer transitions to finished
+  useEffect(() => {
+    let shouldChime = false;
+    for (const [stepId, t] of Object.entries(timers)) {
+      if (t.finished && !finishedChimedRef.current.has(stepId)) {
+        finishedChimedRef.current.add(stepId);
+        shouldChime = true;
+      } else if (!t.finished) {
+        finishedChimedRef.current.delete(stepId);
+      }
+    }
+    if (shouldChime) playGentleChime();
   }, [timers]);
 
-  // If no explicit prep_tasks exist, derive helpful prep items from ingredient prep notes
   const effectivePrepTasks: { id: string; text: string; derived: boolean }[] = useMemo(() => {
     if (localPrepTasks.length > 0) {
       return localPrepTasks.map((p) => ({ id: p.id, text: p.text, derived: false }));
@@ -182,34 +278,74 @@ export function CookModeView({
 
   const doneStepsCount = data.steps.filter((s) => checkedSteps[s.id]).length;
 
-  const toggleTimer = (stepId: string) => {
+  const toggleTimer = (stepId: string, defaultMinutes: number) => {
+    ensureAudioUnlocked();
     setTimers((prev) => {
       const cur = prev[stepId];
       if (!cur) return prev;
-      return { ...prev, [stepId]: { ...cur, running: !cur.running, finished: false } };
+      if (cur.endsAt !== null) {
+        // Pause
+        const remaining = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
+        return { ...prev, [stepId]: { remainingSec: remaining, endsAt: null, finished: false } };
+      }
+      // Start (or restart from full duration if previously finished)
+      const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
+      return {
+        ...prev,
+        [stepId]: {
+          remainingSec: startSec,
+          endsAt: Date.now() + startSec * 1000,
+          finished: false,
+        },
+      };
     });
   };
 
   const resetTimer = (stepId: string, minutes: number) => {
     setTimers((prev) => ({
       ...prev,
-      [stepId]: { remainingSec: minutes * 60, running: false, finished: false },
+      [stepId]: { remainingSec: minutes * 60, endsAt: null, finished: false },
     }));
   };
 
   const handleGeneratePrep = async () => {
     if (!onGenerateMiseEnPlace) return;
-    const generated = await onGenerateMiseEnPlace();
-    if (generated && generated.length > 0) {
-      setLocalPrepTasks(generated);
+    setPrepError(null);
+    try {
+      const generated = await onGenerateMiseEnPlace();
+      if (generated.length > 0) {
+        setLocalPrepTasks(generated);
+        setPrepUnsaved(true);
+      }
+    } catch (err) {
+      setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+    }
+  };
+
+  const handleSavePrep = async () => {
+    if (!onSaveMiseEnPlace || localPrepTasks.length === 0) return;
+    setSavingPrep(true);
+    setPrepError(null);
+    try {
+      await onSaveMiseEnPlace(localPrepTasks);
+      setPrepUnsaved(false);
+    } catch (err) {
+      setPrepError(err instanceof Error ? err.message : 'Failed to save prep tasks to recipe.');
+    } finally {
+      setSavingPrep(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
+      className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2]"
+    >
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF5F2] text-[#3D6B56]">
             <ChefHat className="h-5 w-5" />
           </span>
@@ -220,7 +356,7 @@ export function CookModeView({
             <div className="flex items-center gap-2 text-xs text-[#6B6056]">
               <span className="font-mono">v{versionNumber}</span>
               {wakeLockActive && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-amber-800 border border-amber-200">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">
                   <Sun className="h-3 w-3" /> Screen awake
                 </span>
               )}
@@ -266,6 +402,7 @@ export function CookModeView({
           type="button"
           onClick={onClose}
           className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
+          aria-label="Exit cook mode"
         >
           <X className="h-4 w-4" /> Exit
         </button>
@@ -298,34 +435,52 @@ export function CookModeView({
               </div>
             </div>
 
+            {prepError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                {prepError}
+              </div>
+            )}
+
             <div className="grid gap-6 lg:grid-cols-2">
               {/* Prep Tasks Column */}
               <section className="space-y-3 rounded-2xl border border-[#E5DDD2] bg-white p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-display text-lg font-semibold text-[#1F1B18]">
-                    Prep Tasks
-                  </h4>
-                  {onGenerateMiseEnPlace && (
-                    <button
-                      type="button"
-                      onClick={handleGeneratePrep}
-                      disabled={generatingPrep}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {generatingPrep
-                        ? 'Organizing prep...'
-                        : localPrepTasks.length > 0
-                        ? 'Refresh with AI'
-                        : 'Generate with AI'}
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-display text-lg font-semibold text-[#1F1B18]">Prep Tasks</h4>
+                  <div className="flex items-center gap-1.5">
+                    {prepUnsaved && onSaveMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleSavePrep}
+                        disabled={savingPrep}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#3D6B56] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2E5443] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingPrep ? 'Saving...' : 'Save to recipe'}
+                      </button>
+                    )}
+                    {onGenerateMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleGeneratePrep}
+                        disabled={generatingPrep}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {generatingPrep
+                          ? 'Organizing prep...'
+                          : localPrepTasks.length > 0
+                          ? 'Refresh with AI'
+                          : 'Generate with AI'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {effectivePrepTasks.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-[#E5DDD2] p-4 text-sm text-[#6B6056]">
                     No separate prep tasks listed. Check off your ingredients on the right, or click{' '}
-                    <strong>Generate with AI</strong> to build a chopping &amp; preheating checklist.
+                    <strong>Generate with AI</strong> to build a chopping &amp; preheating
+                    checklist.
                   </p>
                 ) : (
                   <ul className="space-y-2">
@@ -335,6 +490,7 @@ export function CookModeView({
                         <li key={task.id}>
                           <button
                             type="button"
+                            aria-pressed={done}
                             onClick={() =>
                               setCheckedPrep((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
                             }
@@ -384,6 +540,7 @@ export function CookModeView({
                           <li key={ing.id}>
                             <button
                               type="button"
+                              aria-pressed={done}
                               onClick={() =>
                                 setCheckedIngredients((prev) => ({
                                   ...prev,
@@ -436,9 +593,7 @@ export function CookModeView({
         ) : (
           <div className="mx-auto max-w-3xl space-y-5">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-2xl font-semibold text-[#1F1B18]">
-                Cooking Steps
-              </h3>
+              <h3 className="font-display text-2xl font-semibold text-[#1F1B18]">Cooking Steps</h3>
               <button
                 type="button"
                 onClick={() => setShowIngredientsDrawer((v) => !v)}
@@ -450,7 +605,7 @@ export function CookModeView({
 
             {showIngredientsDrawer && (
               <div className="rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-sm">
-                <ul className="grid gap-1.5 sm:grid-cols-2 text-sm">
+                <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
                   {data.ingredients.map((ing) => {
                     const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
                     return (
@@ -468,6 +623,7 @@ export function CookModeView({
               {data.steps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
+                const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
                 return (
                   <li
                     key={step.id}
@@ -480,6 +636,8 @@ export function CookModeView({
                     <div className="flex items-start gap-4">
                       <button
                         type="button"
+                        aria-pressed={done}
+                        aria-label={`Mark step ${idx + 1} ${done ? 'not done' : 'done'}`}
                         onClick={() =>
                           setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
                         }
@@ -488,7 +646,6 @@ export function CookModeView({
                             ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
                             : 'border-[#C8553D] text-[#C8553D] hover:bg-[#FDF1EE]'
                         }`}
-                        title="Mark step done"
                       >
                         {done ? <Check className="h-4 w-4" /> : idx + 1}
                       </button>
@@ -499,7 +656,7 @@ export function CookModeView({
                             setCheckedSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
                           }
                           className={`cursor-pointer text-lg leading-relaxed text-[#1F1B18] ${
-                            done ? 'line-through text-[#6B6056]' : ''
+                            done ? 'text-[#6B6056] line-through' : ''
                           }`}
                         >
                           {step.text}
@@ -510,7 +667,7 @@ export function CookModeView({
                             className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 ${
                               timer.finished
                                 ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                                : timer.running
+                                : isRunning
                                 ? 'border-[#C8553D]/40 bg-[#FDF1EE] text-[#C8553D]'
                                 : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18]'
                             }`}
@@ -521,11 +678,11 @@ export function CookModeView({
                             </span>
                             <button
                               type="button"
-                              onClick={() => toggleTimer(step.id)}
+                              onClick={() => toggleTimer(step.id, step.timer_minutes!)}
                               className="rounded-lg bg-white p-1.5 shadow-sm hover:bg-[#F2ECE3]"
-                              title={timer.running ? 'Pause timer' : 'Start timer'}
+                              aria-label={isRunning ? `Pause step ${idx + 1} timer` : `Start step ${idx + 1} timer`}
                             >
-                              {timer.running ? (
+                              {isRunning ? (
                                 <Pause className="h-4 w-4" />
                               ) : (
                                 <Play className="h-4 w-4" />
@@ -535,7 +692,7 @@ export function CookModeView({
                               type="button"
                               onClick={() => resetTimer(step.id, step.timer_minutes!)}
                               className="rounded-lg bg-white p-1.5 shadow-sm hover:bg-[#F2ECE3]"
-                              title="Reset timer"
+                              aria-label={`Reset step ${idx + 1} timer`}
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
                             </button>

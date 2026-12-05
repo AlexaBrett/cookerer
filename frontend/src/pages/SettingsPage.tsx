@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Database, RefreshCw, Server, XCircle } from 'lucide-react';
 import { api } from '../api/client';
+import { HEALTH_REFRESH_EVENT } from '../App';
 import type { OllamaModelInfo, SettingsOut } from '../types/recipe';
 
 export function SettingsPage() {
@@ -11,41 +12,70 @@ export function SettingsPage() {
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
 
-  const loadModels = async (urlToTest: string) => {
+  const testSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const loadModels = useCallback(async (urlToTest: string) => {
+    const seq = ++testSeqRef.current;
     setTesting(true);
     setTestStatus(null);
     try {
       const res = await api.listOllamaModels(urlToTest);
+      if (seq !== testSeqRef.current) return;
       setModels(res.models);
       setTestStatus({
         ok: true,
         msg: `Connected to ${res.base_url} — found ${res.models.length} model(s).`,
       });
     } catch (err) {
+      if (seq !== testSeqRef.current) return;
       setModels([]);
       setTestStatus({
         ok: false,
         msg: err instanceof Error ? err.message : 'Could not connect to Ollama.',
       });
     } finally {
-      setTesting(false);
+      if (seq === testSeqRef.current) {
+        setTesting(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    api.getSettings().then((s) => {
-      setSettings(s);
-      setBaseUrl(s.ollama_base_url);
-      setModel(s.ollama_model);
-      loadModels(s.ollama_base_url);
-    });
-  }, []);
+    let mounted = true;
+    api
+      .getSettings()
+      .then((s) => {
+        if (!mounted) return;
+        setSettings(s);
+        setBaseUrl(s.ollama_base_url);
+        setModel(s.ollama_model);
+        loadModels(s.ollama_base_url);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setSaveError(err instanceof Error ? err.message : 'Failed to load settings.');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [loadModels]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
     setSavedToast(false);
     try {
       const updated = await api.updateSettings({
@@ -54,7 +84,13 @@ export function SettingsPage() {
       });
       setSettings(updated);
       setSavedToast(true);
-      setTimeout(() => setSavedToast(false), 3000);
+      window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 3000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
       setSaving(false);
     }
@@ -79,12 +115,22 @@ export function SettingsPage() {
           <h2 className="font-display text-lg font-semibold text-[#1F1B18]">Ollama Connection</h2>
         </div>
 
+        {saveError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+            {saveError}
+          </div>
+        )}
+
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <label
+            htmlFor="ollama-base-url"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+          >
             Ollama Base URL
           </label>
           <div className="mt-1.5 flex gap-2">
             <input
+              id="ollama-base-url"
               type="url"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
@@ -103,9 +149,10 @@ export function SettingsPage() {
             </button>
           </div>
           <p className="mt-1.5 text-xs text-[#6B6056]">
-            On Unraid: use your server LAN IP (e.g. <code className="font-mono">http://192.168.1.x:11434</code>)
-            or container name (<code className="font-mono">http://ollama:11434</code>) if sharing a
-            custom Docker bridge network.
+            On Unraid: use your server LAN IP (e.g.{' '}
+            <code className="font-mono">http://192.168.1.x:11434</code>) or container name (
+            <code className="font-mono">http://ollama:11434</code>) if sharing a custom Docker
+            bridge network.
           </p>
         </div>
 
@@ -118,20 +165,24 @@ export function SettingsPage() {
             }`}
           >
             {testStatus.ok ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
             ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             )}
             <span>{testStatus.msg}</span>
           </div>
         )}
 
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <label
+            htmlFor="ollama-model"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+          >
             Active Model
           </label>
           {models.length > 0 && (
             <select
+              aria-label="Select installed Ollama model"
               value={models.some((m) => m.name === model) ? model : '__custom__'}
               onChange={(e) => {
                 if (e.target.value !== '__custom__') setModel(e.target.value);
@@ -151,6 +202,7 @@ export function SettingsPage() {
             </select>
           )}
           <input
+            id="ollama-model"
             type="text"
             value={model}
             onChange={(e) => setModel(e.target.value)}
@@ -177,15 +229,17 @@ export function SettingsPage() {
       </form>
 
       {settings && (
-        <div className="rounded-2xl border border-[#E5DDD2] bg-white/80 p-5 text-xs text-[#6B6056] space-y-2">
+        <div className="space-y-2 rounded-2xl border border-[#E5DDD2] bg-white/80 p-5 text-xs text-[#6B6056]">
           <div className="flex items-center gap-2 font-semibold text-[#1F1B18]">
             <Database className="h-4 w-4 text-[#3D6B56]" /> Storage &amp; Container Environment
           </div>
           <div>
-            SQLite database: <code className="font-mono text-[#1F1B18]">{settings.database_path}</code>
+            SQLite database:{' '}
+            <code className="font-mono text-[#1F1B18]">{settings.database_path}</code>
           </div>
           <div>
-            Env defaults: <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}
+            Env defaults:{' '}
+            <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_model}</code>
           </div>
         </div>

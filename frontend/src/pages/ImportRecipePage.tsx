@@ -21,7 +21,8 @@ export function ImportRecipePage() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<'paste' | 'url' | 'manual'>('paste');
   const [rawText, setRawText] = useState('');
-  const [urlInput, setUrlInput] = useState('');
+  const [pasteSourceUrl, setPasteSourceUrl] = useState('');
+  const [scrapeUrl, setScrapeUrl] = useState('');
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -40,7 +41,9 @@ export function ImportRecipePage() {
     setParsing(true);
     try {
       const resp = await api.parseIngest(
-        mode === 'url' ? { url: urlInput.trim() } : { text: rawText.trim(), url: urlInput.trim() }
+        mode === 'url'
+          ? { url: scrapeUrl.trim() }
+          : { text: rawText.trim(), url: pasteSourceUrl.trim() }
       );
       setParsedDraft({
         data: resp.data,
@@ -61,8 +64,8 @@ export function ImportRecipePage() {
     try {
       const created = await api.createRecipe({
         source_type: parsedDraft?.sourceType ?? 'manual',
-        source_url: parsedDraft?.sourceUrl ?? (urlInput.trim() || null),
-        source_raw: parsedDraft?.sourceRaw ?? rawText.trim(),
+        source_url: parsedDraft ? parsedDraft.sourceUrl : null,
+        source_raw: parsedDraft ? parsedDraft.sourceRaw : '',
         label: label || 'Original',
         data,
       });
@@ -123,10 +126,14 @@ export function ImportRecipePage() {
           {mode === 'paste' ? (
             <>
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+                <label
+                  htmlFor="paste-recipe-text"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+                >
                   Paste Recipe Text (Instagram caption, website, notes...)
                 </label>
                 <textarea
+                  id="paste-recipe-text"
                   rows={10}
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
@@ -136,13 +143,17 @@ export function ImportRecipePage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+                <label
+                  htmlFor="paste-source-url"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+                >
                   Source Link (optional, saved for reference)
                 </label>
                 <input
+                  id="paste-source-url"
                   type="url"
-                  value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
+                  value={pasteSourceUrl}
+                  onChange={(e) => setPasteSourceUrl(e.target.value)}
                   placeholder="https://instagram.com/p/..."
                   className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-sm focus:border-[#C8553D] focus:outline-none"
                 />
@@ -150,13 +161,17 @@ export function ImportRecipePage() {
             </>
           ) : (
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+              <label
+                htmlFor="scrape-recipe-url"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+              >
                 Recipe URL
               </label>
               <input
+                id="scrape-recipe-url"
                 type="url"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
+                value={scrapeUrl}
+                onChange={(e) => setScrapeUrl(e.target.value)}
                 placeholder="https://www.seriouseats.com/..."
                 className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-3 text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
                 required
@@ -179,13 +194,13 @@ export function ImportRecipePage() {
             <button
               type="button"
               onClick={() => setMode('manual')}
-              className="text-xs font-medium text-[#6B6056] hover:text-[#1F1B18] underline"
+              className="text-xs font-medium text-[#6B6056] underline hover:text-[#1F1B18]"
             >
-              Skip AI & enter manually
+              Skip AI &amp; enter manually
             </button>
             <button
               type="submit"
-              disabled={parsing || (mode === 'paste' ? !rawText.trim() : !urlInput.trim())}
+              disabled={parsing || (mode === 'paste' ? !rawText.trim() : !scrapeUrl.trim())}
               className="inline-flex items-center gap-2 rounded-xl bg-[#C8553D] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#A9422D] disabled:opacity-50"
             >
               {parsing ? (
@@ -206,7 +221,7 @@ export function ImportRecipePage() {
 
       {/* Manual Entry OR Parsed Preview Editor */}
       {(mode === 'manual' || parsedDraft) && (
-        <div className="rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs space-y-5">
+        <div className="space-y-5 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
           {parsedDraft && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2] px-4 py-3 text-xs text-[#2E5443]">
               <span>
@@ -224,6 +239,7 @@ export function ImportRecipePage() {
           )}
 
           <RecipeEditor
+            key={parsedDraft ? `draft-${parsedDraft.extractionMethod}-${parsedDraft.data.title}` : 'manual'}
             initialData={parsedDraft?.data ?? EMPTY_RECIPE}
             submitLabel="Save Recipe as v1"
             submitting={saving}
