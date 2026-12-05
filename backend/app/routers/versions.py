@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+import app.db as db_module
 from app.config import get_effective_ollama_config
 from app.db import get_db
-from app.models import ChatMessage, Recipe, RecipeVersion, utcnow
+from app.models import ChatMessage, Note, Recipe, RecipeVersion, utcnow
 from app.routers.recipes import build_version_detail, build_version_summary
 from app.schemas import (
     CompareVersionsOut,
@@ -28,6 +31,11 @@ router = APIRouter(prefix="/recipes/{recipe_id}", tags=["versions"])
 class _DraftVersionEnvelope(BaseModel):
     change_summary: str = Field(..., min_length=1)
     proposed_data: RecipeData
+
+    @field_validator("change_summary", mode="before")
+    @classmethod
+    def _strip_summary(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
 
 @router.get("/versions", response_model=list[VersionSummaryOut])
@@ -88,16 +96,22 @@ def create_version(recipe_id: str, payload: VersionCreate, db: Session = Depends
         change_summary=payload.change_summary.strip(),
     )
     db.add(new_version)
-    db.flush()
+    try:
+        db.flush()
+        if payload.set_as_current:
+            recipe.current_version_id = new_version.id
+            recipe.title = new_data.title
+            recipe.description = new_data.description
+        recipe.updated_at = utcnow()
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="A version was created concurrently. Refresh and try saving again.",
+        ) from exc
 
-    if payload.set_as_current:
-        recipe.current_version_id = new_version.id
-        recipe.title = new_data.title
-        recipe.description = new_data.description
-    recipe.updated_at = utcnow()
-    db.commit()
     db.refresh(new_version)
-
     return build_version_detail(new_version)
 
 
@@ -141,6 +155,14 @@ def compare_versions(
     if not to_ver or to_ver.recipe_id != recipe_id:
         raise HTTPException(status_code=404, detail="Target version not found.")
 
+    counts_rows = (
+        db.query(Note.version_id, func.count(Note.id))
+        .filter(Note.version_id.in_([from_ver.id, to_ver.id]))
+        .group_by(Note.version_id)
+        .all()
+    )
+    notes_counts = {vid: count for vid, count in counts_rows}
+
     from_data = RecipeData.model_validate(from_ver.data_json)
     to_data = RecipeData.model_validate(to_ver.data_json)
     diff = compute_recipe_diff(from_data, to_data)
@@ -152,8 +174,8 @@ def compare_versions(
     )
 
     return CompareVersionsOut(
-        from_version=build_version_summary(from_ver),
-        to_version=build_version_summary(to_ver),
+        from_version=build_version_summary(from_ver, notes_counts.get(from_ver.id, 0)),
+        to_version=build_version_summary(to_ver, notes_counts.get(to_ver.id, 0)),
         diff=diff,
         summary_text=summary_text,
     )
@@ -163,50 +185,61 @@ def compare_versions(
 async def draft_next_version(
     recipe_id: str,
     payload: DraftVersionRequest,
-    db: Session = Depends(get_db),
 ):
-    """Ask Ollama to propose v(N+1) incorporating cook notes, chat advice, and/or explicit instructions."""
-    recipe = (
-        db.query(Recipe)
-        .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
-        .filter(Recipe.id == recipe_id)
-        .first()
-    )
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
-
-    versions = sorted(recipe.versions, key=lambda v: v.version_number)
-    version_by_id = {v.id: v for v in versions}
-    base_ver = (
-        version_by_id.get(payload.base_version_id)
-        if payload.base_version_id
-        else version_by_id.get(recipe.current_version_id or "") or versions[-1]
-    )
-    if not base_ver:
-        raise HTTPException(status_code=404, detail="Base version not found.")
-
-    notes_for_context = recipe.notes if payload.include_notes else []
-    system_prompt, _ = build_recipe_system_prompt(recipe, versions, notes_for_context, base_ver)
-
-    chat_snippet = ""
-    if payload.include_chat:
-        recent_chat = (
-            db.query(ChatMessage)
-            .filter(ChatMessage.recipe_id == recipe.id)
-            .order_by(ChatMessage.created_at.desc())
-            .limit(10)
-            .all()
+    """Ask Ollama to propose v(N+1) incorporating cook notes, chat advice, and/or instructions."""
+    db = db_module.SessionLocal()
+    try:
+        recipe = (
+            db.query(Recipe)
+            .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
+            .filter(Recipe.id == recipe_id)
+            .first()
         )
-        if recent_chat:
-            recent_chat.reverse()
-            lines = [f"{m.role.upper()}: {m.content}" for m in recent_chat]
-            chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+
+        versions = sorted(recipe.versions, key=lambda v: v.version_number)
+        if not versions:
+            raise HTTPException(status_code=400, detail="Recipe has no versions.")
+
+        version_by_id = {v.id: v for v in versions}
+        base_ver = (
+            version_by_id.get(payload.base_version_id)
+            if payload.base_version_id
+            else version_by_id.get(recipe.current_version_id or "") or versions[-1]
+        )
+        if not base_ver:
+            raise HTTPException(status_code=404, detail="Base version not found.")
+
+        notes_for_context = recipe.notes if payload.include_notes else []
+        system_prompt, _ = build_recipe_system_prompt(recipe, versions, notes_for_context, base_ver)
+
+        chat_snippet = ""
+        if payload.include_chat:
+            recent_chat = (
+                db.query(ChatMessage)
+                .filter(ChatMessage.recipe_id == recipe.id)
+                .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+                .limit(10)
+                .all()
+            )
+            if recent_chat:
+                recent_chat.reverse()
+                lines = [f"{m.role.upper()}: {m.content}" for m in recent_chat]
+                chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
+
+        base_ver_id = base_ver.id
+        base_ver_num = base_ver.version_number
+        base_data = RecipeData.model_validate(base_ver.data_json)
+        base_url, model = get_effective_ollama_config(db)
+    finally:
+        db.close()
 
     user_goal = payload.instruction.strip() or (
         "Incorporate the cook notes and recent chat suggestions into an improved next version of this recipe."
     )
 
-    draft_prompt = f"""Propose an improved next version of this recipe based on the base version (v{base_ver.version_number}), the cook notes, and the instruction below.
+    draft_prompt = f"""Propose an improved next version of this recipe based on the base version (v{base_ver_num}), the cook notes, and the instruction below.
 
 IMPORTANT rules for clean diffs:
 - Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`) for every ingredient, prep task, and step you keep or modify!
@@ -217,7 +250,6 @@ IMPORTANT rules for clean diffs:
 Instruction: {user_goal}{chat_snippet}
 """
 
-    base_url, model = get_effective_ollama_config(db)
     try:
         envelope = await ollama_client.chat_structured(
             base_url=base_url,
@@ -232,13 +264,12 @@ Instruction: {user_goal}{chat_snippet}
     except ollama_client.OllamaError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    base_data = RecipeData.model_validate(base_ver.data_json)
     proposed_data = ensure_item_ids(envelope.proposed_data)
     diff = compute_recipe_diff(base_data, proposed_data)
 
     return DraftVersionResponse(
-        base_version_id=base_ver.id,
-        base_version_number=base_ver.version_number,
+        base_version_id=base_ver_id,
+        base_version_number=base_ver_num,
         proposed_data=proposed_data,
         change_summary=envelope.change_summary.strip(),
         diff=diff,

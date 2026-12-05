@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+import app.db as db_module
 from app.config import get_effective_ollama_config, settings
 from app.db import get_db
 from app.models import AppSetting
@@ -12,10 +13,27 @@ from app.services import ollama_client
 router = APIRouter(tags=["settings"])
 
 
+def _read_effective_config() -> tuple[str, str]:
+    db = db_module.SessionLocal()
+    try:
+        return get_effective_ollama_config(db)
+    finally:
+        db.close()
+
+
+@router.get("/health/live")
+def liveness_check():
+    """Fast local liveness check for Docker/Unraid HEALTHCHECK (never blocks on Ollama)."""
+    return {"status": "ok"}
+
+
 @router.get("/health")
-async def health_check(db: Session = Depends(get_db)):
-    base_url, model = get_effective_ollama_config(db)
+async def health_check():
+    base_url, model = _read_effective_config()
     reachable, models, error = await ollama_client.check_connection(base_url)
+    model_available = False
+    if reachable:
+        model_available = model in models or (":" not in model and f"{model}:latest" in models)
     return {
         "status": "ok",
         "ollama": {
@@ -23,7 +41,7 @@ async def health_check(db: Session = Depends(get_db)):
             "model": model,
             "reachable": reachable,
             "models_count": len(models),
-            "model_available": model in models if reachable else False,
+            "model_available": model_available,
             "error": error,
         },
     }
@@ -47,13 +65,18 @@ def get_settings(db: Session = Depends(get_db)):
 def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
     updates: dict[str, str] = {}
     if payload.ollama_base_url is not None:
-        cleaned = payload.ollama_base_url.strip().rstrip("/")
-        if cleaned:
-            updates["ollama_base_url"] = cleaned
+        try:
+            updates["ollama_base_url"] = ollama_client.validate_ollama_base_url(
+                payload.ollama_base_url
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     if payload.ollama_model is not None:
         cleaned_model = payload.ollama_model.strip()
-        if cleaned_model:
-            updates["ollama_model"] = cleaned_model
+        if not cleaned_model:
+            raise HTTPException(status_code=422, detail="Ollama model name cannot be empty.")
+        updates["ollama_model"] = cleaned_model
 
     for key, val in updates.items():
         row = db.get(AppSetting, key)
@@ -67,9 +90,14 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
 
 @router.get("/settings/models")
-async def list_ollama_models(base_url: str | None = None, db: Session = Depends(get_db)):
-    effective_url, _ = get_effective_ollama_config(db)
-    target_url = (base_url or effective_url).strip().rstrip("/")
+async def list_ollama_models(base_url: str | None = None):
+    effective_url, _ = _read_effective_config()
+    raw_target = base_url if base_url is not None else effective_url
+    try:
+        target_url = ollama_client.validate_ollama_base_url(raw_target)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         models = await ollama_client.list_models(target_url)
         return {"base_url": target_url, "models": models}

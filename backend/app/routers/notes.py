@@ -19,6 +19,9 @@ def list_notes(recipe_id: str, version_id: str | None = None, db: Session = Depe
     versions = db.query(RecipeVersion).filter(RecipeVersion.recipe_id == recipe_id).all()
     ver_num_map = {v.id: v.version_number for v in versions}
 
+    if version_id is not None and version_id not in ver_num_map:
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
+
     query = db.query(Note).filter(Note.recipe_id == recipe_id)
     if version_id:
         query = query.filter(Note.version_id == version_id)
@@ -84,12 +87,17 @@ def update_note(note_id: str, payload: NoteUpdate, db: Session = Depends(get_db)
     if not note:
         raise HTTPException(status_code=404, detail="Note not found.")
 
-    if payload.content is not None:
+    fields = payload.model_fields_set
+    if "content" in fields and payload.content is not None:
         note.content = payload.content.strip()
-    if payload.rating is not None:
+    if "rating" in fields:
         note.rating = payload.rating
-    if payload.cooked_at is not None:
-        note.cooked_at = payload.cooked_at.strip() or None
+    if "cooked_at" in fields:
+        note.cooked_at = payload.cooked_at.strip() if payload.cooked_at else None
+
+    recipe = db.get(Recipe, note.recipe_id)
+    if recipe:
+        recipe.updated_at = utcnow()
 
     db.commit()
     db.refresh(note)
@@ -114,5 +122,8 @@ def delete_note(note_id: str, db: Session = Depends(get_db)):
     note = db.get(Note, note_id)
     if not note:
         raise HTTPException(status_code=404, detail="Note not found.")
+    recipe = db.get(Recipe, note.recipe_id)
+    if recipe:
+        recipe.updated_at = utcnow()
     db.delete(note)
     db.commit()

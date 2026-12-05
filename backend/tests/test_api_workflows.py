@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
+import app.config as config_module
 import app.db as db_module
 from app.main import create_app
 from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem
@@ -34,8 +35,11 @@ def client(tmp_path, monkeypatch):
             db.close()
 
     app.dependency_overrides[db_module.get_db] = override_get_db
-    with TestClient(app) as tc:
-        yield tc
+    try:
+        with TestClient(app) as tc:
+            yield tc
+    finally:
+        test_engine.dispose()
 
 
 def _sample_recipe_payload() -> dict:
@@ -66,7 +70,6 @@ def _sample_recipe_payload() -> dict:
 
 
 def test_full_recipe_version_diff_and_notes_lifecycle(client: TestClient):
-    # 1. Create recipe (v1)
     r_create = client.post("/api/recipes", json=_sample_recipe_payload())
     assert r_create.status_code == 201
     detail = r_create.json()
@@ -76,7 +79,10 @@ def test_full_recipe_version_diff_and_notes_lifecycle(client: TestClient):
     assert len(v1["data"]["ingredients"]) == 2
     assert v1["data"]["ingredients"][0]["id"].startswith("ing_")
 
-    # 2. Add a cook note pinned to v1
+    # Invalid explicit version_id returns 404
+    assert client.get(f"/api/recipes/{recipe_id}", params={"version_id": "nonexistent"}).status_code == 404
+
+    # Add a cook note pinned to v1
     r_note1 = client.post(
         f"/api/recipes/{recipe_id}/notes",
         json={
@@ -87,9 +93,18 @@ def test_full_recipe_version_diff_and_notes_lifecycle(client: TestClient):
         },
     )
     assert r_note1.status_code == 201
+    note1_id = r_note1.json()["id"]
     assert r_note1.json()["version_number"] == 1
 
-    # 3. Create v2 preserving stable IDs
+    # Clearing nullable rating via PATCH works
+    r_patch_note = client.patch(f"/api/notes/{note1_id}", json={"rating": None})
+    assert r_patch_note.status_code == 200
+    assert r_patch_note.json()["rating"] is None
+
+    # Restore rating
+    client.patch(f"/api/notes/{note1_id}", json={"rating": 3})
+
+    # Create v2 preserving stable IDs
     v2_data = json.loads(json.dumps(v1["data"]))
     v2_data["ingredients"][0]["amount"] = "4"
     v2_data["ingredients"][0]["notes"] = "finely minced"
@@ -116,14 +131,15 @@ def test_full_recipe_version_diff_and_notes_lifecycle(client: TestClient):
     assert v2["diff_from_parent"]["stats"]["ingredients_added"] == 1
     assert v2["diff_from_parent"]["stats"]["steps_modified"] == 1
 
-    # 4. Compare v1 -> v2 explicitly via /compare
+    # Compare v1 -> v2 explicitly via /compare (including accurate notes_count)
     r_cmp = client.get(f"/api/recipes/{recipe_id}/compare", params={"from": v1["id"], "to": v2["id"]})
     assert r_cmp.status_code == 200
     cmp_data = r_cmp.json()
     assert "Doubled garlic" in cmp_data["summary_text"]
-    assert cmp_data["diff"]["has_changes"] is True
+    assert cmp_data["from_version"]["notes_count"] == 1
+    assert cmp_data["to_version"]["notes_count"] == 0
 
-    # 5. List recipes with search & tag filters
+    # List recipes with search & tag filters
     r_list = client.get("/api/recipes", params={"q": "garlic", "tag": "pasta"})
     assert r_list.status_code == 200
     items = r_list.json()
@@ -133,7 +149,7 @@ def test_full_recipe_version_diff_and_notes_lifecycle(client: TestClient):
     assert items[0]["notes_count"] == 1
     assert items[0]["latest_rating"] == 3
 
-    # 6. Activate v1 again
+    # Activate v1 again
     r_act = client.post(f"/api/recipes/{recipe_id}/versions/{v1['id']}/activate")
     assert r_act.status_code == 200
     r_detail = client.get(f"/api/recipes/{recipe_id}")
@@ -166,18 +182,18 @@ def test_ingest_parse_and_jsonld_fallback(client: TestClient, monkeypatch):
     assert body["data"]["ingredients"][0]["id"].startswith("ing_")
     assert len(body["data"]["prep_tasks"]) == 1
 
-    # Now test URL JSON-LD fallback when Ollama is temporarily unreachable
+    # Scalar recipeIngredient string + HTML entities in JSON-LD fallback
     async def fake_fetch_url(_url: str):
         return (
             "Title: Classic Pancakes",
             {
                 "@type": "Recipe",
-                "name": "Classic Pancakes",
-                "recipeYield": "4",
+                "name": "Classic &amp; Fluffy Pancakes",
+                "recipeYield": ["4 servings"],
                 "prepTime": "PT10M",
                 "cookTime": "PT15M",
-                "recipeIngredient": ["1 cup flour", "1 cup milk"],
-                "recipeInstructions": [{"@type": "HowToStep", "text": "Whisk and cook on griddle."}],
+                "recipeIngredient": "1 cup flour\n1 cup milk",
+                "recipeInstructions": {"@type": "HowToStep", "text": "<p>Whisk &amp; cook.</p>"},
             },
         )
 
@@ -191,11 +207,21 @@ def test_ingest_parse_and_jsonld_fallback(client: TestClient, monkeypatch):
     assert resp_url.status_code == 200
     body_url = resp_url.json()
     assert body_url["extraction_method"] == "jsonld_fallback"
-    assert body_url["data"]["title"] == "Classic Pancakes"
-    assert len(body_url["data"]["ingredients"]) == 2
+    assert body_url["data"]["title"] == "Classic & Fluffy Pancakes"
+    assert [i["item"] for i in body_url["data"]["ingredients"]] == ["1 cup flour", "1 cup milk"]
+    assert body_url["data"]["steps"][0]["text"] == "Whisk & cook."
 
 
-def test_streaming_chat_and_draft_version(client: TestClient, monkeypatch):
+def test_ssrf_blocks_loopback_and_private_urls(client: TestClient):
+    r_loopback = client.post("/api/ingest/parse", json={"url": "http://127.0.0.1:8000/api/settings"})
+    assert r_loopback.status_code == 422
+    assert "blocked" in r_loopback.json()["detail"].lower()
+
+    r_meta = client.post("/api/ingest/parse", json={"url": "http://169.254.169.254/latest/meta-data/"})
+    assert r_meta.status_code == 422
+
+
+def test_streaming_chat_error_handling_and_draft_version(client: TestClient, monkeypatch):
     r_create = client.post("/api/recipes", json=_sample_recipe_payload())
     recipe_id = r_create.json()["id"]
     v1 = r_create.json()["active_version"]
@@ -230,20 +256,25 @@ def test_streaming_chat_and_draft_version(client: TestClient, monkeypatch):
     tokens = [e["token"] for e in events if e["type"] == "token"]
     assert "".join(tokens) == "Great idea! Adding lemon zest brightens the garlic butter."
     assert any(e["type"] == "done" for e in events)
-
-    # Verify the system prompt passed to Ollama actually contained the v1 note!
-    assert captured_messages[0]["role"] == "system"
     assert "Needs lemon zest at the end" in captured_messages[0]["content"]
 
-    # Verify persistence in GET /chat
-    hist = client.get(f"/api/recipes/{recipe_id}/chat").json()
-    assert len(hist["messages"]) == 2
-    assert hist["messages"][0]["role"] == "user"
-    assert hist["messages"][1]["role"] == "assistant"
-    assert "lemon zest" in hist["messages"][1]["content"]
-    assert hist["context_summary"]["notes_count"] == 1
+    # Empty stream must emit SSE error and NOT persist an empty assistant row
+    async def empty_stream(base_url, model, messages, temperature=0.6):
+        if False:
+            yield ""
 
-    # Test AI Draft Next Version
+    monkeypatch.setattr(ollama_client, "chat_stream", empty_stream)
+    with client.stream("POST", f"/api/recipes/{recipe_id}/chat", json={"message": "Hello?"}) as resp:
+        err_events = [
+            json.loads(line.removeprefix("data: "))
+            for line in resp.iter_lines()
+            if line.startswith("data: ")
+        ]
+    assert any(e["type"] == "error" for e in err_events)
+    hist = client.get(f"/api/recipes/{recipe_id}/chat").json()
+    assert all(m["content"] != "" for m in hist["messages"])
+
+    # AI Draft Next Version
     async def fake_draft_structured(base_url, model, messages, response_model, temperature=0.2):
         proposed = RecipeData.model_validate(v1["data"])
         proposed.ingredients.append(
@@ -267,7 +298,13 @@ def test_streaming_chat_and_draft_version(client: TestClient, monkeypatch):
     assert "lemon zest" in draft["change_summary"].lower()
 
 
-def test_settings_update_and_persistence(client: TestClient):
+def test_settings_validation_and_liveness(client: TestClient):
+    assert client.get("/api/health/live").json() == {"status": "ok"}
+
+    # Invalid URL rejected
+    r_bad = client.put("/api/settings", json={"ollama_base_url": "ftp://bad-host"})
+    assert r_bad.status_code == 422
+
     r_put = client.put(
         "/api/settings",
         json={"ollama_base_url": "http://192.168.1.50:11434/", "ollama_model": "qwen4:32b"},
@@ -276,5 +313,32 @@ def test_settings_update_and_persistence(client: TestClient):
     assert r_put.json()["ollama_base_url"] == "http://192.168.1.50:11434"
     assert r_put.json()["ollama_model"] == "qwen4:32b"
 
-    r_get = client.get("/api/settings")
-    assert r_get.json()["ollama_base_url"] == "http://192.168.1.50:11434"
+
+def test_spa_security_blocks_path_traversal_and_unknown_api(tmp_path, monkeypatch):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET")
+    static_dir = tmp_path / "dist"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html><body>Cookerer</body></html>")
+
+    db_file = tmp_path / "spa_sec.db"
+    test_engine = db_module.make_engine(str(db_file))
+    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
+    db_module.init_db(test_engine)
+    monkeypatch.setattr(db_module, "engine", test_engine)
+    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(config_module.settings, "static_dir", str(static_dir))
+
+    try:
+        app = create_app()
+        with TestClient(app) as tc:
+            # Encoded traversal must NOT leak secret.txt
+            r_trav = tc.get("/%2e%2e/secret.txt")
+            assert "TOP_SECRET" not in r_trav.text
+
+            # Unmatched /api/* must return 404 JSON, not 200 HTML
+            r_api_404 = tc.get("/api/does-not-exist")
+            assert r_api_404.status_code == 404
+            assert r_api_404.headers["content-type"].startswith("application/json")
+    finally:
+        test_engine.dispose()

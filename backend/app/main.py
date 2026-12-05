@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,7 +29,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -43,20 +43,29 @@ def create_app() -> FastAPI:
 
     # Serve built Vite React SPA in production single-container mode
     if settings.static_dir:
-        static_path = Path(settings.static_dir)
-        if static_path.is_dir():
-            assets_path = static_path / "assets"
+        static_root = Path(settings.static_dir).resolve()
+        index_file = static_root / "index.html"
+        if static_root.is_dir() and index_file.is_file():
+            assets_path = static_root / "assets"
             if assets_path.is_dir():
                 app.mount("/assets", StaticFiles(directory=str(assets_path)), name="assets")
 
-            index_file = static_path / "index.html"
-
             @app.get("/{full_path:path}")
             async def serve_spa(full_path: str):
-                candidate = static_path / full_path
-                if full_path and candidate.is_file():
-                    return FileResponse(str(candidate))
-                return FileResponse(str(index_file))
+                # Never mask unmatched /api/* routes as 200 HTML
+                if full_path == "api" or full_path.startswith("api/"):
+                    raise HTTPException(status_code=404, detail="Not found.")
+
+                rel = full_path.lstrip("/")
+                if rel:
+                    candidate = (static_root / rel).resolve()
+                    if candidate.is_relative_to(static_root) and candidate.is_file():
+                        return FileResponse(str(candidate))
+
+                return FileResponse(
+                    str(index_file),
+                    headers={"Cache-Control": "no-cache"},
+                )
 
     return app
 

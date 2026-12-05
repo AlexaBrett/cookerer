@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -43,7 +44,13 @@ def _load_recipe_context(db: Session, recipe_id: str, version_id: str | None = N
         raise HTTPException(status_code=400, detail="Recipe has no versions.")
 
     ver_by_id = {v.id: v for v in versions}
-    active = ver_by_id.get(version_id or recipe.current_version_id or "") or versions[-1]
+    if version_id is not None:
+        active = ver_by_id.get(version_id)
+        if not active:
+            raise HTTPException(status_code=404, detail="Recipe version not found.")
+    else:
+        active = ver_by_id.get(recipe.current_version_id or "") or versions[-1]
+
     system_prompt, summary = build_recipe_system_prompt(recipe, versions, recipe.notes, active)
     return recipe, active, system_prompt, summary
 
@@ -54,7 +61,7 @@ def get_chat_history(recipe_id: str, version_id: str | None = None, db: Session 
     messages = (
         db.query(ChatMessage)
         .filter(ChatMessage.recipe_id == recipe_id)
-        .order_by(ChatMessage.created_at.asc())
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
         .all()
     )
     return ChatHistoryOut(
@@ -73,45 +80,48 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("")
-async def send_chat_message(recipe_id: str, payload: ChatRequest, db: Session = Depends(get_db)):
-    recipe, active_ver, system_prompt, summary = _load_recipe_context(
-        db, recipe_id, version_id=payload.version_id
-    )
-    base_url, model = get_effective_ollama_config(db)
+async def send_chat_message(recipe_id: str, payload: ChatRequest):
+    # Use a short-lived DB session so no connection is held open across the SSE stream
+    db = db_module.SessionLocal()
+    try:
+        recipe, active_ver, system_prompt, summary = _load_recipe_context(
+            db, recipe_id, version_id=payload.version_id
+        )
+        base_url, model = get_effective_ollama_config(db)
 
-    # Persist user turn immediately
-    user_msg = ChatMessage(
-        recipe_id=recipe.id,
-        version_id=active_ver.id,
-        role="user",
-        content=payload.message.strip(),
-        model_used=model,
-    )
-    db.add(user_msg)
-    db.commit()
-    db.refresh(user_msg)
+        user_msg = ChatMessage(
+            recipe_id=recipe.id,
+            version_id=active_ver.id,
+            role="user",
+            content=payload.message.strip(),
+            model_used=model,
+        )
+        db.add(user_msg)
+        db.commit()
+        db.refresh(user_msg)
 
-    # Load last 20 turns for Ollama context
-    recent_turns = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.recipe_id == recipe.id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(20)
-        .all()
-    )
-    recent_turns.reverse()
+        recent_turns = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.recipe_id == recipe.id)
+            .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+            .limit(20)
+            .all()
+        )
+        recent_turns.reverse()
 
-    ollama_messages = [{"role": "system", "content": system_prompt}] + [
-        {"role": m.role, "content": m.content} for m in recent_turns
-    ]
+        ollama_messages = [{"role": "system", "content": system_prompt}] + [
+            {"role": m.role, "content": m.content} for m in recent_turns
+        ]
 
-    user_msg_out = _to_chat_out(user_msg).model_dump(mode="json")
-    active_ver_id = active_ver.id
-    recipe_id_val = recipe.id
+        user_msg_out = _to_chat_out(user_msg).model_dump(mode="json")
+        active_ver_id = active_ver.id
+        recipe_id_val = recipe.id
+        summary_dict = summary.model_dump()
+    finally:
+        db.close()
 
     async def event_stream():
-        # Notify frontend of persisted user message & context stats
-        yield f"data: {json.dumps({'type': 'start', 'user_message': user_msg_out, 'context_summary': summary.model_dump()})}\n\n"
+        yield f"data: {json.dumps({'type': 'start', 'user_message': user_msg_out, 'context_summary': summary_dict})}\n\n"
 
         collected: list[str] = []
         try:
@@ -122,12 +132,20 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest, db: Session = 
             ):
                 collected.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+        except asyncio.CancelledError:
+            return
         except ollama_client.OllamaError as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
             return
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Unexpected stream error: {type(exc).__name__}'})}\n\n"
+            return
 
         full_reply = "".join(collected).strip()
-        # Use a dedicated short-lived session to persist assistant message cleanly after streaming
+        if not full_reply:
+            yield f"data: {json.dumps({'type': 'error', 'error': 'Ollama returned an empty reply.'})}\n\n"
+            return
+
         save_db = db_module.SessionLocal()
         try:
             assistant_msg = ChatMessage(
@@ -141,6 +159,10 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest, db: Session = 
             save_db.commit()
             save_db.refresh(assistant_msg)
             assistant_out = _to_chat_out(assistant_msg).model_dump(mode="json")
+        except Exception as exc:
+            save_db.rollback()
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Failed to save reply: {type(exc).__name__}'})}\n\n"
+            return
         finally:
             save_db.close()
 

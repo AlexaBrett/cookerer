@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import selectinload
 
+import app.db as db_module
 from app.config import get_effective_ollama_config
-from app.db import get_db
-from app.models import Recipe, RecipeVersion
+from app.models import Recipe
 from app.schemas import (
     IngestParseRequest,
     IngestParseResponse,
@@ -37,7 +37,7 @@ class _PrepTasksEnvelope(BaseModel):
 
 
 @router.post("/ingest/parse", response_model=IngestParseResponse)
-async def parse_recipe(payload: IngestParseRequest, db: Session = Depends(get_db)):
+async def parse_recipe(payload: IngestParseRequest):
     raw_text = payload.text.strip()
     url = payload.url.strip()
 
@@ -58,7 +58,12 @@ async def parse_recipe(payload: IngestParseRequest, db: Session = Depends(get_db
     elif url:
         source_url = url
 
-    base_url, model = get_effective_ollama_config(db)
+    # Read Ollama settings in a short-lived DB session so no connection is held during LLM inference
+    db = db_module.SessionLocal()
+    try:
+        base_url, model = get_effective_ollama_config(db)
+    finally:
+        db.close()
 
     try:
         parsed = await ollama_client.chat_structured(
@@ -80,16 +85,21 @@ async def parse_recipe(payload: IngestParseRequest, db: Session = Depends(get_db
             data=ensure_item_ids(parsed),
         )
     except ollama_client.OllamaError as exc:
-        # If we already have Schema.org JSON-LD, degrade gracefully instead of failing!
         if jsonld_node is not None:
-            fallback = scraper.jsonld_to_recipe_data(jsonld_node)
-            return IngestParseResponse(
-                source_type="url",
-                source_url=source_url,
-                source_raw=raw_text,
-                extraction_method="jsonld_fallback",
-                data=fallback,
-            )
+            try:
+                fallback = scraper.jsonld_to_recipe_data(jsonld_node)
+                return IngestParseResponse(
+                    source_type="url",
+                    source_url=source_url,
+                    source_raw=raw_text,
+                    extraction_method="jsonld_fallback",
+                    data=fallback,
+                )
+            except Exception as fb_exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Ollama unavailable and JSON-LD fallback failed: {fb_exc}",
+                ) from fb_exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
@@ -100,21 +110,35 @@ async def parse_recipe(payload: IngestParseRequest, db: Session = Depends(get_db
 async def generate_mise_en_place(
     recipe_id: str,
     payload: MiseEnPlaceGenerateRequest,
-    db: Session = Depends(get_db),
 ):
-    recipe = db.get(Recipe, recipe_id)
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
+    db = db_module.SessionLocal()
+    try:
+        recipe = (
+            db.query(Recipe)
+            .options(selectinload(Recipe.versions))
+            .filter(Recipe.id == recipe_id)
+            .first()
+        )
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+        versions = sorted(recipe.versions, key=lambda v: v.version_number)
+        if not versions:
+            raise HTTPException(status_code=400, detail="Recipe has no versions.")
 
-    version_id = payload.version_id or recipe.current_version_id
-    version = db.get(RecipeVersion, version_id) if version_id else None
-    if not version or version.recipe_id != recipe.id:
-        raise HTTPException(status_code=404, detail="Recipe version not found.")
+        ver_by_id = {v.id: v for v in versions}
+        if payload.version_id:
+            version = ver_by_id.get(payload.version_id)
+            if not version:
+                raise HTTPException(status_code=404, detail="Recipe version not found.")
+        else:
+            version = ver_by_id.get(recipe.current_version_id or "") or versions[-1]
 
-    data = RecipeData.model_validate(version.data_json)
-    recipe_md = format_recipe_markdown(data, version.version_number, version.label)
+        data = RecipeData.model_validate(version.data_json)
+        recipe_md = format_recipe_markdown(data, version.version_number, version.label)
+        base_url, model = get_effective_ollama_config(db)
+    finally:
+        db.close()
 
-    base_url, model = get_effective_ollama_config(db)
     prompt = (
         "Generate a practical Mise en Place checklist for this recipe: every chopping, measuring, "
         "mixing, marinating, and preheating task the cook should complete BEFORE starting active cooking. "

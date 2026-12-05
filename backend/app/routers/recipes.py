@@ -92,8 +92,18 @@ def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = Non
     for n in recipe.notes:
         notes_count_by_ver[n.version_id] = notes_count_by_ver.get(n.version_id, 0) + 1
 
-    target_vid = version_id or recipe.current_version_id
-    active_ver = version_by_id.get(target_vid or "") or versions[-1]
+    if version_id is not None:
+        active_ver = version_by_id.get(version_id)
+        if not active_ver:
+            raise HTTPException(status_code=404, detail="Recipe version not found.")
+    else:
+        active_ver = version_by_id.get(recipe.current_version_id or "") or versions[-1]
+
+    effective_current_id = (
+        recipe.current_version_id
+        if recipe.current_version_id in version_by_id
+        else versions[-1].id
+    )
 
     return RecipeDetailOut(
         id=recipe.id,
@@ -102,7 +112,7 @@ def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = Non
         source_url=recipe.source_url,
         source_type=recipe.source_type,
         source_raw=recipe.source_raw,
-        current_version_id=recipe.current_version_id,
+        current_version_id=effective_current_id,
         active_version=build_version_detail(active_ver),
         versions=[build_version_summary(v, notes_count_by_ver.get(v.id, 0)) for v in versions],
         notes=[build_note_out(n, version_num_map) for n in recipe.notes],
@@ -214,12 +224,13 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
     recipe = db.get(Recipe, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail="Recipe not found.")
-    if payload.title is not None:
+    fields = payload.model_fields_set
+    if "title" in fields and payload.title is not None:
         recipe.title = payload.title.strip()
-    if payload.description is not None:
+    if "description" in fields and payload.description is not None:
         recipe.description = payload.description.strip()
-    if payload.source_url is not None:
-        recipe.source_url = payload.source_url.strip() or None
+    if "source_url" in fields:
+        recipe.source_url = payload.source_url
     recipe.updated_at = utcnow()
     db.commit()
     return load_recipe_detail(db, recipe.id)
