@@ -88,15 +88,27 @@ function Layout({ children }: { children: React.ReactNode }) {
           </Link>
 
           <nav className="flex items-center gap-1.5" aria-label="Main navigation">
-            <Link to="/" className={navLinkClass('/')}>
+            <Link
+              to="/"
+              aria-current={location.pathname === '/' ? 'page' : undefined}
+              className={navLinkClass('/')}
+            >
               <BookOpen className="h-4 w-4" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">Cookbook</span>
             </Link>
-            <Link to="/import" className={navLinkClass('/import')}>
+            <Link
+              to="/import"
+              aria-current={location.pathname === '/import' ? 'page' : undefined}
+              className={navLinkClass('/import')}
+            >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">Add Recipe</span>
             </Link>
-            <Link to="/settings" className={navLinkClass('/settings')}>
+            <Link
+              to="/settings"
+              aria-current={location.pathname === '/settings' ? 'page' : undefined}
+              className={navLinkClass('/settings')}
+            >
               <Settings className="h-4 w-4" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">Settings</span>
             </Link>

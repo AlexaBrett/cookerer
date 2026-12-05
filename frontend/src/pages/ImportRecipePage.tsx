@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClipboardPaste, FilePenLine, Globe, Loader2, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
@@ -26,6 +26,13 @@ export function ImportRecipePage() {
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const parseAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      parseAbortRef.current?.abort();
+    };
+  }, []);
 
   const [parsedDraft, setParsedDraft] = useState<{
     data: RecipeData;
@@ -37,14 +44,20 @@ export function ImportRecipePage() {
 
   const handleParse = async (e: React.FormEvent) => {
     e.preventDefault();
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+
     setParseError(null);
     setParsing(true);
     try {
       const resp = await api.parseIngest(
         mode === 'url'
           ? { url: scrapeUrl.trim() }
-          : { text: rawText.trim(), url: pasteSourceUrl.trim() }
+          : { text: rawText.trim(), url: pasteSourceUrl.trim() },
+        controller.signal
       );
+      if (controller.signal.aborted) return;
       setParsedDraft({
         data: resp.data,
         sourceType: resp.source_type,
@@ -53,9 +66,14 @@ export function ImportRecipePage() {
         extractionMethod: resp.extraction_method,
       });
     } catch (err) {
-      setParseError(err instanceof Error ? err.message : 'Failed to parse recipe.');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted) {
+        setParseError(err instanceof Error ? err.message : 'Failed to parse recipe.');
+      }
     } finally {
-      setParsing(false);
+      if (parseAbortRef.current === controller) {
+        setParsing(false);
+      }
     }
   };
 
@@ -100,6 +118,8 @@ export function ImportRecipePage() {
                 key={tab.id}
                 type="button"
                 onClick={() => {
+                  parseAbortRef.current?.abort();
+                  setParsing(false);
                   setMode(tab.id as 'paste' | 'url' | 'manual');
                   setParseError(null);
                 }}
@@ -193,7 +213,11 @@ export function ImportRecipePage() {
           <div className="flex items-center justify-between pt-1">
             <button
               type="button"
-              onClick={() => setMode('manual')}
+              onClick={() => {
+                parseAbortRef.current?.abort();
+                setParsing(false);
+                setMode('manual');
+              }}
               className="text-xs font-medium text-[#6B6056] underline hover:text-[#1F1B18]"
             >
               Skip AI &amp; enter manually

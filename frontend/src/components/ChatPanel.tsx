@@ -120,7 +120,7 @@ export function ChatPanel({
   };
 
   return (
-    <div className="flex h-[560px] flex-col">
+    <div className="flex h-[500px] flex-col lg:h-[min(560px,calc(100vh-14rem))]">
       {/* Context Indicator & Actions */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-2 text-xs">
         <div className="flex items-center gap-1.5 text-[#6B6056]">
@@ -171,6 +171,9 @@ export function ChatPanel({
       <div
         ref={listRef}
         onScroll={handleScroll}
+        role="log"
+        aria-live="polite"
+        aria-label="Chef chat messages"
         className="flex-1 space-y-3 overflow-y-auto pr-1"
       >
         {messages.length === 0 && !isStreaming ? (

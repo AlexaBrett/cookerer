@@ -72,10 +72,11 @@ export const api = {
       { signal }
     ),
 
-  parseIngest: (payload: { text?: string; url?: string }) =>
+  parseIngest: (payload: { text?: string; url?: string }, signal?: AbortSignal) =>
     request<IngestParseResponse>('/ingest/parse', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   generateMiseEnPlace: (recipeId: string, versionId?: string) =>
@@ -148,11 +149,13 @@ export const api = {
       instruction?: string;
       include_notes?: boolean;
       include_chat?: boolean;
-    }
+    },
+    signal?: AbortSignal
   ) =>
     request<DraftVersionResponse>(`/recipes/${enc(recipeId)}/versions/draft`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   createNote: (
@@ -267,6 +270,7 @@ export const api = {
         callbacks.onError?.('Chat stream ended unexpectedly before completing.');
       }
     } catch (err) {
+      if (signal?.aborted || terminalReceived) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
     } finally {

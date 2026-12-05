@@ -89,6 +89,7 @@ export function RecipeDetailPage() {
   const chatLoadSeqRef = useRef(0);
   const compareSeqRef = useRef(0);
   const chatAbortRef = useRef<AbortController | null>(null);
+  const draftAbortRef = useRef<AbortController | null>(null);
 
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
@@ -128,13 +129,20 @@ export function RecipeDetailPage() {
 
   const handleCloseCookMode = useCallback(() => setCookModeOpen(false), []);
 
-  // Reset transient state & abort any in-flight SSE stream when switching recipes or unmounting
+  // Reset transient state & abort any in-flight requests when switching recipes or unmounting
   useEffect(() => {
     chatAbortRef.current?.abort();
+    draftAbortRef.current?.abort();
+    compareSeqRef.current += 1;
+    setDetail(null);
+    setViewedVersionId(undefined);
+    setError(null);
     setEditingNewVersion(false);
     setAiDraft(null);
+    setDraftingAi(false);
     setCompareOpen(false);
     setCompareResult(null);
+    setCompareLoading(false);
     setCookModeOpen(false);
     setShowInlineDiff(false);
     setShowRawSource(false);
@@ -149,6 +157,7 @@ export function RecipeDetailPage() {
 
     return () => {
       chatAbortRef.current?.abort();
+      draftAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
 
@@ -159,7 +168,11 @@ export function RecipeDetailPage() {
   };
 
   const handleSelectVersion = async (versionId: string) => {
-    setViewedVersionId(versionId);
+    chatAbortRef.current?.abort();
+    draftAbortRef.current?.abort();
+    setIsStreaming(false);
+    setStreamingText('');
+    setDraftingAi(false);
     setEditingNewVersion(false);
     setAiDraft(null);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
@@ -205,6 +218,10 @@ export function RecipeDetailPage() {
 
   const handleDraftWithAi = async (source: 'notes' | 'chat') => {
     if (!id || !detail) return;
+    draftAbortRef.current?.abort();
+    const controller = new AbortController();
+    draftAbortRef.current = controller;
+
     setDraftingAi(true);
     setError(null);
     try {
@@ -212,20 +229,30 @@ export function RecipeDetailPage() {
         source === 'notes'
           ? 'Incorporate the cook notes into an improved next version of this recipe.'
           : 'Incorporate our recent chat discussion and cook notes into an improved next version of this recipe.';
-      const draft = await api.draftNextVersion(id, {
-        base_version_id: detail.active_version.id,
-        instruction,
-        include_notes: true,
-        include_chat: source === 'chat',
-      });
+      const draft = await api.draftNextVersion(
+        id,
+        {
+          base_version_id: detail.active_version.id,
+          instruction,
+          include_notes: true,
+          include_chat: source === 'chat',
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
       setAiDraft(draft);
       setEditorSession((s) => s + 1);
       setEditingNewVersion(true);
       scrollEditorIntoView();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not draft next version with Ollama.');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Could not draft next version with Ollama.');
+      }
     } finally {
-      setDraftingAi(false);
+      if (draftAbortRef.current === controller) {
+        setDraftingAi(false);
+      }
     }
   };
 
@@ -245,7 +272,7 @@ export function RecipeDetailPage() {
     const updatedData: RecipeData = { ...detail.active_version.data, prep_tasks: tasks };
     const created = await api.createVersion(id, {
       parent_version_id: detail.active_version.id,
-      label: detail.active_version.label || `v${nextVersionNumber}`,
+      label: 'Mise en Place',
       change_summary: 'Added AI-generated Mise en Place prep checklist',
       data: updatedData,
       set_as_current: true,
@@ -261,6 +288,8 @@ export function RecipeDetailPage() {
       const res = await api.generateMiseEnPlace(id, detail.active_version.id);
       if (res.prep_tasks.length > 0) {
         await handleSaveMiseEnPlaceTasks(res.prep_tasks);
+      } else {
+        setError('Ollama did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
@@ -498,6 +527,8 @@ export function RecipeDetailPage() {
           <button
             type="button"
             onClick={() => {
+              draftAbortRef.current?.abort();
+              setDraftingAi(false);
               setAiDraft(null);
               setEditorSession((s) => s + 1);
               setEditingNewVersion(true);
@@ -855,8 +886,8 @@ export function RecipeDetailPage() {
 
         {/* Right: Chef Chat, Cook Notes, Version History */}
         <aside className="lg:col-span-5">
-          <div className="sticky top-20 rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs">
-            <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+          <div className="sticky top-20 flex flex-col rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs lg:max-h-[calc(100vh-6rem)]">
+            <div className="mb-4 grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
               {[
                 { id: 'chat', label: 'Chef Chat', icon: Bot, count: chatMessages.length },
                 { id: 'notes', label: 'Notes', icon: MessageSquareText, count: detail.notes.length },
@@ -887,43 +918,53 @@ export function RecipeDetailPage() {
               })}
             </div>
 
-            {rightTab === 'chat' && (
-              <ChatPanel
-                messages={chatMessages}
-                contextSummary={contextSummary}
-                streamingText={streamingText}
-                isStreaming={isStreaming}
-                error={chatError}
-                onSend={handleSendChat}
-                onClear={handleClearChat}
-                onDraftFromChat={() => handleDraftWithAi('chat')}
-                drafting={draftingAi}
-              />
-            )}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {rightTab === 'chat' && (
+                <ChatPanel
+                  messages={chatMessages}
+                  contextSummary={contextSummary}
+                  streamingText={streamingText}
+                  isStreaming={isStreaming}
+                  error={chatError}
+                  onSend={handleSendChat}
+                  onClear={handleClearChat}
+                  onDraftFromChat={() => handleDraftWithAi('chat')}
+                  drafting={draftingAi}
+                />
+              )}
 
-            {rightTab === 'notes' && (
-              <NotesPanel
-                notes={detail.notes}
-                activeVersionId={activeVer.id}
-                activeVersionNumber={activeVer.version_number}
-                nextVersionNumber={nextVersionNumber}
-                onAddNote={handleAddNote}
-                onDeleteNote={handleDeleteNote}
-                onDraftFromNotes={() => handleDraftWithAi('notes')}
-                drafting={draftingAi}
-              />
-            )}
+              {rightTab === 'notes' && (
+                <NotesPanel
+                  notes={detail.notes}
+                  activeVersionId={activeVer.id}
+                  activeVersionNumber={activeVer.version_number}
+                  nextVersionNumber={nextVersionNumber}
+                  onAddNote={handleAddNote}
+                  onDeleteNote={handleDeleteNote}
+                  onDraftFromNotes={() => handleDraftWithAi('notes')}
+                  drafting={draftingAi}
+                />
+              )}
 
-            {rightTab === 'history' && (
-              <VersionTimeline
-                versions={detail.versions}
-                viewedVersionId={activeVer.id}
-                currentVersionId={detail.current_version_id}
-                onSelectVersion={handleSelectVersion}
-                onActivateVersion={handleActivateVersion}
-                onCompareVersions={handleOpenCompare}
-              />
-            )}
+              {rightTab === 'history' && (
+                <VersionTimeline
+                  versions={detail.versions}
+                  viewedVersionId={activeVer.id}
+                  currentVersionId={detail.current_version_id}
+                  onSelectVersion={handleSelectVersion}
+                  onActivateVersion={handleActivateVersion}
+                  onCompareVersions={(aId, bId) => {
+                    const verA = detail.versions.find((v) => v.id === aId);
+                    const verB = detail.versions.find((v) => v.id === bId);
+                    if (verA && verB && verA.version_number > verB.version_number) {
+                      handleOpenCompare(bId, aId);
+                    } else {
+                      handleOpenCompare(aId, bId);
+                    }
+                  }}
+                />
+              )}
+            </div>
           </div>
         </aside>
       </div>

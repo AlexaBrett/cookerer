@@ -83,6 +83,8 @@ export function SettingsPage() {
         ollama_model: model.trim(),
       });
       setSettings(updated);
+      setBaseUrl(updated.ollama_base_url);
+      setModel(updated.ollama_model);
       setSavedToast(true);
       window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
       if (toastTimerRef.current !== null) {
@@ -140,7 +142,7 @@ export function SettingsPage() {
             />
             <button
               type="button"
-              onClick={() => loadModels(baseUrl)}
+              onClick={() => loadModels(baseUrl.trim())}
               disabled={testing || !baseUrl.trim()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
             >

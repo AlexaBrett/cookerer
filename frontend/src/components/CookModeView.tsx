@@ -69,6 +69,8 @@ export function CookModeView({
   // Screen Wake Lock
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const lockInFlightRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -91,11 +93,14 @@ export function CookModeView({
     }
   };
 
-  const playGentleChime = () => {
+  const playGentleChime = async () => {
     try {
       ensureAudioUnlocked();
       const ctx = audioCtxRef.current;
       if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -135,21 +140,50 @@ export function CookModeView({
     setPrepUnsaved(false);
   }, [data.prep_tasks]);
 
-  // Body scroll lock & Escape key to exit modal
+  const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
+  const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
+  const finishedTimerCount = Object.values(timers).filter((t) => t.finished).length;
+
+  const hasRunningTimerRef = useRef(false);
+  hasRunningTimerRef.current = hasRunningTimer;
+
+  const requestClose = () => {
+    if (
+      hasRunningTimerRef.current &&
+      !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
+    ) {
+      return;
+    }
+    onClose();
+  };
+
+  // Body scroll lock, focus management & Escape key to exit modal
   useEffect(() => {
+    const prevFocused = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    dialogRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (
+          hasRunningTimerRef.current &&
+          !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
+        ) {
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      prevFocused?.focus?.();
     };
   }, [onClose]);
 
-  // Acquire & re-acquire Screen Wake Lock across visibility changes
+  // Acquire & re-acquire Screen Wake Lock safely (deduplicating overlapping calls)
   useEffect(() => {
     let active = true;
     const onRelease = () => {
@@ -157,22 +191,31 @@ export function CookModeView({
     };
 
     const requestLock = async () => {
+      if (lockInFlightRef.current) return;
+      const nav = navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+      };
+      if (!nav.wakeLock || document.visibilityState !== 'visible') return;
+
+      lockInFlightRef.current = true;
       try {
-        const nav = navigator as unknown as {
-          wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
-        };
-        if (!nav.wakeLock || document.visibilityState !== 'visible') return;
         const lock = await nav.wakeLock.request('screen');
         if (!active) {
-          await lock.release();
+          await lock.release().catch(() => {});
           return;
         }
-        wakeLockRef.current?.removeEventListener('release', onRelease);
+        const previous = wakeLockRef.current;
+        if (previous && previous !== lock) {
+          previous.removeEventListener('release', onRelease);
+          previous.release().catch(() => {});
+        }
         lock.addEventListener('release', onRelease);
         wakeLockRef.current = lock;
         setWakeLockActive(true);
       } catch {
         if (active) setWakeLockActive(false);
+      } finally {
+        lockInFlightRef.current = false;
       }
     };
 
@@ -197,8 +240,6 @@ export function CookModeView({
   }, []);
 
   // Stable interval only while at least one timer is actively running
-  const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
-
   useEffect(() => {
     if (!hasRunningTimer) return;
     const id = window.setInterval(() => {
@@ -316,6 +357,8 @@ export function CookModeView({
       if (generated.length > 0) {
         setLocalPrepTasks(generated);
         setPrepUnsaved(true);
+      } else {
+        setPrepError('Ollama did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
@@ -338,10 +381,12 @@ export function CookModeView({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2]"
+      className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
     >
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
@@ -353,12 +398,28 @@ export function CookModeView({
             <h2 className="truncate font-display text-lg font-semibold text-[#1F1B18]">
               {recipeTitle}
             </h2>
-            <div className="flex items-center gap-2 text-xs text-[#6B6056]">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B6056]">
               <span className="font-mono">v{versionNumber}</span>
               {wakeLockActive && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">
                   <Sun className="h-3 w-3" /> Screen awake
                 </span>
+              )}
+              {(runningTimerCount > 0 || finishedTimerCount > 0) && (
+                <button
+                  type="button"
+                  onClick={() => setStage('cook')}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
+                    finishedTimerCount > 0
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]'
+                  }`}
+                >
+                  <Clock className="h-3 w-3" />
+                  {finishedTimerCount > 0
+                    ? `${finishedTimerCount} timer done!`
+                    : `${runningTimerCount} running`}
+                </button>
               )}
             </div>
           </div>
@@ -400,7 +461,7 @@ export function CookModeView({
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
           className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
           aria-label="Exit cook mode"
         >
@@ -679,22 +740,26 @@ export function CookModeView({
                             <button
                               type="button"
                               onClick={() => toggleTimer(step.id, step.timer_minutes!)}
-                              className="rounded-lg bg-white p-1.5 shadow-sm hover:bg-[#F2ECE3]"
-                              aria-label={isRunning ? `Pause step ${idx + 1} timer` : `Start step ${idx + 1} timer`}
+                              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
+                              aria-label={
+                                isRunning
+                                  ? `Pause step ${idx + 1} timer`
+                                  : `Start step ${idx + 1} timer`
+                              }
                             >
                               {isRunning ? (
-                                <Pause className="h-4 w-4" />
+                                <Pause className="h-5 w-5" />
                               ) : (
-                                <Play className="h-4 w-4" />
+                                <Play className="h-5 w-5" />
                               )}
                             </button>
                             <button
                               type="button"
                               onClick={() => resetTimer(step.id, step.timer_minutes!)}
-                              className="rounded-lg bg-white p-1.5 shadow-sm hover:bg-[#F2ECE3]"
+                              className="ml-1 flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
                               aria-label={`Reset step ${idx + 1} timer`}
                             >
-                              <RotateCcw className="h-3.5 w-3.5" />
+                              <RotateCcw className="h-4 w-4" />
                             </button>
                           </div>
                         )}

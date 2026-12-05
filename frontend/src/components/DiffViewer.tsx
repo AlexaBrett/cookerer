@@ -125,9 +125,13 @@ export function DiffViewer({
                 className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-amber-950"
               >
                 <span className="font-medium capitalize">{m.field.replace(/_/g, ' ')}:</span>
-                <span className="text-rose-700 line-through">{String(m.before ?? '—')}</span>
+                <span className="text-rose-700 line-through">
+                  {m.before == null || m.before === '' ? '∅' : String(m.before)}
+                </span>
                 <ArrowRight className="h-3 w-3 text-[#6B6056]" />
-                <span className="font-semibold text-emerald-800">{String(m.after ?? '—')}</span>
+                <span className="font-semibold text-emerald-800">
+                  {m.after == null || m.after === '' ? '∅' : String(m.after)}
+                </span>
               </div>
             ))}
             {diff.tags.added.map((t) => (
@@ -294,7 +298,8 @@ export function DiffViewer({
                   {mod.timer_changed && (
                     <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-white px-1.5 py-0.5 font-mono">
                       <Clock className="h-3 w-3" />
-                      {mod.timer_changed.before ?? '—'}m → {mod.timer_changed.after ?? '—'}m
+                      {mod.timer_changed.before != null ? `${mod.timer_changed.before}m` : 'none'} →{' '}
+                      {mod.timer_changed.after != null ? `${mod.timer_changed.after}m` : 'none'}
                     </span>
                   )}
                 </div>

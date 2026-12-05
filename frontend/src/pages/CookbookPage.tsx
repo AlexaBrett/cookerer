@@ -95,6 +95,7 @@ export function CookbookPage() {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6056]" />
           <input
             type="search"
+            aria-label="Search recipes"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by recipe title, ingredient, or tag..."
@@ -106,6 +107,7 @@ export function CookbookPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              aria-pressed={selectedTag === ''}
               onClick={() => setSelectedTag('')}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 selectedTag === ''
@@ -119,6 +121,7 @@ export function CookbookPage() {
               <button
                 key={tag}
                 type="button"
+                aria-pressed={selectedTag === tag}
                 onClick={() => setSelectedTag((cur) => (cur === tag ? '' : tag))}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   selectedTag === tag

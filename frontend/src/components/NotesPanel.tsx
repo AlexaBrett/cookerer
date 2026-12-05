@@ -40,6 +40,7 @@ export function NotesPanel({
   const [rating, setRating] = useState<number | null>(null);
   const [cookedAt, setCookedAt] = useState(getLocalDateString);
   const [saving, setSaving] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const [noteError, setNoteError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'all' | 'current'>('all');
 
@@ -70,11 +71,19 @@ export function NotesPanel({
   };
 
   const handleDelete = async (noteId: string) => {
+    if (deletingIds[noteId]) return;
+    setDeletingIds((prev) => ({ ...prev, [noteId]: true }));
     setNoteError(null);
     try {
       await onDeleteNote(noteId);
     } catch (err) {
       setNoteError(err instanceof Error ? err.message : 'Failed to delete note.');
+    } finally {
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        delete next[noteId];
+        return next;
+      });
     }
   };
 
@@ -224,8 +233,9 @@ export function NotesPanel({
                 </div>
                 <button
                   type="button"
+                  disabled={!!deletingIds[note.id]}
                   onClick={() => handleDelete(note.id)}
-                  className="rounded p-1 text-[#6B6056] transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                  className="rounded p-1 text-[#6B6056] transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                   title="Delete note"
                   aria-label="Delete note"
                 >
