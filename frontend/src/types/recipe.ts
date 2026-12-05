@@ -232,10 +232,16 @@ export interface HealthResponse {
 export interface SettingsOut {
   ollama_base_url: string;
   ollama_model: string;
+  whisper_base_url: string;
+  whisper_model: string;
+  cookies_file_present: boolean;
+  ytdlp_cookies_path: string;
   database_path: string;
   env_defaults: {
     ollama_base_url: string;
     ollama_model: string;
+    whisper_base_url?: string;
+    whisper_model?: string;
   };
 }
 

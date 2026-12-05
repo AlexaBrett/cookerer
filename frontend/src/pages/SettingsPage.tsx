@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Database, RefreshCw, Server, XCircle } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Database,
+  Mic,
+  RefreshCw,
+  Server,
+  Smartphone,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../api/client';
 import { HEALTH_REFRESH_EVENT } from '../App';
 import type { OllamaModelInfo, SettingsOut } from '../types/recipe';
@@ -11,18 +21,35 @@ export function SettingsPage() {
   const [models, setModels] = useState<OllamaModelInfo[]>([]);
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [whisperBaseUrl, setWhisperBaseUrl] = useState('');
+  const [whisperModel, setWhisperModel] = useState('');
+  const [whisperModels, setWhisperModels] = useState<string[]>([]);
+  const [whisperTesting, setWhisperTesting] = useState(false);
+  const [whisperStatus, setWhisperStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [copiedShortcut, setCopiedShortcut] = useState(false);
 
+  const mountedRef = useRef(true);
   const testAbortRef = useRef<AbortController | null>(null);
+  const whisperAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       testAbortRef.current?.abort();
+      whisperAbortRef.current?.abort();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
@@ -57,6 +84,45 @@ export function SettingsPage() {
     }
   }, []);
 
+  const testWhisperConnection = useCallback(async (urlToTest: string) => {
+    const cleaned = urlToTest.trim();
+    if (!cleaned) {
+      setWhisperStatus(null);
+      setWhisperModels([]);
+      return;
+    }
+    whisperAbortRef.current?.abort();
+    const controller = new AbortController();
+    whisperAbortRef.current = controller;
+
+    setWhisperTesting(true);
+    setWhisperStatus(null);
+    try {
+      const res = await api.testWhisper(cleaned, controller.signal);
+      if (controller.signal.aborted) return;
+      setWhisperModels(res.models);
+      setWhisperStatus({
+        ok: true,
+        msg:
+          res.models.length > 0
+            ? `Connected to ${res.base_url} — ${res.models.length} model(s) listed.`
+            : `Connected to ${res.base_url}.`,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (controller.signal.aborted) return;
+      setWhisperModels([]);
+      setWhisperStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Could not connect to Whisper server.',
+      });
+    } finally {
+      if (whisperAbortRef.current === controller) {
+        setWhisperTesting(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     api
@@ -66,7 +132,12 @@ export function SettingsPage() {
         setSettings(s);
         setBaseUrl(s.ollama_base_url);
         setModel(s.ollama_model);
+        setWhisperBaseUrl(s.whisper_base_url || '');
+        setWhisperModel(s.whisper_model || '');
         loadModels(s.ollama_base_url);
+        if (s.whisper_base_url) {
+          testWhisperConnection(s.whisper_base_url);
+        }
       })
       .catch((err) => {
         if (!mounted) return;
@@ -75,7 +146,7 @@ export function SettingsPage() {
     return () => {
       mounted = false;
     };
-  }, [loadModels]);
+  }, [loadModels, testWhisperConnection]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,27 +155,72 @@ export function SettingsPage() {
     setSaveError(null);
     setSavedToast(false);
     try {
-      const updated = await api.updateSettings({
+      const payload: {
+        ollama_base_url: string;
+        ollama_model: string;
+        whisper_base_url: string;
+        whisper_model?: string;
+      } = {
         ollama_base_url: baseUrl.trim(),
         ollama_model: model.trim(),
-      });
+        whisper_base_url: whisperBaseUrl.trim(),
+      };
+      if (whisperModel.trim()) {
+        payload.whisper_model = whisperModel.trim();
+      }
+      const updated = await api.updateSettings(payload);
+      if (!mountedRef.current) return;
       const prevUrl = settings?.ollama_base_url;
+      const prevWhisperUrl = settings?.whisper_base_url;
       setSettings(updated);
       setBaseUrl(updated.ollama_base_url);
       setModel(updated.ollama_model);
+      setWhisperBaseUrl(updated.whisper_base_url || '');
+      setWhisperModel(updated.whisper_model || '');
       setSavedToast(true);
       window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
       if (prevUrl !== updated.ollama_base_url) {
         loadModels(updated.ollama_base_url);
       }
+      if (prevWhisperUrl !== updated.whisper_base_url) {
+        if (updated.whisper_base_url) {
+          testWhisperConnection(updated.whisper_base_url);
+        } else {
+          setWhisperStatus(null);
+          setWhisperModels([]);
+        }
+      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
-      toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 3000);
+      toastTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setSavedToast(false);
+      }, 3000);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Failed to save settings.');
+      if (mountedRef.current) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to save settings.');
+      }
     } finally {
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  const shortcutUrlTemplate = `${window.location.origin}/import?url=`;
+
+  const handleCopyShortcutUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(shortcutUrlTemplate);
+      setCopiedShortcut(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopiedShortcut(false);
+      }, 2500);
+    } catch {
+      // Clipboard may be unavailable on non-HTTPS origins; input remains selectable
     }
   };
 
@@ -224,6 +340,118 @@ export function SettingsPage() {
           />
         </div>
 
+        {/* Optional External Whisper Section for Spoken Reels/TikToks */}
+        <div className="space-y-4 border-t border-[#E5DDD2] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Mic className="h-5 w-5 text-[#3D6B56]" />
+              <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
+                Whisper Audio Transcription <span className="text-xs font-normal text-[#6B6056]">(Optional)</span>
+              </h2>
+            </div>
+            {settings && (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  settings.cookies_file_present
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-[#FAF7F2] text-[#6B6056]'
+                }`}
+              >
+                {settings.cookies_file_present
+                  ? 'cookies.txt detected'
+                  : 'No cookies.txt mounted'}
+              </span>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="whisper-base-url"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
+              Whisper Server Base URL
+            </label>
+            <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+              <input
+                id="whisper-base-url"
+                type="url"
+                value={whisperBaseUrl}
+                onChange={(e) => setWhisperBaseUrl(e.target.value)}
+                placeholder="http://192.168.1.50:8001 (leave blank to disable)"
+                className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => testWhisperConnection(whisperBaseUrl)}
+                disabled={whisperTesting || !whisperBaseUrl.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${whisperTesting ? 'animate-spin' : ''}`} />
+                Test Whisper
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-[#6B6056]">
+              Point to an OpenAI-compatible Whisper container on your Unraid GPU (e.g.{' '}
+              <code className="font-mono">speaches</code> or{' '}
+              <code className="font-mono">faster-whisper-server</code>) to automatically transcribe
+              spoken Instagram Reels &amp; TikToks when the caption doesn&apos;t list the recipe.
+            </p>
+          </div>
+
+          {whisperStatus && (
+            <div
+              className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                whisperStatus.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-rose-200 bg-rose-50 text-rose-800'
+              }`}
+            >
+              {whisperStatus.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              ) : (
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              )}
+              <span>{whisperStatus.msg}</span>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="whisper-model"
+              className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+            >
+              Whisper Model
+            </label>
+            {whisperModels.length > 0 && (
+              <select
+                aria-label="Select Whisper model"
+                value={whisperModels.includes(whisperModel) ? whisperModel : '__custom__'}
+                onChange={(e) => {
+                  if (e.target.value !== '__custom__') setWhisperModel(e.target.value);
+                }}
+                className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 font-mono text-sm focus:border-[#C8553D] focus:outline-none"
+              >
+                {whisperModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                {!whisperModels.includes(whisperModel) && (
+                  <option value="__custom__">Custom: {whisperModel}</option>
+                )}
+              </select>
+            )}
+            <input
+              id="whisper-model"
+              type="text"
+              value={whisperModel}
+              onChange={(e) => setWhisperModel(e.target.value)}
+              placeholder="Systran/faster-whisper-small"
+              className="mt-2 w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
         <div className="flex items-center justify-between pt-2">
           {savedToast ? (
             <span className="text-xs font-semibold text-emerald-700">Settings saved!</span>
@@ -240,6 +468,65 @@ export function SettingsPage() {
         </div>
       </form>
 
+      {/* Phone Share Setup (iOS Shortcut + Android PWA) */}
+      <div className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
+        <div className="flex items-center gap-2 border-b border-[#E5DDD2] pb-3">
+          <Smartphone className="h-5 w-5 text-[#C8553D]" />
+          <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
+            Share Reels from Your Phone
+          </h2>
+        </div>
+
+        <div className="space-y-2 text-xs text-[#6B6056]">
+          <p className="font-semibold text-[#1F1B18]">iOS (Apple Shortcuts — 30-second setup)</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>
+              Open the <strong>Shortcuts</strong> app → create a new Shortcut named{' '}
+              <strong>Save to Cookerer</strong> and enable <em>Show in Share Sheet</em> for{' '}
+              <em>URLs</em> and <em>Text</em>.
+            </li>
+            <li>
+              Add <strong>URL Encode</strong> on <em>Shortcut Input</em>, then add{' '}
+              <strong>Open URLs</strong> with the template below + the encoded input:
+            </li>
+          </ol>
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="text"
+              readOnly
+              aria-label="Cookerer iOS Shortcut URL template"
+              value={shortcutUrlTemplate}
+              onFocus={(e) => e.target.select()}
+              className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-2 font-mono text-xs text-[#1F1B18]"
+            />
+            <button
+              type="button"
+              onClick={handleCopyShortcutUrl}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3]"
+            >
+              {copiedShortcut ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1 border-t border-[#F2ECE3] pt-3 text-xs text-[#6B6056]">
+          <p className="font-semibold text-[#1F1B18]">Android (PWA Share Sheet)</p>
+          <p>
+            Open Cookerer over HTTPS (e.g. via Tailscale Serve or reverse proxy) in Chrome and tap{' '}
+            <strong>Install App / Add to Home Screen</strong>. Cookerer will appear directly in
+            Instagram&apos;s and TikTok&apos;s Share menu.
+          </p>
+        </div>
+      </div>
+
       {settings && (
         <div className="space-y-2 rounded-2xl border border-[#E5DDD2] bg-white/80 p-5 text-xs text-[#6B6056]">
           <div className="flex items-center gap-2 font-semibold text-[#1F1B18]">
@@ -248,6 +535,10 @@ export function SettingsPage() {
           <div>
             SQLite database:{' '}
             <code className="font-mono text-[#1F1B18]">{settings.database_path}</code>
+          </div>
+          <div>
+            Cookies file path:{' '}
+            <code className="font-mono text-[#1F1B18]">{settings.ytdlp_cookies_path}</code>
           </div>
           <div>
             Env defaults:{' '}
