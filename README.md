@@ -34,8 +34,11 @@ services:
       - "8000:8000"
     volumes:
       - /mnt/user/appdata/cookerer:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
-      - DATABASE_PATH=/data/cookerer.db
+      - PUID=99
+      - PGID=100
       - OLLAMA_BASE_URL=http://192.168.1.x:11434
       - OLLAMA_MODEL=qwen4:32b
 ```
@@ -44,8 +47,10 @@ services:
 * **Repository:** `cookerer:latest`
 * **Port:** Container `8000` → Host `8000`
 * **Path:** Container `/data` → Host `/mnt/user/appdata/cookerer`
-* **Variable:** `OLLAMA_BASE_URL` = `http://<unraid-ip>:11434` (or `http://ollama:11434` if on the same custom Docker bridge network as Ollama)
-* **Variable:** `OLLAMA_MODEL` = `qwen4:32b` (you can also switch models live inside the **Settings** tab!)
+* **Variables:**
+  * `PUID` = `99`, `PGID` = `100` (Unraid default `nobody:users`; the entrypoint adjusts `/data` ownership and drops privileges via `gosu`)
+  * `OLLAMA_BASE_URL` = `http://<unraid-ip>:11434` (or `http://ollama:11434` if on the same custom Docker bridge network as Ollama; if targeting `host.docker.internal`, add `--add-host=host.docker.internal:host-gateway` to Extra Parameters)
+  * `OLLAMA_MODEL` = `qwen4:32b` (you can also switch models live inside the **Settings** tab!)
 
 ---
 
@@ -59,9 +64,9 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
-Run backend tests:
+Run backend tests (from `backend/`):
 ```bash
-backend/.venv/bin/pytest -v backend/tests
+.venv/bin/pytest -v tests
 ```
 
 ### Frontend (Vite + React)

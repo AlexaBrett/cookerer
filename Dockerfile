@@ -1,8 +1,8 @@
 # Stage 1: Build Vite + React frontend
 FROM node:22-alpine AS frontend-builder
 WORKDIR /build/frontend
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
@@ -15,18 +15,29 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATABASE_PATH=/data/cookerer.db \
     STATIC_DIR=/app/static \
     OLLAMA_BASE_URL=http://host.docker.internal:11434 \
-    OLLAMA_MODEL=qwen4:32b
+    OLLAMA_MODEL=qwen4:32b \
+    PUID=99 \
+    PGID=100
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cache Python third-party dependencies before copying backend source
 COPY backend/pyproject.toml /app/backend/pyproject.toml
-COPY backend/app /app/backend/app
+RUN python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('/app/backend/pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', 'setuptools>=68', *deps])"
 
-RUN pip install --no-cache-dir /app/backend
+COPY backend/app /app/backend/app
+RUN pip install --no-cache-dir --no-deps --no-build-isolation /app/backend
 
 COPY --from=frontend-builder /build/frontend/dist /app/static
-
-RUN mkdir -p /data
-VOLUME ["/data"]
+COPY docker/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && mkdir -p /data
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--app-dir", "/app/backend", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3)" || exit 1
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--timeout-graceful-shutdown", "5"]
