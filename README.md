@@ -55,6 +55,10 @@ services:
   * *(Optional)* `WHISPER_MODEL` = `Systran/faster-whisper-small`
   * *(Optional)* Mount a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt` if Instagram rate-limits anonymous Reel fetches.
 
+### Sharing Reels from Your Phone
+* **iOS (Apple Shortcut):** Open **Settings → Share Reels from Your Phone** in Cookerer to copy your host's deep-link URL (`https://<your-cookerer>/import?text=`), then create a Shortcut enabled for the Share Sheet (*URL Encode Shortcut Input → Open URLs* using that template + encoded input). Supports both Reel URLs and plain recipe text.
+* **Android (PWA Share Target):** Open Cookerer over HTTPS (e.g., via Tailscale Serve or reverse proxy) in Chrome and tap **Install App / Add to Home Screen**. Cookerer will appear directly in Android's native Share Sheet.
+
 ---
 
 ## Local Development

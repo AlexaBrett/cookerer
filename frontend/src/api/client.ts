@@ -64,15 +64,27 @@ export const api = {
   health: (signal?: AbortSignal) => request<HealthResponse>('/health', { signal }),
 
   getSettings: () => request<SettingsOut>('/settings'),
-  updateSettings: (payload: { ollama_base_url?: string; ollama_model?: string }) =>
-    request<SettingsOut>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  updateSettings: (payload: {
+    ollama_base_url?: string;
+    ollama_model?: string;
+    whisper_base_url?: string;
+    whisper_model?: string;
+  }) => request<SettingsOut>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     request<{ base_url: string; models: OllamaModelInfo[] }>(
       baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models',
       { signal }
     ),
+  testWhisper: (baseUrl?: string, signal?: AbortSignal) =>
+    request<{ base_url: string; reachable: boolean; models: string[] }>(
+      baseUrl ? `/settings/whisper/test?base_url=${enc(baseUrl)}` : '/settings/whisper/test',
+      { signal }
+    ),
 
-  parseIngest: (payload: { text?: string; url?: string }, signal?: AbortSignal) =>
+  parseIngest: (
+    payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' },
+    signal?: AbortSignal
+  ) =>
     request<IngestParseResponse>('/ingest/parse', {
       method: 'POST',
       body: JSON.stringify(payload),
