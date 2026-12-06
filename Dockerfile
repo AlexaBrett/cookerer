@@ -16,11 +16,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STATIC_DIR=/app/static \
     OLLAMA_BASE_URL=http://host.docker.internal:11434 \
     OLLAMA_MODEL=qwen4:32b \
+    WHISPER_BASE_URL="" \
+    WHISPER_MODEL=Systran/faster-whisper-small \
+    YTDLP_COOKIES_PATH=/data/cookies.txt \
     PUID=99 \
     PGID=100
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gosu \
+    && apt-get install -y --no-install-recommends gosu ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Cache Python third-party dependencies before copying backend source
