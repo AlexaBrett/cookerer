@@ -37,7 +37,10 @@ Rules:
   - **Keep each `text` crisp and scannable** — 1 short ingredient/prep bullet per item (e.g. `"Finely dice 2 large onions"` and `"Peel & finely grate 1 small carrot"` as separate short items inside `bowl: "Onion & Carrot"`). Omit redundant phrasing like `"place in a small bowl"` or `"into separate containers"` because the `bowl` card already IS the bowl.
   - Order tasks grouped by `bowl` strictly in the order the cook will grab each bowl during cooking. Bowls are automatically lettered in order of first appearance: first distinct bowl = `Bowl A`, second = `Bowl B`, third = `Bowl C`, etc.
   - Assign each distinct `bowl` a `bowl_color` from: `terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose` (rotate through unused colors before repeating; every task in the same `bowl` must share the exact same `bowl_color`).
-- Also support Prep-as-You-Go timing on every prep task: set realistic `estimated_minutes` (integer minutes, e.g. 2, 5, 10) and `jit_placement` (`"upfront"` or `"during_step"`). Use `"during_step"` ONLY for prep needed in a LATER step that can comfortably be done during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — NEVER during active searing/stir-frying/stirring) AND only when the combined `estimated_minutes` of tasks assigned to that step safely fits within ~75% of that step's `timer_minutes` (never in a <5 min gap; leave at least 2 min buffer). When `jit_placement` is `"during_step"`, set `jit_step_id` to that earlier passive step's 1-based step number (e.g. `"2"`). Put everything needed right away or too long for available passive gaps as `jit_placement: "upfront"` with `jit_step_id: ""`.
+- Also support **Prep-as-You-Go** (when Mise en Place mode is turned OFF) on every prep task:
+  - Set realistic `estimated_minutes` (integer minutes, including marinating/soaking durations) and `jit_placement` (`"upfront"` or `"during_step"`).
+  - **NON-MISE-EN-PLACE COMPLETENESS CHECK:** When Mise en Place is OFF, the cook follows ONLY `Before You Start` (`upfront`) + `steps` (with inline `during_step` prep). NEVER omit mandatory ahead-of-time processes (marinating, brining, soaking, chilling/proofing dough, preheating oven) — they MUST always be `jit_placement: "upfront"` with realistic `estimated_minutes` (never skipped, never tucked into a mid-cook gap!).
+  - Use `"during_step"` ONLY for prep needed in a **STRICTLY LATER** step (`target_step_number < first_step_using_this_prep`) that can comfortably be done during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — NEVER during active searing/stir-frying/stirring, and NEVER during the same step that uses it or any later step) AND only when the combined `estimated_minutes` of tasks assigned to that step safely fits within ~75% of that step's `timer_minutes` (never in a <5 min gap; leave at least 2 min buffer). When `jit_placement` is `"during_step"`, set `jit_step_id` to that earlier passive step's 1-based step number (e.g. `"2"`). Put everything needed right away or too long for available passive gaps as `jit_placement: "upfront"` with `jit_step_id: ""`.
 - Keep `steps` clear, concise, and actionable. Set `timer_minutes` (integer minutes) when a step specifies a concrete wait/cook duration. Whenever a step instructs adding or using the contents of a prep bowl, include its letter in brackets right after the ingredient(s) — e.g. `"Add the whole spices (Bowl B) and sizzle 30 seconds"`, `"Stir in the onion and carrot (Bowl C)"`. Always use the exact format `(Bowl A)`, `(Bowl B)`, `(Bowl C)` matching the sequential order of distinct bowls in `prep_tasks` (use separate brackets like `(Bowl D)` and `(Bowl E)` if two bowls are added in one step).
 - Generate 2-5 concise lowercase `tags` (e.g. "pasta", "quick", "weeknight", "vegetarian").
 - Do not invent ingredients that aren't implied or stated in the source."""
@@ -256,13 +259,21 @@ async def generate_mise_en_place(
         "exact `id` (e.g. step_xxxx), `timer_minutes`, and cooking instructions, and ONLY insert `(Bowl A)`, `(Bowl B)`, "
         "`(Bowl C)` in brackets right where each prep bowl's contents are added or used (replacing any outdated bowl "
         "references). Use separate brackets like `(Bowl D)` and `(Bowl E)` if two bowls are added in the same step.\n"
-        "- Also set Prep-as-You-Go timing on every task: realistic `estimated_minutes` (integer minutes) and "
-        "`jit_placement` ('upfront' or 'during_step'). Use 'during_step' ONLY for prep needed in a LATER step that "
-        "comfortably fits during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — never "
-        "active searing or constant stirring) AND only when the combined `estimated_minutes` assigned to that step "
-        "safely fits within ~75% of its timer (at least 2 min buffer, never in a <5 min gap). When `jit_placement` is "
-        "'during_step', set `jit_step_id` to that earlier passive step's exact `step_xxxx` ID. Everything needed "
-        "immediately or too long for a safe passive gap must be `jit_placement: 'upfront'` with `jit_step_id: ''`."
+        "- Also set **Prep-as-You-Go** timing on every task (used when Mise en Place mode is OFF): realistic "
+        "`estimated_minutes` (integer minutes, including marinating/soaking durations) and `jit_placement` "
+        "('upfront' or 'during_step').\n"
+        "- NON-MISE-EN-PLACE COMPLETENESS CHECK: When Mise en Place is OFF, the cook follows ONLY `Before You Start` "
+        "(`upfront`) + `steps` (with inline `during_step` prep). NEVER omit mandatory ahead-of-time work (marinating, "
+        "brining, soaking, chilling/proofing dough, preheating oven) — those MUST ALWAYS be `jit_placement: 'upfront'` "
+        "with `jit_step_id: ''` so they are never skipped. Double-check that every prep action required by any step "
+        "is accounted for before that step runs.\n"
+        "- STRICT ORDERING & TIME BUDGET: Use 'during_step' ONLY for prep needed in a STRICTLY LATER step (never "
+        "the same step that uses it or any later step) that comfortably fits during an earlier PASSIVE timed step "
+        "(simmering, boiling, roasting, baking, resting — never active searing or constant stirring) AND only when "
+        "the combined `estimated_minutes` assigned to that step safely fits within ~75% of its timer (at least 2 min "
+        "buffer, never in a <5 min gap). When `jit_placement` is 'during_step', set `jit_step_id` to that earlier "
+        "passive step's exact `step_xxxx` ID. Everything needed immediately or too long for a safe passive gap must "
+        "be `jit_placement: 'upfront'` with `jit_step_id: ''`."
     )
 
     try:
@@ -278,7 +289,20 @@ async def generate_mise_en_place(
     except llm_client.LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    normalized = ensure_item_ids(data.model_copy(update={"prep_tasks": envelope.prep_tasks}))
-    valid_letters = set(get_bowl_letter_map(normalized.prep_tasks).values())
-    merged_steps = _merge_bowl_annotated_steps(normalized.steps, envelope.steps, valid_letters)
-    return MiseEnPlaceGenerateResponse(prep_tasks=normalized.prep_tasks, steps=merged_steps)
+    # Ensure existing steps have IDs, merge annotated step texts first so ensure_item_ids
+    # can enforce strict bowl-usage step ordering on the updated (Bowl A) markers.
+    base_with_ids = ensure_item_ids(data)
+    valid_letters = set(get_bowl_letter_map(envelope.prep_tasks).values())
+    merged_steps = _merge_bowl_annotated_steps(base_with_ids.steps, envelope.steps, valid_letters)
+    normalized = ensure_item_ids(
+        base_with_ids.model_copy(
+            update={
+                "prep_tasks": envelope.prep_tasks,
+                "steps": merged_steps if merged_steps is not None else base_with_ids.steps,
+            }
+        )
+    )
+    return MiseEnPlaceGenerateResponse(
+        prep_tasks=normalized.prep_tasks,
+        steps=normalized.steps if merged_steps is not None else None,
+    )

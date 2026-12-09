@@ -15,7 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
-import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import {
+  buildPrepAsYouGoPlan,
+  formatPrepMinutes,
+  groupPrepTasksByBowl,
+  isAdvancePrepTask,
+} from '../utils/prepBowls';
 import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
@@ -970,17 +975,16 @@ export function CookModeView({
                           <span className="font-semibold">{qty}</span> {ing.item}
                           {ing.notes ? <span className="text-[#6B6056]"> ({ing.notes})</span> : null}
                         </span>
-                        {bowls.map((b) => (
-                          <span
-                            key={b.key}
-                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                            {miseEnPlaceEnabled && b.bowlLetter != null
-                              ? `${b.bowlLetter} · ${b.name}`
-                              : b.name}
-                          </span>
-                        ))}
+                        {miseEnPlaceEnabled &&
+                          bowls.map((b) => (
+                            <span
+                              key={b.key}
+                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                              {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
+                            </span>
+                          ))}
                       </li>
                     );
                   })}
@@ -1007,7 +1011,7 @@ export function CookModeView({
                     </span>
                     {prepAsYouGoPlan.upfrontMinutes > 0 && (
                       <span className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[11px] text-[#2E5443]">
-                        ~{prepAsYouGoPlan.upfrontMinutes}m upfront
+                        ~{formatPrepMinutes(prepAsYouGoPlan.upfrontMinutes)} upfront
                       </span>
                     )}
                   </div>
@@ -1077,6 +1081,8 @@ export function CookModeView({
                       {prepAsYouGoPlan.upfrontTasks.map((task) => {
                         const done = !!checkedPrep[task.id];
                         const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                        const isAdvance = isAdvancePrepTask(task);
+                        const formattedDuration = formatPrepMinutes(task.estimated_minutes);
                         return (
                           <li key={task.id}>
                             <button
@@ -1107,7 +1113,7 @@ export function CookModeView({
                                 <span className={`block leading-snug ${done ? 'line-through' : ''}`}>
                                   {task.text}
                                 </span>
-                                {(bowlBadge || task.estimated_minutes != null) && (
+                                {(bowlBadge || isAdvance || formattedDuration) && (
                                   <span className="flex flex-wrap items-center gap-1.5">
                                     {bowlBadge && (
                                       <span
@@ -1116,14 +1122,17 @@ export function CookModeView({
                                         <span
                                           className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                         />
-                                        {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
-                                          ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
-                                          : bowlBadge.name}
+                                        {bowlBadge.name}
                                       </span>
                                     )}
-                                    {task.estimated_minutes != null && (
+                                    {isAdvance && (
+                                      <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                        Ahead
+                                      </span>
+                                    )}
+                                    {formattedDuration && (
                                       <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                        ~{task.estimated_minutes}m
+                                        ~{formattedDuration}
                                       </span>
                                     )}
                                   </span>
@@ -1241,7 +1250,8 @@ export function CookModeView({
                               </span>
                               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#2E5443]">
                                 <span className="rounded-full bg-white/80 px-2 py-0.5">
-                                  ~{inlinePrep.totalMinutes}m prep / {inlinePrep.timerMinutes}m gap
+                                  ~{formatPrepMinutes(inlinePrep.totalMinutes)} prep /{' '}
+                                  {formatPrepMinutes(inlinePrep.timerMinutes)} gap
                                 </span>
                                 <span className="rounded-full bg-white px-2 py-0.5 font-semibold">
                                   {doneInlinePrep}/{inlinePrep.tasks.length}
@@ -1252,6 +1262,7 @@ export function CookModeView({
                               {inlinePrep.tasks.map((task) => {
                                 const taskDone = !!checkedPrep[task.id];
                                 const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                                const formattedDuration = formatPrepMinutes(task.estimated_minutes);
                                 return (
                                   <li key={task.id}>
                                     <button
@@ -1286,7 +1297,7 @@ export function CookModeView({
                                         >
                                           {task.text}
                                         </span>
-                                        {(bowlBadge || task.estimated_minutes != null) && (
+                                        {(bowlBadge || formattedDuration) && (
                                           <span className="flex flex-wrap items-center gap-1.5">
                                             {bowlBadge && (
                                               <span
@@ -1295,14 +1306,12 @@ export function CookModeView({
                                                 <span
                                                   className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                                 />
-                                                {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
-                                                  ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
-                                                  : bowlBadge.name}
+                                                {bowlBadge.name}
                                               </span>
                                             )}
-                                            {task.estimated_minutes != null && (
+                                            {formattedDuration && (
                                               <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                                ~{task.estimated_minutes}m
+                                                ~{formattedDuration}
                                               </span>
                                             )}
                                           </span>

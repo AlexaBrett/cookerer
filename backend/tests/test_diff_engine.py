@@ -577,3 +577,119 @@ def test_bowl_letter_mapping_and_step_ref_sanitization():
         sanitize_step_bowl_refs(raw, set(letters.values()))
         == "Add onions (Bowl A), then add garlic (Bowl B) and mystery spice."
     )
+
+
+def test_prep_as_you_go_enforces_step_order_and_advance_prep_upfront():
+    # Overnight marinade (480m) must validate cleanly (<= 1440) and never be scheduled during_step,
+    # even when a sibling task in the same bowl has no marinade keyword in its own text.
+    # Also enforce strict step ordering: a bowl referenced in Step N cannot be prepped during Step N or later.
+    raw = RecipeData(
+        title="Chicken Korma",
+        steps=[
+            StepItem(id="step_1", text="Heat ghee and brown chicken (Bowl A) gently.", timer_minutes=12),
+            StepItem(id="step_2", text="Sweat onions (Bowl B) until golden.", timer_minutes=15),
+            StepItem(id="step_3", text="Stir in finishing cream (Bowl C) and simmer.", timer_minutes=10),
+        ],
+        prep_tasks=[
+            PrepTaskItem(
+                id="p_cut",
+                text="Cut 1 kg chicken thighs into chunks",
+                bowl="Chicken Bowl",
+                bowl_color="terracotta",
+                estimated_minutes=5,
+                jit_placement="during_step",
+                jit_step_id="step_2",  # sibling refrigerates -> entire bowl forced upfront AND used in step_1
+            ),
+            PrepTaskItem(
+                id="p_chill",
+                text="Stir in yoghurt, cover and refrigerate overnight",
+                bowl="Chicken Bowl",
+                bowl_color="terracotta",
+                estimated_minutes=480,
+                jit_placement="during_step",
+                jit_step_id="step_2",
+            ),
+            PrepTaskItem(
+                id="p_onion_ok",
+                text="Finely dice 2 large onions",
+                bowl="Onion Bowl",
+                bowl_color="sage",
+                estimated_minutes=5,
+                jit_placement="during_step",
+                jit_step_id="step_1",  # Bowl B first used in step_2, step_1 is strictly earlier -> ALLOWED!
+            ),
+            PrepTaskItem(
+                id="p_onion_late",
+                text="Peel and grate 1 small carrot",
+                bowl="Onion Bowl",
+                bowl_color="sage",
+                estimated_minutes=3,
+                jit_placement="during_step",
+                jit_step_id="step_2",  # Bowl B used IN step_2 (target_idx == first_used_idx) -> DEMOTED!
+            ),
+            PrepTaskItem(
+                id="p_cream_ok",
+                text="Measure 125ml single cream",
+                bowl="Finishing Cream",
+                bowl_color="sky",
+                estimated_minutes=2,
+                jit_placement="during_step",
+                jit_step_id="step_2",  # Bowl C first used in step_3, step_2 is strictly earlier -> ALLOWED!
+            ),
+            PrepTaskItem(
+                id="p_preheat",
+                text="Preheat oven to 200C",
+                bowl="",
+                estimated_minutes=2,
+                jit_placement="during_step",
+                jit_step_id="step_2",  # preheat must always be upfront -> DEMOTED!
+            ),
+        ],
+    )
+
+    clean = ensure_item_ids(raw)
+    by_id = {t.id: t for t in clean.prep_tasks}
+
+    assert by_id["p_cut"].jit_placement == "upfront"
+    assert by_id["p_cut"].jit_step_id == ""
+    assert by_id["p_chill"].estimated_minutes == 480
+    assert by_id["p_chill"].jit_placement == "upfront"
+    assert by_id["p_chill"].jit_step_id == ""
+
+    assert by_id["p_onion_ok"].jit_placement == "during_step"
+    assert by_id["p_onion_ok"].jit_step_id == "step_1"
+    assert by_id["p_onion_late"].jit_placement == "upfront"
+    assert by_id["p_onion_late"].jit_step_id == ""
+
+    assert by_id["p_cream_ok"].jit_placement == "during_step"
+    assert by_id["p_cream_ok"].jit_step_id == "step_2"
+
+    assert by_id["p_preheat"].jit_placement == "upfront"
+    assert by_id["p_preheat"].jit_step_id == ""
+
+    # Separate check: bowl-level advance-prep propagation even without (Bowl A) markers in steps
+    unmarked = ensure_item_ids(
+        RecipeData(
+            title="Unmarked Marinade",
+            steps=[StepItem(id="s1", text="Simmer broth", timer_minutes=20)],
+            prep_tasks=[
+                PrepTaskItem(
+                    id="m1",
+                    text="Trim and cube chicken",
+                    bowl="Chicken Prep",
+                    estimated_minutes=4,
+                    jit_placement="during_step",
+                    jit_step_id="s1",
+                ),
+                PrepTaskItem(
+                    id="m2",
+                    text="Toss with yoghurt and marinate 1 hour",
+                    bowl="Chicken Prep",
+                    estimated_minutes=60,
+                    jit_placement="during_step",
+                    jit_step_id="s1",
+                ),
+            ],
+        )
+    )
+    assert all(t.jit_placement == "upfront" and t.jit_step_id == "" for t in unmarked.prep_tasks)

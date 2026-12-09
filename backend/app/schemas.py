@@ -109,6 +109,10 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
 
 _STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
 _STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
+_MUST_BE_UPFRONT_RE = re.compile(
+    r"\b(?:marinat\w*|brin\w*|preheat\w*|overnight|thaw\w*|defrost\w*|refrigerat\w*|chill\w*|proof\w*)\b",
+    re.IGNORECASE,
+)
 DEFAULT_PREP_TASK_MINUTES = 3
 
 
@@ -187,8 +191,8 @@ class PrepTaskItem(BaseModel):
     estimated_minutes: int | None = Field(
         default=None,
         ge=1,
-        le=240,
-        description="Realistic integer minutes to complete this single prep task.",
+        le=1440,
+        description="Realistic integer minutes to complete this single prep task (including marinating/soaking time if applicable).",
     )
     jit_placement: PrepJitPlacement = Field(
         default="",
@@ -228,7 +232,7 @@ class PrepTaskItem(BaseModel):
             if not math.isfinite(v):
                 return None
             rounded = int(round(v))
-            return min(240, rounded) if rounded >= 1 else None
+            return min(1440, rounded) if rounded >= 1 else None
         if isinstance(v, str):
             stripped = v.strip()
             if not stripped or stripped.startswith("-"):
@@ -237,7 +241,7 @@ class PrepTaskItem(BaseModel):
             if not m:
                 return None
             parsed = int(m.group(0))
-            return min(240, parsed) if parsed >= 1 else None
+            return min(1440, parsed) if parsed >= 1 else None
         return None
 
     @field_validator("jit_placement", mode="before")
@@ -360,13 +364,27 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     used_step: set[str] = set()
     step_by_id: dict[str, StepItem] = {}
     step_by_num: dict[int, StepItem] = {}
-    for idx, step in enumerate(cloned.steps, start=1):
+    step_idx_by_id: dict[str, int] = {}
+    first_step_idx_by_letter: dict[str, int] = {}
+    for idx0, step in enumerate(cloned.steps):
         step.id = step.id.strip()
         if not step.id or step.id in used_step:
             step.id = f"step_{uuid.uuid4().hex[:8]}"
         used_step.add(step.id)
         step_by_id[step.id] = step
-        step_by_num[idx] = step
+        step_by_num[idx0 + 1] = step
+        step_idx_by_id[step.id] = idx0
+        for m in _STEP_BOWL_REF_RE.finditer(step.text):
+            letter = m.group(1).upper()
+            if letter not in first_step_idx_by_letter:
+                first_step_idx_by_letter[letter] = idx0
+
+    bowl_letters = get_bowl_letter_map(cloned.prep_tasks)
+    upfront_bowls: set[str] = {
+        p.bowl.lower()
+        for p in cloned.prep_tasks
+        if p.bowl and _MUST_BE_UPFRONT_RE.search(f"{p.bowl} {p.text}")
+    }
 
     used_prep: set[str] = set()
     bowl_colors: dict[str, PrepBowlColor] = {}
@@ -392,15 +410,29 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
             if bowl_key not in bowl_colors and prep.bowl_color:
                 bowl_colors[bowl_key] = prep.bowl_color
 
-        # Enforce Prep-as-You-Go safety budget: resolve step refs and demote any
-        # during_step task that doesn't safely fit in the target step's timer window.
+        # Enforce Prep-as-You-Go safety rules:
+        # 1) Advance-prep tasks (marinating, brining, preheating, thawing, refrigerating/chilling,
+        #    proofing) and any bowl containing them must always be upfront.
+        # 2) during_step tasks must target a strictly earlier step than the first step using that bowl.
+        # 3) Cumulative prep minutes must fit safely inside the target step's timer budget.
         if prep.jit_placement == "during_step":
-            target_step = step_by_id.get(prep.jit_step_id)
-            if target_step is None:
+            bowl_key_for_jit = prep.bowl.lower() if prep.bowl else ""
+            must_be_upfront = bool(
+                (bowl_key_for_jit and bowl_key_for_jit in upfront_bowls)
+                or _MUST_BE_UPFRONT_RE.search(f"{prep.bowl} {prep.text}")
+            )
+            target_step = None if must_be_upfront else step_by_id.get(prep.jit_step_id)
+            if not must_be_upfront and target_step is None:
                 m = _STEP_NUM_REF_RE.fullmatch(prep.jit_step_id)
                 if m:
                     target_step = step_by_num.get(int(m.group(1)))
             if target_step is not None:
+                target_idx = step_idx_by_id[target_step.id]
+                bowl_letter = bowl_letters.get(prep.bowl.lower()) if prep.bowl else None
+                first_used_idx = (
+                    first_step_idx_by_letter.get(bowl_letter) if bowl_letter else None
+                )
+                order_ok = first_used_idx is None or target_idx < first_used_idx
                 budget = safe_during_step_budget_minutes(target_step.timer_minutes)
                 task_mins = (
                     prep.estimated_minutes
@@ -408,7 +440,7 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
                     else DEFAULT_PREP_TASK_MINUTES
                 )
                 used_mins = used_minutes_by_step.get(target_step.id, 0)
-                if budget > 0 and used_mins + task_mins <= budget:
+                if order_ok and budget > 0 and used_mins + task_mins <= budget:
                     prep.jit_step_id = target_step.id
                     used_minutes_by_step[target_step.id] = used_mins + task_mins
                 else:

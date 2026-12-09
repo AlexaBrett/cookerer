@@ -39,7 +39,12 @@ import type {
   RecipeDetailOut,
   VersionSummaryOut,
 } from '../types/recipe';
-import { groupPrepTasksByBowl } from '../utils/prepBowls';
+import {
+  buildPrepAsYouGoPlan,
+  formatPrepMinutes,
+  groupInlinePrepTasks,
+  groupPrepTasksByBowl,
+} from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { useSetRecipeHeaderActions } from '../utils/recipeHeaderContext';
 
@@ -810,6 +815,16 @@ export function RecipeDetailPage() {
     [activeVer]
   );
 
+  const prepAsYouGoPlan = useMemo(
+    () => buildPrepAsYouGoPlan(activeVer?.data.prep_tasks ?? [], activeVer?.data.steps ?? []),
+    [activeVer]
+  );
+
+  const upfrontInlineGroups = useMemo(
+    () => groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId),
+    [prepAsYouGoPlan]
+  );
+
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
   if (loading) {
@@ -1160,15 +1175,16 @@ export function RecipeDetailPage() {
                             )}
                             <span className="text-[#1F1B18]">{ing.item}</span>
                           </span>
-                          {bowls.map((b) => (
-                            <span
-                              key={b.key}
-                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                              {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
-                            </span>
-                          ))}
+                          {miseEnPlaceEnabled &&
+                            bowls.map((b) => (
+                              <span
+                                key={b.key}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                                {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
+                              </span>
+                            ))}
                         </span>
                         {ing.notes && (
                           <span className="text-right text-xs italic text-[#6B6056]">
@@ -1183,16 +1199,115 @@ export function RecipeDetailPage() {
             ))}
           </section>
 
-          {/* Mise en Place Preview Card */}
-          <section className="space-y-3 rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2]/60 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ListChecks className="h-5 w-5 text-[#3D6B56]" />
-                <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
-                  Prepare First
-                </h2>
+          {/* Prepare First Preview Card (shown only when Mise en Place is On) */}
+          {miseEnPlaceEnabled && (
+            <section className="space-y-3 rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2]/60 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ListChecks className="h-5 w-5 text-[#3D6B56]" />
+                  <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
+                    Prepare First
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateAndSaveMiseEnPlace}
+                    disabled={generatingPrep}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#EFF5F2] disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {generatingPrep
+                      ? 'Generating...'
+                      : data.prep_tasks.length > 0
+                      ? 'Regenerate with AI'
+                      : 'Generate with AI'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenCookMode}
+                    className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
+                  >
+                    Prepare First
+                  </button>
+                </div>
               </div>
+
+              {data.prep_tasks.length === 0 ? (
+                <p className="text-xs text-[#2E5443]">
+                  No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
+                  <strong>Prepare &amp; Cook</strong> to prepare from ingredient notes.
+                </p>
+              ) : prepBowlData.hasBowls ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {prepBowlData.groups.map((grp) => (
+                    <div
+                      key={grp.key}
+                      className={`overflow-hidden rounded-xl border bg-white ${grp.theme.cardBorder}`}
+                    >
+                      <div
+                        className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {grp.bowlLetter != null ? (
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${grp.theme.checkFill}`}
+                            >
+                              {grp.bowlLetter}
+                            </span>
+                          ) : (
+                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                          )}
+                          <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
+                            {grp.name}
+                          </h3>
+                        </div>
+                        <span
+                          className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[10px] font-semibold ${grp.theme.headerText}`}
+                        >
+                          {grp.tasks.length}
+                        </span>
+                      </div>
+                      <ul className="space-y-1.5 p-3 text-sm text-[#1F1B18]">
+                        {grp.tasks.map((task) => (
+                          <li key={task.id} className="flex items-start gap-2">
+                            <span
+                              className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`}
+                            />
+                            <span className="leading-snug">{task.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <ol className="space-y-1.5 text-sm text-[#1F1B18]">
+                  {data.prep_tasks.map((task, idx) => (
+                    <li key={task.id} className="flex items-start gap-2.5">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono text-[11px] font-semibold text-[#3D6B56]">
+                        {idx + 1}
+                      </span>
+                      <span>{task.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
+
+          {/* Steps */}
+          <section className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-xl font-semibold text-[#1F1B18]">Method</h2>
+                {!miseEnPlaceEnabled && (
+                  <span className="rounded-full border border-[#3D6B56]/25 bg-[#EFF5F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#2E5443]">
+                    Prep as You Go
+                  </span>
+                )}
+              </div>
+              {!miseEnPlaceEnabled && (
                 <button
                   type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
@@ -1201,108 +1316,206 @@ export function RecipeDetailPage() {
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {generatingPrep
-                    ? 'Generating...'
+                    ? 'Planning...'
                     : data.prep_tasks.length > 0
                     ? 'Regenerate with AI'
-                    : 'Generate with AI'}
+                    : 'Plan Prep with AI'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleOpenCookMode}
-                  className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
-                >
-                  {miseEnPlaceEnabled ? 'Prepare First' : 'Start Cooking'}
-                </button>
-              </div>
+              )}
             </div>
 
-            {data.prep_tasks.length === 0 ? (
-              <p className="text-xs text-[#2E5443]">
-                No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
-                <strong>Prepare &amp; Cook</strong> to prepare from ingredient notes.
+            {!miseEnPlaceEnabled && data.prep_tasks.length === 0 && (
+              <p className="rounded-xl border border-dashed border-[#3D6B56]/30 bg-[#EFF5F2]/40 px-3.5 py-2.5 text-xs text-[#2E5443]">
+                No inline prep plan yet — click <strong>Plan Prep with AI</strong> to weave upfront
+                prep (like marinades) and safe cooking-gap prep directly into Method.
               </p>
-            ) : prepBowlData.hasBowls ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {prepBowlData.groups.map((grp) => (
-                  <div
-                    key={grp.key}
-                    className={`overflow-hidden rounded-xl border bg-white ${grp.theme.cardBorder}`}
-                  >
-                    <div
-                      className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {grp.bowlLetter != null ? (
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${grp.theme.checkFill}`}
-                          >
-                            {grp.bowlLetter}
-                          </span>
-                        ) : (
-                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
-                        )}
-                        <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
-                          {grp.name}
-                        </h3>
-                      </div>
-                      <span
-                        className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[10px] font-semibold ${grp.theme.headerText}`}
-                      >
-                        {grp.tasks.length}
-                      </span>
-                    </div>
-                    <ul className="space-y-1.5 p-3 text-sm text-[#1F1B18]">
-                      {grp.tasks.map((task) => (
-                        <li key={task.id} className="flex items-start gap-2">
-                          <span
-                            className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`}
-                          />
-                          <span className="leading-snug">{task.text}</span>
-                        </li>
-                      ))}
-                    </ul>
+            )}
+
+            {!miseEnPlaceEnabled && upfrontInlineGroups.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/65 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <ListChecks className="h-4 w-4 text-[#3D6B56]" />
+                    <h3 className="text-sm font-semibold text-[#1F1B18]">Before You Start</h3>
                   </div>
-                ))}
+                  {prepAsYouGoPlan.upfrontMinutes > 0 && (
+                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2E5443]">
+                      ~{formatPrepMinutes(prepAsYouGoPlan.upfrontMinutes)} upfront
+                    </span>
+                  )}
+                </div>
+
+                {!prepAsYouGoPlan.hasSchedule && prepAsYouGoPlan.hasPassiveGaps && (
+                  <p className="text-xs text-[#2E5443]">
+                    Click <strong>Regenerate with AI</strong> to tuck lighter prep safely into
+                    simmering or roasting gaps below.
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  {upfrontInlineGroups.map((grp) => {
+                    const formattedDuration = formatPrepMinutes(grp.totalMinutes);
+                    return (
+                      <div
+                        key={grp.key}
+                        className="rounded-lg border border-white bg-white px-3 py-2 text-sm text-[#1F1B18]"
+                      >
+                        {grp.bowl ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${grp.bowl.theme.pill}`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
+                                />
+                                {grp.bowl.name}
+                              </span>
+                              {grp.isAdvance && (
+                                <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                  Ahead
+                                </span>
+                              )}
+                              {formattedDuration && (
+                                <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                  ~{formattedDuration}
+                                </span>
+                              )}
+                            </div>
+                            <ul className="space-y-0.5 pl-1">
+                              {grp.tasks.map((task) => (
+                                <li key={task.id} className="flex items-start gap-2 leading-snug">
+                                  <span
+                                    className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
+                                  />
+                                  <span>{task.text}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="leading-snug">{grp.tasks[0].text}</span>
+                            {(grp.isAdvance || formattedDuration) && (
+                              <span className="flex items-center gap-1.5">
+                                {grp.isAdvance && (
+                                  <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                    Ahead
+                                  </span>
+                                )}
+                                {formattedDuration && (
+                                  <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                    ~{formattedDuration}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            ) : (
-              <ol className="space-y-1.5 text-sm text-[#1F1B18]">
-                {data.prep_tasks.map((task, idx) => (
-                  <li key={task.id} className="flex items-start gap-2.5">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono text-[11px] font-semibold text-[#3D6B56]">
+            )}
+
+            <ol className="space-y-4">
+              {data.steps.map((step, idx) => {
+                const inlinePrep = !miseEnPlaceEnabled
+                  ? prepAsYouGoPlan.duringStepTasks.get(step.id)
+                  : undefined;
+                const inlineGroups = inlinePrep
+                  ? groupInlinePrepTasks(inlinePrep.tasks, prepAsYouGoPlan.bowlBadgeByTaskId)
+                  : [];
+                return (
+                  <li key={step.id} className="flex items-start gap-3.5">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E5DDD2] bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D]">
                       {idx + 1}
                     </span>
-                    <span>{task.text}</span>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="text-sm leading-relaxed text-[#1F1B18]">
+                        <StepTextWithBowls
+                          text={step.text}
+                          miseEnPlaceEnabled={miseEnPlaceEnabled}
+                          bowlByLetter={prepBowlData.bowlByLetter}
+                        />
+                      </p>
+                      {step.timer_minutes != null && step.timer_minutes > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
+                          <Clock className="h-3 w-3" /> {step.timer_minutes} min
+                        </span>
+                      )}
+                      {inlinePrep && inlineGroups.length > 0 && (
+                        <div className="space-y-1.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E5443]">
+                              <Clock className="h-3.5 w-3.5" />
+                              While this runs — prep next
+                            </span>
+                            <span className="rounded-full bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2E5443]">
+                              ~{formatPrepMinutes(inlinePrep.totalMinutes)} prep /{' '}
+                              {formatPrepMinutes(inlinePrep.timerMinutes)} gap
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {inlineGroups.map((grp) => {
+                              const formattedDuration = formatPrepMinutes(grp.totalMinutes);
+                              return (
+                                <div
+                                  key={grp.key}
+                                  className="rounded-lg border border-white bg-white px-2.5 py-1.5 text-xs text-[#1F1B18]"
+                                >
+                                  {grp.bowl ? (
+                                    <div className="space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span
+                                          className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${grp.bowl.theme.pill}`}
+                                        >
+                                          <span
+                                            className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
+                                          />
+                                          {grp.bowl.name}
+                                        </span>
+                                        {formattedDuration && (
+                                          <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                            ~{formattedDuration}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <ul className="space-y-0.5 pl-1">
+                                        {grp.tasks.map((task) => (
+                                          <li
+                                            key={task.id}
+                                            className="flex items-start gap-1.5 leading-snug"
+                                          >
+                                            <span
+                                              className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
+                                            />
+                                            <span>{task.text}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="leading-snug">{grp.tasks[0].text}</span>
+                                      {formattedDuration && (
+                                        <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                          ~{formattedDuration}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </li>
-                ))}
-              </ol>
-            )}
-          </section>
-
-          {/* Steps */}
-          <section className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
-            <h2 className="font-display text-xl font-semibold text-[#1F1B18]">Method</h2>
-            <ol className="space-y-4">
-              {data.steps.map((step, idx) => (
-                <li key={step.id} className="flex items-start gap-3.5">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E5DDD2] bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D]">
-                    {idx + 1}
-                  </span>
-                  <div className="space-y-1">
-                    <p className="text-sm leading-relaxed text-[#1F1B18]">
-                      <StepTextWithBowls
-                        text={step.text}
-                        miseEnPlaceEnabled={miseEnPlaceEnabled}
-                        bowlByLetter={prepBowlData.bowlByLetter}
-                      />
-                    </p>
-                    {step.timer_minutes != null && step.timer_minutes > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
-                        <Clock className="h-3 w-3" /> {step.timer_minutes} min
-                      </span>
-                    )}
-                  </div>
-                </li>
-              ))}
+                );
+              })}
             </ol>
           </section>
 

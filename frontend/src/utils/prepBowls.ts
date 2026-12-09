@@ -328,6 +328,29 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
 
 export const DEFAULT_PREP_TASK_MINUTES = 3;
 
+export const MUST_BE_UPFRONT_RE =
+  /\b(?:marinat\w*|brin\w*|preheat\w*|overnight|thaw\w*|defrost\w*|refrigerat\w*|chill\w*|proof\w*)\b/i;
+
+const ADVANCE_PREP_BADGE_RE =
+  /\b(?:marinat\w*|brin\w*|soak\w*|preheat\w*|overnight|chill\w*|refrigerat\w*|proof\w*|thaw\w*|defrost\w*)\b/i;
+
+export function formatPrepMinutes(minutes: number | null | undefined): string {
+  if (minutes == null || !Number.isFinite(minutes) || minutes <= 0) return '';
+  const rounded = Math.round(minutes);
+  if (rounded < 60) return `${rounded}m`;
+  const hrs = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+}
+
+export function isAdvancePrepTask(task: PrepTaskItem): boolean {
+  const combined = `${task.bowl ?? ''} ${task.text}`;
+  return (
+    ADVANCE_PREP_BADGE_RE.test(combined) ||
+    (task.estimated_minutes != null && task.estimated_minutes >= 15)
+  );
+}
+
 export function safeDuringStepBudgetMinutes(timerMinutes: number | null | undefined): number {
   if (timerMinutes == null || timerMinutes < 5) {
     return 0;
@@ -341,6 +364,49 @@ export interface StepInlinePrepBucket {
   totalMinutes: number;
   safeBudgetMinutes: number;
   timerMinutes: number;
+}
+
+export interface InlinePrepGroup {
+  key: string;
+  bowl: IngredientBowlBadge | null;
+  tasks: PrepTaskItem[];
+  totalMinutes: number;
+  isAdvance: boolean;
+}
+
+export function groupInlinePrepTasks(
+  tasks: PrepTaskItem[],
+  bowlBadgeByTaskId: Map<string, IngredientBowlBadge>
+): InlinePrepGroup[] {
+  const byKey = new Map<string, InlinePrepGroup>();
+  const ordered: InlinePrepGroup[] = [];
+
+  for (const task of tasks) {
+    const bowl = bowlBadgeByTaskId.get(task.id) ?? null;
+    const key = bowl ? bowl.key : `task:${task.id}`;
+    const mins =
+      task.estimated_minutes != null && task.estimated_minutes >= 1 ? task.estimated_minutes : 0;
+    const advance = isAdvancePrepTask(task);
+
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.tasks.push(task);
+      existing.totalMinutes += mins;
+      if (advance) existing.isAdvance = true;
+    } else {
+      const grp: InlinePrepGroup = {
+        key,
+        bowl,
+        tasks: [task],
+        totalMinutes: mins,
+        isAdvance: advance,
+      };
+      byKey.set(key, grp);
+      ordered.push(grp);
+    }
+  }
+
+  return ordered;
 }
 
 export interface PrepAsYouGoPlan {
@@ -375,14 +441,31 @@ export function buildPrepAsYouGoPlan(
     }
   }
 
+  // Propagate advance-prep requirement across all tasks sharing the same physical bowl
+  const upfrontBowls = new Set<string>();
+  for (const task of tasks) {
+    const bowlKey = (task.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (bowlKey && MUST_BE_UPFRONT_RE.test(`${task.bowl ?? ''} ${task.text}`)) {
+      upfrontBowls.add(bowlKey);
+    }
+  }
+
   const stepById = new Map<string, StepItem>();
+  const stepIdxById = new Map<string, number>();
+  const firstStepIdxByLetter = new Map<string, number>();
   let hasPassiveGaps = false;
-  for (const s of steps) {
+  steps.forEach((s, idx) => {
     stepById.set(s.id, s);
+    stepIdxById.set(s.id, idx);
     if (safeDuringStepBudgetMinutes(s.timer_minutes) > 0) {
       hasPassiveGaps = true;
     }
-  }
+    for (const tok of parseStepBowlTokens(s.text)) {
+      if (tok.type === 'bowl' && !firstStepIdxByLetter.has(tok.letter)) {
+        firstStepIdxByLetter.set(tok.letter, idx);
+      }
+    }
+  });
 
   const hasSchedule = tasks.some(
     (t) => t.jit_placement === 'upfront' || t.jit_placement === 'during_step'
@@ -398,10 +481,21 @@ export function buildPrepAsYouGoPlan(
         ? task.estimated_minutes
         : DEFAULT_PREP_TASK_MINUTES;
 
-    if (task.jit_placement === 'during_step' && task.jit_step_id) {
+    const bowlKey = (task.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const mustBeUpfront =
+      (Boolean(bowlKey) && upfrontBowls.has(bowlKey)) ||
+      MUST_BE_UPFRONT_RE.test(`${task.bowl ?? ''} ${task.text}`);
+
+    if (!mustBeUpfront && task.jit_placement === 'during_step' && task.jit_step_id) {
       const targetStep = stepById.get(task.jit_step_id);
+      const targetIdx = stepIdxById.get(task.jit_step_id);
+      const bowlLetter = bowlBadgeByTaskId.get(task.id)?.bowlLetter ?? null;
+      const firstUsedIdx = bowlLetter ? firstStepIdxByLetter.get(bowlLetter) : undefined;
+      const orderOk =
+        targetIdx !== undefined && (firstUsedIdx === undefined || targetIdx < firstUsedIdx);
       const budget = safeDuringStepBudgetMinutes(targetStep?.timer_minutes);
-      if (targetStep && targetStep.timer_minutes != null && budget > 0) {
+
+      if (orderOk && targetStep && targetStep.timer_minutes != null && budget > 0) {
         const existing = duringStepTasks.get(targetStep.id);
         const used = existing?.totalMinutes ?? 0;
         if (used + taskMins <= budget) {
