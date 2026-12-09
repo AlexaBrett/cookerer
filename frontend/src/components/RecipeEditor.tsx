@@ -514,7 +514,7 @@ export function RecipeEditor({
                       aria-label={`Prep bowl for task ${idx + 1}`}
                       value={task.bowl ?? ''}
                       onChange={(e) => updatePrepTask(task._key, { bowl: e.target.value })}
-                      placeholder="Prep bowl (e.g. Spice Mix, Aromatics...)"
+                      placeholder="Prep bowl (e.g. Onion & Carrot, Whole Spices...)"
                       className="min-w-[160px] flex-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 text-xs focus:border-[#3D6B56] focus:bg-white focus:outline-none sm:max-w-xs"
                     />
                     <div

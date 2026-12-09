@@ -1125,11 +1125,11 @@ export function RecipeDetailPage() {
                           </span>
                           {bowls.map((b) => (
                             <span
-                              key={b.name}
+                              key={b.key}
                               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                             >
                               <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                              {b.name}
+                              {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
                             </span>
                           ))}
                         </span>
@@ -1226,7 +1226,15 @@ export function RecipeDetailPage() {
                       className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                        {grp.bowlNumber != null ? (
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${grp.theme.checkFill}`}
+                          >
+                            {grp.bowlNumber}
+                          </span>
+                        ) : (
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                        )}
                         <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
                           {grp.name}
                         </h3>
