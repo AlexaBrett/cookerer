@@ -130,7 +130,7 @@ async def test_extract_social_caption_only_and_never_mode():
         fail_fast_calls.append(args)
         return 0, "{}", ""
 
-    with pytest.raises(ValueError, match="Whisper is not configured"):
+    with pytest.raises(ValueError, match="neither Whisper nor Gemini is configured"):
         await social_extractor.extract_social_recipe_text(
             "https://www.instagram.com/reel/C8salad/",
             whisper_base_url="",

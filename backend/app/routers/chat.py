@@ -8,11 +8,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
 
 import app.db as db_module
-from app.config import get_effective_ollama_config
+from app.config import get_effective_llm_config
 from app.db import get_db
 from app.models import ChatMessage, Recipe
 from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest
-from app.services import ollama_client
+from app.services import llm_client
 from app.services.context_builder import build_recipe_system_prompt
 
 router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
@@ -61,14 +61,15 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
         recipe, active_ver, system_prompt, summary = _load_recipe_context(
             db, recipe_id, version_id=payload.version_id
         )
-        base_url, model = get_effective_ollama_config(db)
+        llm_cfg = get_effective_llm_config(db)
+        active_model = llm_cfg.active_model
 
         user_msg = ChatMessage(
             recipe_id=recipe.id,
             version_id=active_ver.id,
             role="user",
             content=payload.message.strip(),
-            model_used=model,
+            model_used=active_model,
         )
         db.add(user_msg)
         db.commit()
@@ -83,16 +84,16 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
         )
         recent_turns.reverse()
 
-        ollama_messages = [{"role": "system", "content": system_prompt}] + [
+        chat_messages = [{"role": "system", "content": system_prompt}] + [
             {"role": m.role, "content": m.content} for m in recent_turns
         ]
 
         return (
-            base_url,
-            model,
+            llm_cfg,
+            active_model,
             recipe.id,
             active_ver.id,
-            ollama_messages,
+            chat_messages,
             _to_chat_out(user_msg).model_dump(mode="json"),
             summary.model_dump(),
         )
@@ -149,11 +150,11 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 async def send_chat_message(recipe_id: str, payload: ChatRequest):
     # Offload sync SQLite read/write to a worker thread and close DB before streaming
     (
-        base_url,
+        llm_cfg,
         model,
         recipe_id_val,
         active_ver_id,
-        ollama_messages,
+        chat_messages,
         user_msg_out,
         summary_dict,
     ) = await asyncio.to_thread(_prepare_chat_turn, recipe_id, payload)
@@ -163,14 +164,13 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
 
         collected: list[str] = []
         try:
-            async for token in ollama_client.chat_stream(
-                base_url=base_url,
-                model=model,
-                messages=ollama_messages,
+            async for token in llm_client.chat_stream(
+                config=llm_cfg,
+                messages=chat_messages,
             ):
                 collected.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
-        except ollama_client.OllamaError as exc:
+        except llm_client.LLMError as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
             return
         except Exception as exc:
@@ -179,7 +179,7 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
 
         full_reply = "".join(collected).strip()
         if not full_reply:
-            yield f"data: {json.dumps({'type': 'error', 'error': 'Ollama returned an empty reply.'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': 'AI provider returned an empty reply.'})}\n\n"
             return
 
         try:
