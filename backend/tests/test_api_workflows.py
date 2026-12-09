@@ -556,9 +556,48 @@ def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
     monkeypatch.setattr(ollama_client, "chat_structured", fake_prep_structured)
     r = client.post(f"/api/recipes/{recipe_id}/mise-en-place/generate", json={})
     assert r.status_code == 200
-    tasks = r.json()["prep_tasks"]
+    body = r.json()
+    tasks = body["prep_tasks"]
     assert len(tasks) == 1
     assert tasks[0]["ingredient_ids"] == [valid_ing_id]
+    assert body["steps"] is None
+
+    # When AI also returns bowl-annotated steps, IDs/timers are preserved and invalid refs pruned
+    orig_steps = created["active_version"]["data"]["steps"]
+
+    async def fake_prep_with_steps(base_url, model, messages, response_model, temperature=0.2):
+        return response_model(
+            prep_tasks=[
+                PrepTaskItem(
+                    text="Mince garlic",
+                    bowl="Garlic",
+                    bowl_color="sky",
+                    ingredient_ids=[valid_ing_id],
+                )
+            ],
+            steps=[
+                {
+                    "id": orig_steps[0]["id"],
+                    "text": orig_steps[0]["text"] + " with garlic [bowl a] and (Bowl Z).",
+                    "timer_minutes": 999,  # must be ignored in favor of original timer
+                },
+                *[
+                    {"id": s["id"], "text": s["text"], "timer_minutes": s["timer_minutes"]}
+                    for s in orig_steps[1:]
+                ],
+            ],
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_prep_with_steps)
+    r2 = client.post(f"/api/recipes/{recipe_id}/mise-en-place/generate", json={})
+    assert r2.status_code == 200
+    body2 = r2.json()
+    assert body2["steps"] is not None
+    assert len(body2["steps"]) == len(orig_steps)
+    assert body2["steps"][0]["id"] == orig_steps[0]["id"]
+    assert body2["steps"][0]["timer_minutes"] == orig_steps[0]["timer_minutes"]
+    assert "(Bowl A)" in body2["steps"][0]["text"]
+    assert "(Bowl Z)" not in body2["steps"][0]["text"]
 
 
 def test_delete_version_reparents_recomputes_diff_and_updates_active(client: TestClient):

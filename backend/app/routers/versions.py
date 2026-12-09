@@ -23,6 +23,8 @@ from app.schemas import (
     VersionDetailOut,
     VersionSummaryOut,
     ensure_item_ids,
+    get_bowl_letter_map,
+    sanitize_step_bowl_refs,
 )
 from app.services import llm_client
 from app.services.context_builder import build_recipe_system_prompt
@@ -317,7 +319,7 @@ async def draft_next_version(
 IMPORTANT rules for clean diffs:
 - Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`) for every ingredient, prep task, and step you keep or modify!
 - Only leave `id` blank for genuinely brand-new items you add.
-- Update `prep_tasks` (Mise en Place) to stay consistent with any ingredient or step changes, keeping 1 literal physical container per `bowl` name (short scannable items, never bundling separate containers into one bowl), consistent `bowl_color` (`terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose`), realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` or `during_step` with a valid earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes).
+- Update `prep_tasks` (Mise en Place) to stay consistent with any ingredient or step changes, keeping 1 literal physical container per `bowl` name (short scannable items, never bundling separate containers into one bowl), consistent `bowl_color` (`terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose`), realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` or `during_step` with a valid earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes). Keep `(Bowl A)`, `(Bowl B)`, etc. references in `steps` aligned with the sequential letter of each distinct `bowl` in `prep_tasks`.
 - Provide a concise 1-sentence `change_summary` describing what changed and why.
 
 Instruction: {user_goal}{chat_snippet}
@@ -337,6 +339,18 @@ Instruction: {user_goal}{chat_snippet}
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     proposed_data = ensure_item_ids(envelope.proposed_data)
+    if proposed_data.steps:
+        valid_letters = set(get_bowl_letter_map(proposed_data.prep_tasks).values())
+        proposed_data = proposed_data.model_copy(
+            update={
+                "steps": [
+                    s.model_copy(
+                        update={"text": sanitize_step_bowl_refs(s.text, valid_letters) or s.text}
+                    )
+                    for s in proposed_data.steps
+                ]
+            }
+        )
     diff = compute_recipe_diff(base_data, proposed_data)
 
     return DraftVersionResponse(

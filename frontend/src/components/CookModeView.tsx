@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChefHat,
   Clock,
   Flame,
   ListChecks,
@@ -15,10 +14,16 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
+import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
 import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
+
+export interface GeneratedMiseEnPlacePayload {
+  prep_tasks: PrepTaskItem[];
+  steps?: StepItem[] | null;
+}
 
 interface CookModeViewProps {
   recipeTitle: string;
@@ -29,8 +34,8 @@ interface CookModeViewProps {
   miseEnPlaceEnabled: boolean;
   onToggleMiseEnPlace: (enabled: boolean) => void;
   generatingPrep?: boolean;
-  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
-  onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
+  onGenerateMiseEnPlace?: () => Promise<GeneratedMiseEnPlacePayload | null>;
+  onSaveMiseEnPlace?: (payload: GeneratedMiseEnPlacePayload) => Promise<void>;
   onClose: () => void;
 }
 
@@ -67,6 +72,7 @@ export function CookModeView({
   onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
+  const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
@@ -148,8 +154,23 @@ export function CookModeView({
 
   useEffect(() => {
     setLocalPrepTasks(data.prep_tasks);
+    setLocalSteps(data.steps);
     setPrepUnsaved(false);
-  }, [data.prep_tasks]);
+  }, [data.prep_tasks, data.steps]);
+
+  useEffect(() => {
+    setTimers((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const s of localSteps) {
+        if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
+          next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [localSteps]);
 
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
@@ -368,11 +389,12 @@ export function CookModeView({
     hasBowls,
     groups: prepBowlGroups,
     ingredientBowls,
+    bowlByLetter,
   } = useMemo(() => groupPrepTasksByBowl(effectivePrepTasks), [effectivePrepTasks]);
 
   const prepAsYouGoPlan = useMemo(
-    () => buildPrepAsYouGoPlan(effectivePrepTasks, data.steps),
-    [effectivePrepTasks, data.steps]
+    () => buildPrepAsYouGoPlan(effectivePrepTasks, localSteps),
+    [effectivePrepTasks, localSteps]
   );
   const doneUpfrontCount = prepAsYouGoPlan.upfrontTasks.filter((t) => checkedPrep[t.id]).length;
 
@@ -404,7 +426,7 @@ export function CookModeView({
   const prepPercent =
     totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
-  const doneStepsCount = data.steps.filter((s) => checkedSteps[s.id]).length;
+  const doneStepsCount = localSteps.filter((s) => checkedSteps[s.id]).length;
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
@@ -442,14 +464,15 @@ export function CookModeView({
     try {
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return;
-      if (generated.length > 0) {
-        setLocalPrepTasks(generated);
+      if (generated.prep_tasks.length > 0) {
+        setLocalPrepTasks(generated.prep_tasks);
+        setLocalSteps(generated.steps && generated.steps.length > 0 ? generated.steps : data.steps);
         setPrepUnsaved(true);
       } else {
-        setPrepError('Ollama did not return any prep tasks for this recipe.');
+        setPrepError('AI did not return any prep tasks for this recipe.');
       }
     } catch (err) {
-      setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+      setPrepError(err instanceof Error ? err.message : 'Failed to generate preparation tasks.');
     }
   };
 
@@ -458,7 +481,10 @@ export function CookModeView({
     setSavingPrep(true);
     setPrepError(null);
     try {
-      await onSaveMiseEnPlace(localPrepTasks);
+      await onSaveMiseEnPlace({
+        prep_tasks: localPrepTasks,
+        steps: localSteps !== data.steps ? localSteps : null,
+      });
       setPrepUnsaved(false);
     } catch (err) {
       setPrepError(err instanceof Error ? err.message : 'Failed to save prep tasks to recipe.');
@@ -473,7 +499,7 @@ export function CookModeView({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
+      aria-label={`Prepare and Cook mode for ${recipeTitle}`}
       className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
     >
       {/* Live region for screen-reader timer completion */}
@@ -484,26 +510,23 @@ export function CookModeView({
       </div>
 
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-2.5 sm:px-6">
+        <div className="flex min-w-0 max-w-[200px] items-center gap-2.5 sm:max-w-xs lg:max-w-sm">
           <button
             type="button"
             onClick={handleBack}
             aria-label={
-              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Prepare' : 'Back to recipe'
             }
             title={
-              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Prepare' : 'Back to recipe'
             }
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD2] bg-white text-[#1F1B18] transition hover:bg-[#F2ECE3]"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF5F2] text-[#3D6B56]">
-            <ChefHat className="h-5 w-5" />
-          </span>
           <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-semibold text-[#1F1B18]">
+            <h2 className="truncate font-display text-lg font-semibold leading-tight text-[#1F1B18]">
               {recipeTitle}
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B6056]">
@@ -533,56 +556,58 @@ export function CookModeView({
           </div>
         </div>
 
-        {/* Two-Stage Mode Switcher + Mise en Place Toggle */}
-        <div className="flex flex-wrap items-center gap-2">
-          {miseEnPlaceEnabled ? (
-            <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
-              <button
-                type="button"
-                aria-pressed={stage === 'prep'}
-                onClick={() => onStageChange('prep')}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                  stage === 'prep'
-                    ? 'bg-[#3D6B56] text-white shadow-sm'
-                    : 'text-[#6B6056] hover:text-[#1F1B18]'
-                }`}
-              >
-                <ListChecks className="h-4 w-4" />
-                1. Mise en Place
-                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-                  {donePrepChecklist}/{totalPrepChecklist}
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={stage === 'cook'}
-                onClick={() => onStageChange('cook')}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                  stage === 'cook'
-                    ? 'bg-[#C8553D] text-white shadow-sm'
-                    : 'text-[#6B6056] hover:text-[#1F1B18]'
-                }`}
-              >
-                <Flame className="h-4 w-4" />
-                2. Cook
-                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-                  {doneStepsCount}/{data.steps.length}
-                </span>
-              </button>
-            </div>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
-              <Flame className="h-3.5 w-3.5" />
-              Prep as You Go
-              <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
-                {doneStepsCount}/{data.steps.length}
+        {/* Center Stage Switcher */}
+        {miseEnPlaceEnabled ? (
+          <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+            <button
+              type="button"
+              aria-pressed={stage === 'prep'}
+              onClick={() => onStageChange('prep')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                stage === 'prep'
+                  ? 'bg-[#3D6B56] text-white shadow-sm'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <ListChecks className="h-4 w-4" />
+              1. Prepare
+              <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+                {donePrepChecklist}/{totalPrepChecklist}
               </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={stage === 'cook'}
+              onClick={() => onStageChange('cook')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                stage === 'cook'
+                  ? 'bg-[#C8553D] text-white shadow-sm'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <Flame className="h-4 w-4" />
+              2. Cook
+              <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+                {doneStepsCount}/{localSteps.length}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
+            <Flame className="h-3.5 w-3.5" />
+            Prep as You Go
+            <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
+              {doneStepsCount}/{localSteps.length}
             </span>
-          )}
+          </span>
+        )}
 
+        {/* Right Controls: Mise en Place Toggle + Exit */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
             role="switch"
+            aria-label="Mise en Place mode"
             aria-checked={miseEnPlaceEnabled}
             onClick={() => onToggleMiseEnPlace(!miseEnPlaceEnabled)}
             title={
@@ -590,16 +615,16 @@ export function CookModeView({
                 ? 'Switch to Prep-as-You-Go mode (prep inline during safe cooking gaps)'
                 : 'Switch back to Mise en Place mode (prep everything before cooking)'
             }
-            className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               miseEnPlaceEnabled
                 ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
                 : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
             }`}
           >
-            <span>Mise en Place</span>
+            <span className="whitespace-nowrap">Mise en Place</span>
             <span
               aria-hidden="true"
-              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
                 miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
               }`}
             >
@@ -610,16 +635,17 @@ export function CookModeView({
               />
             </span>
           </button>
-        </div>
 
-        <button
-          type="button"
-          onClick={requestClose}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
-          aria-label="Exit cook mode"
-        >
-          <X className="h-4 w-4" /> Exit
-        </button>
+          <button
+            type="button"
+            onClick={requestClose}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 text-sm font-medium text-[#1F1B18] transition hover:bg-[#F2ECE3]"
+            aria-label="Exit cook mode"
+          >
+            <X className="h-4 w-4" />
+            <span className="hidden sm:inline">Exit</span>
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}
@@ -631,7 +657,7 @@ export function CookModeView({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-xl font-semibold text-[#1F1B18]">
-                    Mise en Place — Prep Everything First
+                    Prepare First
                   </h3>
                   <p className="text-sm text-[#2E5443]">
                     Measure ingredients and finish chopping before turning on the heat.
@@ -643,7 +669,7 @@ export function CookModeView({
               </div>
               <div
                 role="progressbar"
-                aria-label="Mise en Place readiness"
+                aria-label="Preparation readiness"
                 aria-valuenow={prepPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -679,7 +705,7 @@ export function CookModeView({
                         {savingPrep ? 'Saving...' : 'Save to recipe'}
                       </button>
                     )}
-                    {onGenerateMiseEnPlace && (
+                    {onGenerateMiseEnPlace && localPrepTasks.length === 0 && (
                       <button
                         type="button"
                         onClick={handleGeneratePrep}
@@ -687,11 +713,7 @@ export function CookModeView({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        {generatingPrep
-                          ? 'Organizing prep...'
-                          : localPrepTasks.length > 0
-                          ? 'Refresh with AI'
-                          : 'Generate with AI'}
+                        {generatingPrep ? 'Organizing prep...' : 'Generate with AI'}
                       </button>
                     )}
                   </div>
@@ -716,11 +738,11 @@ export function CookModeView({
                             className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 ${grp.theme.headerBg}`}
                           >
                             <div className="flex min-w-0 items-center gap-2">
-                              {grp.bowlNumber != null ? (
+                              {grp.bowlLetter != null ? (
                                 <span
                                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold text-white ${grp.theme.checkFill}`}
                                 >
-                                  {grp.bowlNumber}
+                                  {grp.bowlLetter}
                                 </span>
                               ) : (
                                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
@@ -893,7 +915,9 @@ export function CookModeView({
                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                                       >
                                         <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                                        {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                                        {miseEnPlaceEnabled && b.bowlLetter != null
+                              ? `${b.bowlLetter} · ${b.name}`
+                              : b.name}
                                       </span>
                                     ))}
                                   </span>
@@ -952,7 +976,9 @@ export function CookModeView({
                             className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
                           >
                             <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                            {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                            {miseEnPlaceEnabled && b.bowlLetter != null
+                              ? `${b.bowlLetter} · ${b.name}`
+                              : b.name}
                           </span>
                         ))}
                       </li>
@@ -997,7 +1023,7 @@ export function CookModeView({
                         {savingPrep ? 'Saving...' : 'Save to recipe'}
                       </button>
                     )}
-                    {onGenerateMiseEnPlace && (
+                    {onGenerateMiseEnPlace && !prepAsYouGoPlan.hasSchedule && (
                       <button
                         type="button"
                         onClick={handleGeneratePrep}
@@ -1005,11 +1031,7 @@ export function CookModeView({
                         className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        {generatingPrep
-                          ? 'Planning...'
-                          : prepAsYouGoPlan.hasSchedule
-                          ? 'Re-plan with AI'
-                          : 'Plan Prep-as-You-Go with AI'}
+                        {generatingPrep ? 'Planning...' : 'Plan Prep-as-You-Go with AI'}
                       </button>
                     )}
                     {prepAsYouGoPlan.upfrontTasks.length > 0 && (
@@ -1094,8 +1116,8 @@ export function CookModeView({
                                         <span
                                           className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                         />
-                                        {bowlBadge.bowlNumber != null
-                                          ? `${bowlBadge.bowlNumber} · ${bowlBadge.name}`
+                                        {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
+                                          ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                           : bowlBadge.name}
                                       </span>
                                     )}
@@ -1117,7 +1139,7 @@ export function CookModeView({
             )}
 
             <ol className="space-y-4">
-              {data.steps.map((step, idx) => {
+              {localSteps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
                 const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
@@ -1162,7 +1184,11 @@ export function CookModeView({
                             done ? 'text-[#6B6056] line-through' : 'text-[#1F1B18]'
                           }`}
                         >
-                          {step.text}
+                          <StepTextWithBowls
+                            text={step.text}
+                            miseEnPlaceEnabled={miseEnPlaceEnabled}
+                            bowlByLetter={bowlByLetter}
+                          />
                         </p>
 
                         {timer && step.timer_minutes && (
@@ -1269,8 +1295,8 @@ export function CookModeView({
                                                 <span
                                                   className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                                 />
-                                                {bowlBadge.bowlNumber != null
-                                                  ? `${bowlBadge.bowlNumber} · ${bowlBadge.name}`
+                                                {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
+                                                  ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                                   : bowlBadge.name}
                                               </span>
                                             )}

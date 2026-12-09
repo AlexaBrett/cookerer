@@ -108,7 +108,52 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
 }
 
 _STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
+_STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
 DEFAULT_PREP_TASK_MINUTES = 3
+
+
+def bowl_index_to_letter(index: int) -> str:
+    """Convert 0-based bowl index to spreadsheet-style letters: 0->A, 25->Z, 26->AA."""
+    if index < 0:
+        return ""
+    n = index
+    chars: list[str] = []
+    while True:
+        chars.append(chr(ord("A") + (n % 26)))
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return "".join(reversed(chars))
+
+
+def get_bowl_letter_map(prep_tasks: list[PrepTaskItem]) -> dict[str, str]:
+    """Return lowercase bowl name -> sequential letter ('A', 'B', ...) in order of appearance."""
+    mapping: dict[str, str] = {}
+    for task in prep_tasks:
+        bowl_name = task.bowl.strip()
+        if not bowl_name:
+            continue
+        key = bowl_name.lower()
+        if key not in mapping:
+            mapping[key] = bowl_index_to_letter(len(mapping))
+    return mapping
+
+
+def sanitize_step_bowl_refs(text: str, valid_letters: set[str]) -> str:
+    """Normalize valid [Bowl a]/(bowl a) markers to '(Bowl A)' and remove invalid bowl refs."""
+    if not text or not _STEP_BOWL_REF_RE.search(text):
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        letter = match.group(1).upper()
+        if letter in valid_letters:
+            return f"(Bowl {letter})"
+        return ""
+
+    cleaned = _STEP_BOWL_REF_RE.sub(_replace, text)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
@@ -684,6 +729,7 @@ class MiseEnPlaceGenerateRequest(BaseModel):
 
 class MiseEnPlaceGenerateResponse(BaseModel):
     prep_tasks: list[PrepTaskItem]
+    steps: list[StepItem] | None = None
 
 
 class ChatMessageOut(BaseModel):

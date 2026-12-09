@@ -19,10 +19,15 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ChatPanel } from '../components/ChatPanel';
-import { CookModeView, type CookStage } from '../components/CookModeView';
+import {
+  CookModeView,
+  type CookStage,
+  type GeneratedMiseEnPlacePayload,
+} from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
 import { RecipeEditor } from '../components/RecipeEditor';
+import { StepTextWithBowls } from '../components/StepTextWithBowls';
 import { VersionTimeline } from '../components/VersionTimeline';
 import type {
   ChatContextSummary,
@@ -30,13 +35,13 @@ import type {
   CompareVersionsOut,
   DraftVersionResponse,
   IngredientItem,
-  PrepTaskItem,
   RecipeData,
   RecipeDetailOut,
   VersionSummaryOut,
 } from '../types/recipe';
 import { groupPrepTasksByBowl } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
+import { useSetRecipeHeaderActions } from '../utils/recipeHeaderContext';
 
 function getSafeExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -74,6 +79,7 @@ export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const setRecipeHeaderActions = useSetRecipeHeaderActions();
 
   const [detail, setDetail] = useState<RecipeDetailOut | null>(null);
   const [viewedVersionId, setViewedVersionId] = useState<string | undefined>(undefined);
@@ -522,36 +528,44 @@ export function RecipeDetailPage() {
     }
   };
 
-  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[] | null> => {
-    if (!id || !detail) return null;
-    prepAbortRef.current?.abort();
-    const controller = new AbortController();
-    prepAbortRef.current = controller;
+  const handleGenerateMiseEnPlaceForCookMode =
+    async (): Promise<GeneratedMiseEnPlacePayload | null> => {
+      if (!id || !detail) return null;
+      prepAbortRef.current?.abort();
+      const controller = new AbortController();
+      prepAbortRef.current = controller;
 
-    setGeneratingPrep(true);
-    try {
-      const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
-      if (controller.signal.aborted) return null;
-      return res.prep_tasks;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return null;
-      if (controller.signal.aborted) return null;
-      throw err;
-    } finally {
-      if (prepAbortRef.current === controller) {
-        setGeneratingPrep(false);
+      setGeneratingPrep(true);
+      try {
+        const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
+        if (controller.signal.aborted) return null;
+        return res;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return null;
+        if (controller.signal.aborted) return null;
+        throw err;
+      } finally {
+        if (prepAbortRef.current === controller) {
+          setGeneratingPrep(false);
+        }
       }
-    }
-  };
+    };
 
-  const handleSaveMiseEnPlaceTasks = async (tasks: PrepTaskItem[]) => {
-    if (!id || !detail || tasks.length === 0) return;
+  const handleSaveMiseEnPlaceTasks = async (payload: GeneratedMiseEnPlacePayload) => {
+    if (!id || !detail || payload.prep_tasks.length === 0) return;
     const targetRecipeId = id;
-    const updatedData: RecipeData = { ...detail.active_version.data, prep_tasks: tasks };
+    const hasStepsUpdate = Boolean(payload.steps && payload.steps.length > 0);
+    const updatedData: RecipeData = {
+      ...detail.active_version.data,
+      prep_tasks: payload.prep_tasks,
+      ...(hasStepsUpdate ? { steps: payload.steps! } : {}),
+    };
     const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
-      label: 'Mise en Place',
-      change_summary: 'Added AI-generated Mise en Place prep checklist',
+      label: 'Prep Bowls',
+      change_summary: hasStepsUpdate
+        ? 'Updated lettered Prep Bowls and step references'
+        : 'Updated lettered Prep Bowls',
       data: updatedData,
       set_as_current: true,
     });
@@ -578,25 +592,36 @@ export function RecipeDetailPage() {
       const res = await api.generateMiseEnPlace(targetRecipeId, baseVersionId, controller.signal);
       if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
       if (res.prep_tasks.length > 0) {
-        const created = await api.createVersion(targetRecipeId, {
-          parent_version_id: baseVersionId,
-          label: 'Mise en Place',
-          change_summary: 'Added AI-generated Mise en Place prep checklist',
-          data: { ...baseData, prep_tasks: res.prep_tasks },
-          set_as_current: true,
-        });
+        const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+        const created = await api.createVersion(
+          targetRecipeId,
+          {
+            parent_version_id: baseVersionId,
+            label: 'Prep Bowls',
+            change_summary: hasStepsUpdate
+              ? 'Updated lettered Prep Bowls and step references'
+              : 'Updated lettered Prep Bowls',
+            data: {
+              ...baseData,
+              prep_tasks: res.prep_tasks,
+              ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+            },
+            set_as_current: true,
+          },
+          controller.signal
+        );
         if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
         chatAbortRef.current?.abort();
         setIsStreaming(false);
         setStreamingText('');
         await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
       } else {
-        setError('Ollama did not return any prep tasks for this recipe.');
+        setError('AI did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
-        setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+        setError(err instanceof Error ? err.message : 'Failed to generate preparation tasks.');
       }
     } finally {
       if (prepAbortRef.current === controller) {
@@ -746,6 +771,18 @@ export function RecipeDetailPage() {
 
   const activeVer = detail?.active_version;
 
+  // Expose Cook CTA in the global sticky header only while a valid recipe is loaded
+  useEffect(() => {
+    if (!loading && detail && activeVer) {
+      setRecipeHeaderActions({ onStartCooking: handleOpenCookMode });
+    } else {
+      setRecipeHeaderActions(null);
+    }
+    return () => {
+      setRecipeHeaderActions(null);
+    };
+  }, [loading, detail, activeVer, handleOpenCookMode, setRecipeHeaderActions]);
+
   const nextVersionNumber = useMemo(() => {
     if (!detail || detail.versions.length === 0) return 2;
     return Math.max(...detail.versions.map((v) => v.version_number), 0) + 1;
@@ -858,7 +895,7 @@ export function RecipeDetailPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
             <ChefHat className="h-4 w-4" />
-            {miseEnPlaceEnabled ? 'Cook & Mise en Place' : 'Start Cooking (Prep as you go)'}
+            {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking (Prep as you go)'}
           </button>
 
           <button
@@ -1129,7 +1166,7 @@ export function RecipeDetailPage() {
                               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                             >
                               <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                              {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                              {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
                             </span>
                           ))}
                         </span>
@@ -1152,41 +1189,10 @@ export function RecipeDetailPage() {
               <div className="flex items-center gap-2">
                 <ListChecks className="h-5 w-5 text-[#3D6B56]" />
                 <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
-                  Mise en Place (Prep Checklist)
+                  Prepare First
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Mise en Place mode"
-                  aria-checked={miseEnPlaceEnabled}
-                  onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
-                  title={
-                    miseEnPlaceEnabled
-                      ? 'Turn off to prep as you go during safe cooking gaps'
-                      : 'Turn on to complete all prep before cooking'
-                  }
-                  className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                    miseEnPlaceEnabled
-                      ? 'border-[#3D6B56]/30 bg-white text-[#2E5443] hover:bg-[#EFF5F2]'
-                      : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:text-[#1F1B18]'
-                  }`}
-                >
-                  <span>{miseEnPlaceEnabled ? 'Mise en Place: On' : 'Prep as you go'}</span>
-                  <span
-                    aria-hidden="true"
-                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
-                      miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
-                        miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </span>
-                </button>
                 <button
                   type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
@@ -1205,7 +1211,7 @@ export function RecipeDetailPage() {
                   onClick={handleOpenCookMode}
                   className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                 >
-                  {miseEnPlaceEnabled ? 'Start Prep Mode' : 'Start Cooking'}
+                  {miseEnPlaceEnabled ? 'Prepare First' : 'Start Cooking'}
                 </button>
               </div>
             </div>
@@ -1213,7 +1219,7 @@ export function RecipeDetailPage() {
             {data.prep_tasks.length === 0 ? (
               <p className="text-xs text-[#2E5443]">
                 No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
-                <strong>Cook &amp; Mise en Place</strong> to prep from ingredient notes.
+                <strong>Prepare &amp; Cook</strong> to prepare from ingredient notes.
               </p>
             ) : prepBowlData.hasBowls ? (
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1226,11 +1232,11 @@ export function RecipeDetailPage() {
                       className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        {grp.bowlNumber != null ? (
+                        {grp.bowlLetter != null ? (
                           <span
                             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${grp.theme.checkFill}`}
                           >
-                            {grp.bowlNumber}
+                            {grp.bowlLetter}
                           </span>
                         ) : (
                           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
@@ -1282,7 +1288,13 @@ export function RecipeDetailPage() {
                     {idx + 1}
                   </span>
                   <div className="space-y-1">
-                    <p className="text-sm leading-relaxed text-[#1F1B18]">{step.text}</p>
+                    <p className="text-sm leading-relaxed text-[#1F1B18]">
+                      <StepTextWithBowls
+                        text={step.text}
+                        miseEnPlaceEnabled={miseEnPlaceEnabled}
+                        bowlByLetter={prepBowlData.bowlByLetter}
+                      />
+                    </p>
                     {step.timer_minutes != null && step.timer_minutes > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
                         <Clock className="h-3 w-3" /> {step.timer_minutes} min
