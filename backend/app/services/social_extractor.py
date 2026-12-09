@@ -298,7 +298,7 @@ async def extract_social_recipe_text(
                 if shutil.which("ffmpeg"):
                     format_args = [
                         "-f",
-                        "bestaudio/best[filesize<=26214400]/best[filesize_approx<=26214400]/worst",
+                        "bestaudio/best[filesize<=?26214400]/best[filesize_approx<=?26214400]/worst",
                         "-x",
                         "--audio-format",
                         "mp3",
@@ -327,6 +327,14 @@ async def extract_social_recipe_text(
                     )
                 elif audio_file.stat().st_size > MAX_AUDIO_BYTES:
                     transcription_error = "Downloaded audio exceeds the 25 MB limit."
+                elif (
+                    audio_backend == "gemini"
+                    and audio_file.stat().st_size > gemini_client.MAX_INLINE_AUDIO_BYTES
+                ):
+                    transcription_error = (
+                        "Downloaded audio exceeds Gemini's 14 MB inline transcription limit. "
+                        "Paste the recipe text instead or configure Whisper."
+                    )
                 elif audio_backend == "whisper":
                     try:
                         transcript = await whisper_client.transcribe_audio(

@@ -11,21 +11,54 @@ from sqlalchemy.orm import sessionmaker
 import app.config as config_module
 import app.db as db_module
 from app.main import create_app
-from app.schemas import RecipeData
+from app.schemas import PrepTaskItem, RecipeData
 from app.services import gemini_client, social_extractor
 
 
-def test_normalize_model_id_blocks_path_traversal():
+def test_normalize_model_id_and_api_key_validation():
     assert gemini_client.normalize_model_id("gemini-2.5-flash") == "gemini-2.5-flash"
     assert gemini_client.normalize_model_id("models/gemini-2.5-pro") == "gemini-2.5-pro"
 
-    for bad in ("", "   ", "../models/secret", "gemini/../../x", "gemini?key=1", "gemini flash"):
+    for bad in ("", "   ", ".", "..", "../models/secret", "gemini/../../x", "gemini?key=1", "gemini flash"):
         with pytest.raises(ValueError):
             gemini_client.normalize_model_id(bad)
 
+    assert gemini_client.validate_api_key_format("  AIzaValidKey_123-abc  ") == "AIzaValidKey_123-abc"
+    for bad_key in ("", "   ", "AIza bad", "AIza\nkey", "AIza“smartquote”"):
+        with pytest.raises(ValueError):
+            gemini_client.validate_api_key_format(bad_key)
+
+    # LLMConfig.gemini_api_key must not leak in repr()
+    cfg = config_module.LLMConfig(
+        provider="gemini",
+        ollama_base_url="http://localhost:11434",
+        ollama_model="qwen4:32b",
+        gemini_api_key="SUPER_SECRET_KEY",
+        gemini_model="gemini-2.5-flash",
+    )
+    assert "SUPER_SECRET_KEY" not in repr(cfg)
+
+
+def test_to_gemini_payload_merges_turns_and_handles_leading_assistant():
+    body = gemini_client._to_gemini_payload(
+        [
+            {"role": "system", "content": "Rule 1"},
+            {"role": "system", "content": "Rule 2"},
+            {"role": "assistant", "content": "Welcome!"},
+            {"role": "user", "content": "First"},
+            {"role": "user", "content": "Second"},
+            {"role": "assistant", "content": "Reply"},
+        ],
+        temperature=0.3,
+    )
+    assert body["systemInstruction"]["parts"][0]["text"] == "Rule 1\n\nRule 2"
+    roles = [c["role"] for c in body["contents"]]
+    assert roles == ["user", "model", "user", "model"]
+    assert [p["text"] for p in body["contents"][2]["parts"]] == ["First", "Second"]
+
 
 @pytest.mark.asyncio
-async def test_gemini_list_models_and_structured_skips_thought_parts():
+async def test_gemini_list_models_structured_thoughts_and_finish_reason_checks():
     captured_headers: list[dict[str, str]] = []
     captured_urls: list[str] = []
 
@@ -99,17 +132,51 @@ async def test_gemini_list_models_and_structured_skips_thought_parts():
         transport=transport,
     )
     assert recipe.title == "Gemini Garlic Pasta"
-    # API key MUST be sent via header, NEVER in URL query string
     for url in captured_urls:
         assert "AIzaTestSecretKey123" not in url
     assert all(h.get("x-goog-api-key") == "AIzaTestSecretKey123" for h in captured_headers)
 
+    # promptFeedback.blockReason raises GeminiError
+    blocked_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, json={"promptFeedback": {"blockReason": "SAFETY"}})
+    )
+    with pytest.raises(gemini_client.GeminiError, match="blocked the prompt"):
+        await gemini_client.chat_structured(
+            api_key="AIzaKey",
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "test"}],
+            response_model=RecipeData,
+            transport=blocked_transport,
+        )
+
+    # Non-STOP finishReason (e.g. MAX_TOKENS / SAFETY) raises GeminiError instead of JSON parse noise
+    max_tok_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": '{"title":"Cut'}]}}
+                ]
+            },
+        )
+    )
+    with pytest.raises(gemini_client.GeminiError, match="MAX_TOKENS"):
+        await gemini_client.chat_structured(
+            api_key="AIzaKey",
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "test"}],
+            response_model=RecipeData,
+            transport=max_tok_transport,
+        )
+
 
 @pytest.mark.asyncio
-async def test_gemini_chat_stream_sse_filters_thoughts_and_detects_truncation():
+async def test_gemini_chat_stream_multiline_sse_thoughts_array_error_and_truncation():
+    # Multi-line SSE data event + thought filtering + clean STOP
     sse_ok = (
         'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"internal"}]}}]}\n\n'
-        'data: {"candidates":[{"content":{"parts":[{"text":"Add "}]}}]}\n\n'
+        'data: {"candidates":[\n'
+        'data: {"content":{"parts":[{"text":"Add "}]}}]}\n\n'
         'data: {"candidates":[{"content":{"parts":[{"text":"extra garlic!"}]},"finishReason":"STOP"}]}\n\n'
     )
     ok_transport = httpx.MockTransport(
@@ -124,6 +191,19 @@ async def test_gemini_chat_stream_sse_filters_thoughts_and_detects_truncation():
     ):
         tokens.append(tok)
     assert "".join(tokens) == "Add extra garlic!"
+
+    # Google alt=sse error array unwrapping
+    arr_err_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(403, text='[{"error":{"message":"API key invalid"}}]')
+    )
+    with pytest.raises(gemini_client.GeminiError, match="API key invalid"):
+        async for _ in gemini_client.chat_stream(
+            api_key="AIzaKey",
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "Hi"}],
+            transport=arr_err_transport,
+        ):
+            pass
 
     # Truncated stream without finishReason must raise GeminiError
     sse_truncated = 'data: {"candidates":[{"content":{"parts":[{"text":"Halfway"}]}}]}\n\n'
@@ -143,8 +223,15 @@ async def test_gemini_chat_stream_sse_filters_thoughts_and_detects_truncation():
 
 
 @pytest.mark.asyncio
-async def test_gemini_native_audio_transcription_in_social_extractor(tmp_path):
-    async def fake_runner(args: list[str], _timeout: float) -> tuple[int, str, str]:
+async def test_gemini_native_audio_m4a_mime_cap_finish_reason_and_whisper_precedence(tmp_path):
+    # Verify explicit Gemini-compatible MIME mapping for .m4a (never audio/mp4a-latm)
+    m4a_file = tmp_path / "audio.m4a"
+    m4a_file.write_bytes(b"FAKE_M4A")
+    assert gemini_client._resolve_audio_mime_type(m4a_file) == "audio/mp4"
+    assert gemini_client._resolve_audio_mime_type(tmp_path / "audio.wav") == "audio/wav"
+    assert gemini_client._resolve_audio_mime_type(tmp_path / "audio.webm") == "audio/webm"
+
+    async def m4a_runner(args: list[str], _timeout: float) -> tuple[int, str, str]:
         if "--skip-download" in args:
             return (
                 0,
@@ -158,8 +245,8 @@ async def test_gemini_native_audio_transcription_in_social_extractor(tmp_path):
                 ),
                 "",
             )
-        out_path = Path(args[args.index("-o") + 1].replace("%(ext)s", "mp3"))
-        out_path.write_bytes(b"FAKE_MP3_BYTES")
+        out_path = Path(args[args.index("-o") + 1].replace("%(ext)s", "m4a"))
+        out_path.write_bytes(b"FAKE_M4A_BYTES")
         return 0, "", ""
 
     captured_inline: dict[str, object] = {}
@@ -191,16 +278,76 @@ async def test_gemini_native_audio_transcription_in_social_extractor(tmp_path):
         gemini_api_key="AIzaAudioKey",
         gemini_model="gemini-2.5-flash",
         transcribe_mode="auto",
-        run_cmd=fake_runner,
+        run_cmd=m4a_runner,
         gemini_transport=httpx.MockTransport(gemini_audio_handler),
     )
     assert res.extraction_method == "social_caption+gemini_audio"
     assert res.used_whisper is False
     assert "whisk chili oil with sesame paste" in res.text
-    assert captured_inline["mimeType"] == "audio/mpeg"
+    assert captured_inline["mimeType"] == "audio/mp4"
+
+    # Partial SAFETY-aborted transcript must raise GeminiError instead of accepting partial text
+    safety_audio_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"finishReason": "SAFETY", "content": {"parts": [{"text": "Partial"}]}}
+                ]
+            },
+        )
+    )
+    with pytest.raises(gemini_client.GeminiError, match="SAFETY"):
+        await gemini_client.transcribe_audio(
+            "AIzaAudioKey", "gemini-2.5-flash", m4a_file, transport=safety_audio_transport
+        )
+
+    # Whisper takes precedence over Gemini when both are provided
+    whisper_called = {"count": 0}
+
+    def whisper_handler(_req: httpx.Request) -> httpx.Response:
+        whisper_called["count"] += 1
+        return httpx.Response(
+            200,
+            json={"text": "Whisper transcript won."},
+            headers={"content-type": "application/json"},
+        )
+
+    res_whisper = await social_extractor.extract_social_recipe_text(
+        "https://www.instagram.com/reel/C8ramen/",
+        whisper_base_url="http://192.168.1.50:8001",
+        gemini_api_key="AIzaAudioKey",
+        transcribe_mode="auto",
+        run_cmd=m4a_runner,
+        whisper_transport=httpx.MockTransport(whisper_handler),
+        gemini_transport=httpx.MockTransport(gemini_audio_handler),
+    )
+    assert whisper_called["count"] == 1
+    assert res_whisper.extraction_method == "social_caption+whisper"
+
+    # >14 MB clip for Gemini raises ValueError (maps to HTTP 422, not 502)
+    async def oversized_runner(args: list[str], _timeout: float) -> tuple[int, str, str]:
+        if "--skip-download" in args:
+            return (
+                0,
+                json.dumps({"title": "Big", "uploader": "Chef", "duration": 60, "description": "In audio"}),
+                "",
+            )
+        out_path = Path(args[args.index("-o") + 1].replace("%(ext)s", "m4a"))
+        out_path.write_bytes(b"\x00" * (gemini_client.MAX_INLINE_AUDIO_BYTES + 1024))
+        return 0, "", ""
+
+    with pytest.raises(ValueError, match="14 MB"):
+        await social_extractor.extract_social_recipe_text(
+            "https://www.instagram.com/reel/C8big/",
+            whisper_base_url="",
+            gemini_api_key="AIzaAudioKey",
+            transcribe_mode="auto",
+            run_cmd=oversized_runner,
+        )
 
 
-def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, monkeypatch):
+def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(tmp_path, monkeypatch):
     db_file = tmp_path / "gemini_api.db"
     test_engine = db_module.make_engine(str(db_file))
     TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
@@ -211,22 +358,24 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
     monkeypatch.setattr(config_module.settings, "static_dir", "")
     monkeypatch.setattr(config_module.settings, "llm_provider", "ollama")
     monkeypatch.setattr(config_module.settings, "gemini_api_key", "AIzaEnvDefaultKey")
+    # Verify models/ prefix in GEMINI_MODEL env var is normalized for /api/health matching
+    monkeypatch.setattr(config_module.settings, "gemini_model", "models/gemini-2.5-flash")
 
     app = create_app()
     try:
         with TestClient(app) as client:
-            # GET /api/settings never returns raw API key, only boolean gemini_api_key_set
             r_get = client.get("/api/settings")
             assert r_get.status_code == 200
             data = r_get.json()
             assert data["llm_provider"] == "ollama"
+            assert data["gemini_model"] == "gemini-2.5-flash"
             assert data["gemini_api_key_set"] is True
             assert "AIzaEnvDefaultKey" not in r_get.text
 
-            # Invalid Gemini model traversal rejected
-            assert (
-                client.put("/api/settings", json={"gemini_model": "../bad-model"}).status_code == 422
-            )
+            # Invalid Gemini model traversal & non-ASCII/whitespace API keys return 422
+            assert client.put("/api/settings", json={"gemini_model": "../bad-model"}).status_code == 422
+            assert client.put("/api/settings", json={"gemini_api_key": "AIza“bad”"}).status_code == 422
+            assert client.post("/api/settings/gemini/test", json={"api_key": "AIza bad"}).status_code == 422
 
             # Switch provider to Gemini and save new key + model
             r_put = client.put(
@@ -242,10 +391,8 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
             assert r_put.json()["gemini_api_key_set"] is True
             assert "AIzaUserSavedKey" not in r_put.text
 
-            # Mock Gemini list/check/structured/stream calls for end-to-end API checks
             async def fake_list_models(api_key: str, **_kwargs):
-                assert api_key == "AIzaUserSavedKey"
-                return [{"name": "gemini-2.5-flash", "display_name": "Gemini 2.5 Flash"}]
+                return [{"name": "gemini-2.5-flash", "display_name": f"Checked {api_key[:4]}"}]
 
             async def fake_check_conn(api_key: str, **_kwargs):
                 assert api_key == "AIzaUserSavedKey"
@@ -254,11 +401,26 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
             async def fake_structured(**kwargs):
                 assert kwargs["api_key"] == "AIzaUserSavedKey"
                 assert kwargs["model"] == "gemini-2.5-flash"
-                return RecipeData(
-                    title="Lemon Orzo",
-                    ingredients=[{"item": "orzo", "amount": "1", "unit": "cup"}],
-                    steps=[{"text": "Simmer orzo with lemon zest.", "timer_minutes": 10}],
-                )
+                rm = kwargs["response_model"]
+                if rm is RecipeData:
+                    return RecipeData(
+                        title="Lemon Orzo",
+                        ingredients=[{"item": "orzo", "amount": "1", "unit": "cup"}],
+                        steps=[{"text": "Simmer orzo with lemon zest.", "timer_minutes": 10}],
+                    )
+                if "proposed_data" in rm.model_fields:
+                    return rm(
+                        change_summary="Added toasted pine nuts for crunch",
+                        proposed_data=RecipeData(
+                            title="Lemon Orzo",
+                            ingredients=[
+                                {"item": "orzo", "amount": "1", "unit": "cup"},
+                                {"item": "pine nuts", "amount": "2", "unit": "tbsp"},
+                            ],
+                            steps=[{"text": "Simmer orzo and top with toasted pine nuts.", "timer_minutes": 10}],
+                        ),
+                    )
+                return rm(prep_tasks=[PrepTaskItem(text="Zest 1 lemon and measure orzo.")])
 
             async def fake_stream(**kwargs):
                 assert kwargs["api_key"] == "AIzaUserSavedKey"
@@ -269,10 +431,13 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
             monkeypatch.setattr(gemini_client, "chat_structured", fake_structured)
             monkeypatch.setattr(gemini_client, "chat_stream", fake_stream)
 
-            # POST /api/settings/gemini/test uses stored key when omitted
+            # POST /api/settings/gemini/test works with both explicit body api_key and stored key
+            r_test_explicit = client.post("/api/settings/gemini/test", json={"api_key": "AIzaOtherKey"})
+            assert r_test_explicit.status_code == 200
+            assert r_test_explicit.json()["reachable"] is True
+
             r_test = client.post("/api/settings/gemini/test", json={})
             assert r_test.status_code == 200
-            assert r_test.json()["reachable"] is True
             assert r_test.json()["models"][0]["name"] == "gemini-2.5-flash"
 
             # GET /api/health reports active Gemini provider
@@ -282,13 +447,11 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
             assert r_health.json()["llm"]["reachable"] is True
             assert r_health.json()["llm"]["model_available"] is True
 
-            # POST /api/ingest/parse routes to Gemini
+            # Ingest parse, create recipe, stream chat, draft v2, and generate Mise en Place all route to Gemini
             r_parse = client.post("/api/ingest/parse", json={"text": "1 cup orzo, simmer 10 min"})
             assert r_parse.status_code == 200
             assert r_parse.json()["extraction_method"] == "gemini"
-            assert r_parse.json()["data"]["title"] == "Lemon Orzo"
 
-            # Save recipe and stream Chef Chat via Gemini
             created = client.post(
                 "/api/recipes",
                 json={
@@ -302,6 +465,17 @@ def test_api_gemini_settings_health_ingest_chat_and_draft_workflow(tmp_path, mon
             r_chat = client.post(f"/api/recipes/{rid}/chat", json={"message": "What topping?"})
             assert r_chat.status_code == 200
             assert "Try adding toasted pine nuts!" in r_chat.text
+
+            r_draft = client.post(
+                f"/api/recipes/{rid}/versions/draft",
+                json={"instruction": "Add pine nuts"},
+            )
+            assert r_draft.status_code == 200
+            assert "pine nuts" in r_draft.json()["change_summary"].lower()
+
+            r_prep = client.post(f"/api/recipes/{rid}/mise-en-place/generate", json={})
+            assert r_prep.status_code == 200
+            assert r_prep.json()["prep_tasks"][0]["text"] == "Zest 1 lemon and measure orzo."
 
             # Explicit empty string clears Gemini API key even with non-empty env default
             r_clear = client.put("/api/settings", json={"gemini_api_key": ""})

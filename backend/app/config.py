@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -36,7 +36,7 @@ class LLMConfig:
     provider: Literal["ollama", "gemini"]
     ollama_base_url: str
     ollama_model: str
-    gemini_api_key: str
+    gemini_api_key: str = field(repr=False)
     gemini_model: str
 
     @property
@@ -87,7 +87,10 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
     else:
         gemini_api_key = settings.gemini_api_key.strip()
 
-    gemini_model = (raw_overrides.get("gemini_model") or settings.gemini_model).strip()
+    raw_gemini_model = (raw_overrides.get("gemini_model") or settings.gemini_model).strip()
+    if raw_gemini_model.startswith("models/"):
+        raw_gemini_model = raw_gemini_model[len("models/") :]
+    gemini_model = raw_gemini_model or "gemini-2.5-flash"
 
     return LLMConfig(
         provider=provider,

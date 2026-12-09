@@ -142,10 +142,11 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
     if payload.gemini_api_key is not None:
         cleaned_key = payload.gemini_api_key.strip()
-        if cleaned_key and any(ch.isspace() or ord(ch) < 32 for ch in cleaned_key):
-            raise HTTPException(
-                status_code=422, detail="Gemini API key cannot contain whitespace or control characters."
-            )
+        if cleaned_key:
+            try:
+                cleaned_key = gemini_client.validate_api_key_format(cleaned_key)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         updates["gemini_api_key"] = cleaned_key
 
     if payload.gemini_model is not None:
@@ -214,6 +215,10 @@ async def test_gemini_connection(payload: GeminiTestRequest | None = None):
 
     if not target_key:
         raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
+    try:
+        target_key = gemini_client.validate_api_key_format(target_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
         models = await gemini_client.list_models(target_key)
