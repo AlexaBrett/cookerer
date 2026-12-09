@@ -8,6 +8,7 @@ export interface IngredientItem {
 }
 
 export type PrepBowlColor = '' | 'terracotta' | 'amber' | 'sage' | 'sky' | 'plum' | 'rose';
+export type PrepJitPlacement = '' | 'upfront' | 'during_step';
 
 export interface PrepTaskItem {
   id: string;
@@ -15,6 +16,9 @@ export interface PrepTaskItem {
   ingredient_ids: string[];
   bowl?: string;
   bowl_color?: PrepBowlColor;
+  estimated_minutes?: number | null;
+  jit_placement?: PrepJitPlacement;
+  jit_step_id?: string;
 }
 
 export interface StepItem {
@@ -73,6 +77,7 @@ export interface PrepTaskModification {
   ingredient_ids_changed?: { added: string[]; removed: string[] } | null;
   bowl_changed?: { before: string; after: string } | null;
   bowl_color_changed?: { before: string; after: string } | null;
+  schedule_changed?: { before: string; after: string } | null;
 }
 
 export interface PrepTaskDiff {

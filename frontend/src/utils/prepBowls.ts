@@ -1,4 +1,4 @@
-import type { PrepBowlColor, PrepTaskItem } from '../types/recipe';
+import type { PrepBowlColor, PrepTaskItem, StepItem } from '../types/recipe';
 
 export type ActiveBowlColor = Exclude<PrepBowlColor, ''>;
 
@@ -220,4 +220,114 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   }
 
   return { hasBowls, groups, ingredientBowls };
+}
+
+export const DEFAULT_PREP_TASK_MINUTES = 3;
+
+export function safeDuringStepBudgetMinutes(timerMinutes: number | null | undefined): number {
+  if (timerMinutes == null || timerMinutes < 5) {
+    return 0;
+  }
+  return Math.min(Math.floor(timerMinutes * 0.75), timerMinutes - 2);
+}
+
+export interface StepInlinePrepBucket {
+  stepId: string;
+  tasks: PrepTaskItem[];
+  totalMinutes: number;
+  safeBudgetMinutes: number;
+  timerMinutes: number;
+}
+
+export interface PrepAsYouGoPlan {
+  hasSchedule: boolean;
+  hasPassiveGaps: boolean;
+  upfrontTasks: PrepTaskItem[];
+  upfrontMinutes: number;
+  duringStepTasks: Map<string, StepInlinePrepBucket>;
+  bowlBadgeByTaskId: Map<string, IngredientBowlBadge>;
+}
+
+export function buildPrepAsYouGoPlan(
+  tasks: PrepTaskItem[],
+  steps: StepItem[]
+): PrepAsYouGoPlan {
+  const { hasBowls, groups } = groupPrepTasksByBowl(tasks);
+  const bowlBadgeByTaskId = new Map<string, IngredientBowlBadge>();
+  if (hasBowls) {
+    for (const grp of groups) {
+      if (!grp.name) continue;
+      for (const t of grp.tasks) {
+        if (t.bowl?.trim()) {
+          bowlBadgeByTaskId.set(t.id, {
+            name: grp.name,
+            color: grp.color,
+            theme: grp.theme,
+          });
+        }
+      }
+    }
+  }
+
+  const stepById = new Map<string, StepItem>();
+  let hasPassiveGaps = false;
+  for (const s of steps) {
+    stepById.set(s.id, s);
+    if (safeDuringStepBudgetMinutes(s.timer_minutes) > 0) {
+      hasPassiveGaps = true;
+    }
+  }
+
+  const hasSchedule = tasks.some(
+    (t) => t.jit_placement === 'upfront' || t.jit_placement === 'during_step'
+  );
+
+  const upfrontTasks: PrepTaskItem[] = [];
+  let upfrontMinutes = 0;
+  const duringStepTasks = new Map<string, StepInlinePrepBucket>();
+
+  for (const task of tasks) {
+    const taskMins =
+      task.estimated_minutes != null && task.estimated_minutes >= 1
+        ? task.estimated_minutes
+        : DEFAULT_PREP_TASK_MINUTES;
+
+    if (task.jit_placement === 'during_step' && task.jit_step_id) {
+      const targetStep = stepById.get(task.jit_step_id);
+      const budget = safeDuringStepBudgetMinutes(targetStep?.timer_minutes);
+      if (targetStep && targetStep.timer_minutes != null && budget > 0) {
+        const existing = duringStepTasks.get(targetStep.id);
+        const used = existing?.totalMinutes ?? 0;
+        if (used + taskMins <= budget) {
+          if (existing) {
+            existing.tasks.push(task);
+            existing.totalMinutes += taskMins;
+          } else {
+            duringStepTasks.set(targetStep.id, {
+              stepId: targetStep.id,
+              tasks: [task],
+              totalMinutes: taskMins,
+              safeBudgetMinutes: budget,
+              timerMinutes: targetStep.timer_minutes,
+            });
+          }
+          continue;
+        }
+      }
+    }
+
+    upfrontTasks.push(task);
+    if (task.estimated_minutes != null && task.estimated_minutes >= 1) {
+      upfrontMinutes += task.estimated_minutes;
+    }
+  }
+
+  return {
+    hasSchedule,
+    hasPassiveGaps,
+    upfrontTasks,
+    upfrontMinutes,
+    duringStepTasks,
+    bowlBadgeByTaskId,
+  };
 }

@@ -416,3 +416,129 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     md = format_recipe_markdown(after, 2, "Bowl polish")
     assert "(Bowl: Finishing Bowl, color: sage)" in md
     assert "(Bowl: Garnish, color: sage)" in md
+
+
+def test_prep_as_you_go_time_budget_guardrail_and_diffs():
+    from app.schemas import ensure_item_ids, safe_during_step_budget_minutes
+    from app.services.context_builder import format_recipe_markdown
+
+    # Safety budget never allows prep in untimed or <5 min gaps, and preserves headroom
+    assert safe_during_step_budget_minutes(None) == 0
+    assert safe_during_step_budget_minutes(4) == 0
+    assert safe_during_step_budget_minutes(5) == 3
+    assert safe_during_step_budget_minutes(10) == 7
+    assert safe_during_step_budget_minutes(20) == 15
+
+    # Coercion handles messy LLM inputs cleanly
+    p_messy = PrepTaskItem.model_validate(
+        {
+            "text": "Chop herbs",
+            "estimated_minutes": "4 mins",
+            "jit_placement": "while cooking",
+            "jit_step_id": "2",
+        }
+    )
+    assert p_messy.estimated_minutes == 4
+    assert p_messy.jit_placement == "during_step"
+    assert p_messy.jit_step_id == "2"
+
+    # 20 mins of prep MUST NOT fit in a 5-min gap; cumulative overflow demotes safely to upfront;
+    # 1-based step index refs ("2") resolve to real step IDs during initial ingest.
+    raw = RecipeData(
+        title="Braised Curry",
+        steps=[
+            StepItem(id="", text="Sweat aromatics", timer_minutes=5),
+            StepItem(id="", text="Simmer curry gently", timer_minutes=15),
+            StepItem(id="", text="Saute quickly on high heat", timer_minutes=None),
+        ],
+        prep_tasks=[
+            PrepTaskItem(
+                id="",
+                text="Peel and dice 2kg squash and carrots",
+                estimated_minutes=20,
+                jit_placement="during_step",
+                jit_step_id="1",  # 20m > 3m safe budget in 5m step -> must demote to upfront!
+            ),
+            PrepTaskItem(
+                id="",
+                text="Measure cream and garam masala",
+                estimated_minutes=4,
+                jit_placement="during_step",
+                jit_step_id="2",  # fits in 15m step (budget 11m): used 4/11
+            ),
+            PrepTaskItem(
+                id="",
+                text="Chop cilantro and slice chilies",
+                estimated_minutes=5,
+                jit_placement="during_step",
+                jit_step_id="step 2",  # fits: used 9/11
+            ),
+            PrepTaskItem(
+                id="",
+                text="Make quick cucumber raita",
+                estimated_minutes=5,
+                jit_placement="during_step",
+                jit_step_id="2",  # overflows 9 + 5 = 14 > 11 -> must demote to upfront!
+            ),
+            PrepTaskItem(
+                id="",
+                text="Toast cashews",
+                estimated_minutes=2,
+                jit_placement="during_step",
+                jit_step_id="3",  # untimed step -> must demote to upfront!
+            ),
+        ],
+    )
+    clean = ensure_item_ids(raw)
+    step2_id = clean.steps[1].id
+
+    assert clean.prep_tasks[0].jit_placement == "upfront"
+    assert clean.prep_tasks[0].jit_step_id == ""
+    assert clean.prep_tasks[1].jit_placement == "during_step"
+    assert clean.prep_tasks[1].jit_step_id == step2_id
+    assert clean.prep_tasks[2].jit_placement == "during_step"
+    assert clean.prep_tasks[2].jit_step_id == step2_id
+    assert clean.prep_tasks[3].jit_placement == "upfront"
+    assert clean.prep_tasks[3].jit_step_id == ""
+    assert clean.prep_tasks[4].jit_placement == "upfront"
+    assert clean.prep_tasks[4].jit_step_id == ""
+
+    # Markdown context includes estimated minutes and step placement
+    md = format_recipe_markdown(clean, 1, "Initial")
+    assert f"~4m; during {step2_id}" in md
+    assert "~20m; upfront" in md
+
+    # Diff detects schedule changes cleanly
+    before = RecipeData(
+        title="Pasta",
+        steps=[StepItem(id="step_1", text="Boil pasta", timer_minutes=10)],
+        prep_tasks=[
+            PrepTaskItem(
+                id="prep_1",
+                text="Grate parmesan",
+                estimated_minutes=3,
+                jit_placement="upfront",
+            )
+        ],
+    )
+    after = RecipeData(
+        title="Pasta",
+        steps=[StepItem(id="step_1", text="Boil pasta", timer_minutes=10)],
+        prep_tasks=[
+            PrepTaskItem(
+                id="prep_1",
+                text="Grate parmesan",
+                estimated_minutes=3,
+                jit_placement="during_step",
+                jit_step_id="step_1",
+            )
+        ],
+    )
+    diff = compute_recipe_diff(before, after)
+    assert diff.has_changes is True
+    assert diff.prep_tasks.modified[0].schedule_changed == {
+        "before": "Upfront (~3m)",
+        "after": "During Step 1 (~3m)",
+    }
+    diff_txt = format_diff_for_llm(diff, "v1", "v2")
+    assert "timing: Upfront (~3m) -> During Step 1 (~3m)" in diff_txt

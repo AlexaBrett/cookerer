@@ -218,9 +218,27 @@ def _diff_ingredients(
     return IngredientDiff(added=added, removed=removed, modified=modified, reordered=reordered)
 
 
+def _fmt_prep_schedule(task: PrepTaskItem, step_num_by_id: dict[str, int]) -> str:
+    if task.jit_placement == "during_step" and task.jit_step_id:
+        step_num = step_num_by_id.get(task.jit_step_id)
+        base = f"During Step {step_num}" if step_num is not None else "During step"
+    elif task.jit_placement == "upfront":
+        base = "Upfront"
+    else:
+        base = ""
+    if task.estimated_minutes is not None:
+        return f"{base} (~{task.estimated_minutes}m)" if base else f"~{task.estimated_minutes}m"
+    return base
+
+
 def _diff_prep_tasks(
-    before_list: list[PrepTaskItem], after_list: list[PrepTaskItem]
+    before_list: list[PrepTaskItem],
+    after_list: list[PrepTaskItem],
+    before_step_nums: dict[str, int] | None = None,
+    after_step_nums: dict[str, int] | None = None,
 ) -> PrepTaskDiff:
+    b_step_map = before_step_nums or {}
+    a_step_map = after_step_nums or {}
     matched_pairs, used_before, used_after = _match_by_id_pass(
         before_list, after_list, lambda p: p.id
     )
@@ -261,11 +279,24 @@ def _diff_prep_tasks(
             if b_item.bowl_color != a_item.bowl_color
             else None
         )
+        before_sched = _fmt_prep_schedule(b_item, b_step_map)
+        after_sched = _fmt_prep_schedule(a_item, a_step_map)
+        schedule_changed = (
+            {"before": before_sched, "after": after_sched}
+            if (
+                b_item.jit_placement != a_item.jit_placement
+                or b_item.jit_step_id != a_item.jit_step_id
+                or b_item.estimated_minutes != a_item.estimated_minutes
+            )
+            and before_sched != after_sched
+            else None
+        )
         if (
             b_item.text != a_item.text
             or refs_changed is not None
             or bowl_changed is not None
             or bowl_color_changed is not None
+            or schedule_changed is not None
         ):
             modified.append(
                 PrepTaskModification(
@@ -276,6 +307,7 @@ def _diff_prep_tasks(
                     ingredient_ids_changed=refs_changed,
                     bowl_changed=bowl_changed,
                     bowl_color_changed=bowl_color_changed,
+                    schedule_changed=schedule_changed,
                 )
             )
 
@@ -347,8 +379,15 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
         removed=sorted(before_tags - after_tags),
     )
 
+    before_step_nums = {s.id: idx for idx, s in enumerate(before.steps, start=1) if s.id}
+    after_step_nums = {s.id: idx for idx, s in enumerate(after.steps, start=1) if s.id}
     ingredients = _diff_ingredients(before.ingredients, after.ingredients)
-    prep_tasks = _diff_prep_tasks(before.prep_tasks, after.prep_tasks)
+    prep_tasks = _diff_prep_tasks(
+        before.prep_tasks,
+        after.prep_tasks,
+        before_step_nums=before_step_nums,
+        after_step_nums=after_step_nums,
+    )
     steps = _diff_steps(before.steps, after.steps)
 
     stats = {
@@ -447,6 +486,10 @@ def format_diff_for_llm(
         if mod.bowl_color_changed:
             extras.append(
                 f"color: {mod.bowl_color_changed.get('before') or '(auto)'} -> {mod.bowl_color_changed.get('after') or '(auto)'}"
+            )
+        if mod.schedule_changed:
+            extras.append(
+                f"timing: {mod.schedule_changed.get('before') or '(unscheduled)'} -> {mod.schedule_changed.get('after') or '(unscheduled)'}"
             )
         if mod.ingredient_ids_changed:
             extras.append(

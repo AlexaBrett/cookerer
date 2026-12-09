@@ -35,6 +35,7 @@ import type {
   RecipeDetailOut,
 } from '../types/recipe';
 import { groupPrepTasksByBowl } from '../utils/prepBowls';
+import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 function getSafeExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -81,6 +82,7 @@ export function RecipeDetailPage() {
   const [rightTab, setRightTab] = useState<'chat' | 'notes' | 'history'>('chat');
   const [showInlineDiff, setShowInlineDiff] = useState(false);
   const [showRawSource, setShowRawSource] = useState(false);
+  const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
 
   const cookStage: CookStage | null = useMemo(() => {
     const mode = new URLSearchParams(location.search).get('mode');
@@ -186,10 +188,33 @@ export function RecipeDetailPage() {
   const handleOpenCookMode = useCallback(() => {
     if (cookModeOpen || pendingCookNavKeyRef.current === location.key) return;
     pendingCookNavKeyRef.current = location.key;
-    navigate(buildModeUrl('prep'), {
-      state: { cookOrigin: 'recipe', cookDepth: 1 } satisfies CookHistoryState,
+    navigate(buildModeUrl(miseEnPlaceEnabled ? 'prep' : 'cook'), {
+      state: {
+        cookOrigin: 'recipe',
+        cookDepth: 1,
+        pushedFromPrep: false,
+      } satisfies CookHistoryState,
     });
-  }, [cookModeOpen, location.key, navigate, buildModeUrl]);
+  }, [cookModeOpen, miseEnPlaceEnabled, location.key, navigate, buildModeUrl]);
+
+  const handleToggleMiseEnPlace = useCallback(
+    (enabled: boolean) => {
+      setMiseEnPlaceEnabled(enabled);
+      if (!enabled && cookStage === 'prep') {
+        if (pendingCookNavKeyRef.current === location.key) return;
+        pendingCookNavKeyRef.current = location.key;
+        navigate(buildModeUrl('cook'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+            pushedFromPrep: false,
+          } satisfies CookHistoryState,
+        });
+      }
+    },
+    [setMiseEnPlaceEnabled, cookStage, cookHistory, location.key, navigate, buildModeUrl]
+  );
 
   const handleChangeCookStage = useCallback(
     (nextStage: CookStage) => {
@@ -685,6 +710,8 @@ export function RecipeDetailPage() {
           data={data}
           stage={cookStage}
           onStageChange={handleChangeCookStage}
+          miseEnPlaceEnabled={miseEnPlaceEnabled}
+          onToggleMiseEnPlace={handleToggleMiseEnPlace}
           generatingPrep={generatingPrep}
           onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
@@ -730,7 +757,8 @@ export function RecipeDetailPage() {
             onClick={handleOpenCookMode}
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
-            <ChefHat className="h-4 w-4" /> Cook &amp; Mise en Place
+            <ChefHat className="h-4 w-4" />
+            {miseEnPlaceEnabled ? 'Cook & Mise en Place' : 'Start Cooking (Prep as you go)'}
           </button>
 
           <button
@@ -1027,7 +1055,36 @@ export function RecipeDetailPage() {
                   Mise en Place (Prep Checklist)
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={miseEnPlaceEnabled}
+                  onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
+                  title={
+                    miseEnPlaceEnabled
+                      ? 'Turn off to prep as you go during safe cooking gaps'
+                      : 'Turn on to complete all prep before cooking'
+                  }
+                  className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    miseEnPlaceEnabled
+                      ? 'border-[#3D6B56]/30 bg-white text-[#2E5443] hover:bg-[#EFF5F2]'
+                      : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:text-[#1F1B18]'
+                  }`}
+                >
+                  <span>{miseEnPlaceEnabled ? 'Mise en Place: On' : 'Prep as you go'}</span>
+                  <span
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+                      miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
+                        miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
@@ -1046,7 +1103,7 @@ export function RecipeDetailPage() {
                   onClick={handleOpenCookMode}
                   className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                 >
-                  Start Prep Mode
+                  {miseEnPlaceEnabled ? 'Start Prep Mode' : 'Start Cooking'}
                 </button>
               </div>
             </div>

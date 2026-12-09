@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
-import { groupPrepTasksByBowl } from '../utils/prepBowls';
+import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
 
 export type CookStage = 'prep' | 'cook';
 
@@ -26,6 +26,8 @@ interface CookModeViewProps {
   data: RecipeData;
   stage: CookStage;
   onStageChange: (nextStage: CookStage) => void;
+  miseEnPlaceEnabled: boolean;
+  onToggleMiseEnPlace: (enabled: boolean) => void;
   generatingPrep?: boolean;
   onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
   onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
@@ -57,6 +59,8 @@ export function CookModeView({
   data,
   stage,
   onStageChange,
+  miseEnPlaceEnabled,
+  onToggleMiseEnPlace,
   generatingPrep = false,
   onGenerateMiseEnPlace,
   onSaveMiseEnPlace,
@@ -71,6 +75,7 @@ export function CookModeView({
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
+  const [upfrontCollapsed, setUpfrontCollapsed] = useState(false);
 
   // Screen Wake Lock
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -166,7 +171,7 @@ export function CookModeView({
   };
 
   const handleBack = () => {
-    if (stage === 'cook') {
+    if (miseEnPlaceEnabled && stage === 'cook') {
       onStageChange('prep');
     } else {
       requestClose();
@@ -365,6 +370,12 @@ export function CookModeView({
     ingredientBowls,
   } = useMemo(() => groupPrepTasksByBowl(effectivePrepTasks), [effectivePrepTasks]);
 
+  const prepAsYouGoPlan = useMemo(
+    () => buildPrepAsYouGoPlan(effectivePrepTasks, data.steps),
+    [effectivePrepTasks, data.steps]
+  );
+  const doneUpfrontCount = prepAsYouGoPlan.upfrontTasks.filter((t) => checkedPrep[t.id]).length;
+
   const toggleBowlTasks = (taskIds: string[], checked: boolean) => {
     setCheckedPrep((prev) => {
       const next = { ...prev };
@@ -478,8 +489,12 @@ export function CookModeView({
           <button
             type="button"
             onClick={handleBack}
-            aria-label={stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'}
-            title={stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'}
+            aria-label={
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+            }
+            title={
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+            }
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD2] bg-white text-[#1F1B18] transition hover:bg-[#F2ECE3]"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -518,38 +533,80 @@ export function CookModeView({
           </div>
         </div>
 
-        {/* Two-Stage Mode Switcher */}
-        <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
-          <button
-            type="button"
-            aria-pressed={stage === 'prep'}
-            onClick={() => onStageChange('prep')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-              stage === 'prep'
-                ? 'bg-[#3D6B56] text-white shadow-sm'
-                : 'text-[#6B6056] hover:text-[#1F1B18]'
-            }`}
-          >
-            <ListChecks className="h-4 w-4" />
-            1. Mise en Place
-            <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-              {donePrepChecklist}/{totalPrepChecklist}
+        {/* Two-Stage Mode Switcher + Mise en Place Toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          {miseEnPlaceEnabled ? (
+            <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+              <button
+                type="button"
+                aria-pressed={stage === 'prep'}
+                onClick={() => onStageChange('prep')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                  stage === 'prep'
+                    ? 'bg-[#3D6B56] text-white shadow-sm'
+                    : 'text-[#6B6056] hover:text-[#1F1B18]'
+                }`}
+              >
+                <ListChecks className="h-4 w-4" />
+                1. Mise en Place
+                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+                  {donePrepChecklist}/{totalPrepChecklist}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={stage === 'cook'}
+                onClick={() => onStageChange('cook')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                  stage === 'cook'
+                    ? 'bg-[#C8553D] text-white shadow-sm'
+                    : 'text-[#6B6056] hover:text-[#1F1B18]'
+                }`}
+              >
+                <Flame className="h-4 w-4" />
+                2. Cook
+                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+                  {doneStepsCount}/{data.steps.length}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
+              <Flame className="h-3.5 w-3.5" />
+              Prep as You Go
+              <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
+                {doneStepsCount}/{data.steps.length}
+              </span>
             </span>
-          </button>
+          )}
+
           <button
             type="button"
-            aria-pressed={stage === 'cook'}
-            onClick={() => onStageChange('cook')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-              stage === 'cook'
-                ? 'bg-[#C8553D] text-white shadow-sm'
-                : 'text-[#6B6056] hover:text-[#1F1B18]'
+            role="switch"
+            aria-checked={miseEnPlaceEnabled}
+            onClick={() => onToggleMiseEnPlace(!miseEnPlaceEnabled)}
+            title={
+              miseEnPlaceEnabled
+                ? 'Switch to Prep-as-You-Go mode (prep inline during safe cooking gaps)'
+                : 'Switch back to Mise en Place mode (prep everything before cooking)'
+            }
+            className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+              miseEnPlaceEnabled
+                ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
+                : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
             }`}
           >
-            <Flame className="h-4 w-4" />
-            2. Cook
-            <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-              {doneStepsCount}/{data.steps.length}
+            <span>Mise en Place</span>
+            <span
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+                miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
+                  miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
             </span>
           </button>
         </div>
@@ -896,11 +953,168 @@ export function CookModeView({
               </div>
             )}
 
+            {prepError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                {prepError}
+              </div>
+            )}
+
+            {!miseEnPlaceEnabled && (effectivePrepTasks.length > 0 || onGenerateMiseEnPlace) && (
+              <section className="space-y-3 rounded-2xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-4 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ListChecks className="h-4 w-4 text-[#3D6B56]" />
+                    <h4 className="font-display text-base font-semibold text-[#1F1B18]">
+                      Before You Start
+                    </h4>
+                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2E5443]">
+                      {doneUpfrontCount}/{prepAsYouGoPlan.upfrontTasks.length}
+                    </span>
+                    {prepAsYouGoPlan.upfrontMinutes > 0 && (
+                      <span className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[11px] text-[#2E5443]">
+                        ~{prepAsYouGoPlan.upfrontMinutes}m upfront
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {prepUnsaved && onSaveMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleSavePrep}
+                        disabled={savingPrep}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingPrep ? 'Saving...' : 'Save to recipe'}
+                      </button>
+                    )}
+                    {onGenerateMiseEnPlace && (
+                      <button
+                        type="button"
+                        onClick={handleGeneratePrep}
+                        disabled={generatingPrep}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {generatingPrep
+                          ? 'Planning...'
+                          : prepAsYouGoPlan.hasSchedule
+                          ? 'Re-plan with AI'
+                          : 'Plan Prep-as-You-Go with AI'}
+                      </button>
+                    )}
+                    {prepAsYouGoPlan.upfrontTasks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setUpfrontCollapsed((v) => !v)}
+                        className="rounded-lg px-2 py-1 text-xs font-medium text-[#2E5443] hover:bg-white/70"
+                      >
+                        {upfrontCollapsed ? 'Show' : 'Hide'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {prepAsYouGoPlan.hasSchedule &&
+                  !prepAsYouGoPlan.hasPassiveGaps &&
+                  prepAsYouGoPlan.upfrontTasks.length > 0 && (
+                    <p className="text-xs text-[#2E5443]">
+                      Fast active cook — no safe idle timer gaps, so all prep stays upfront.
+                    </p>
+                  )}
+
+                {!prepAsYouGoPlan.hasSchedule &&
+                  effectivePrepTasks.length > 0 &&
+                  prepAsYouGoPlan.hasPassiveGaps &&
+                  onGenerateMiseEnPlace && (
+                    <p className="text-xs text-[#2E5443]">
+                      Click <strong>Plan Prep-as-You-Go with AI</strong> to move lighter prep into
+                      safe simmering or roasting gaps automatically.
+                    </p>
+                  )}
+
+                {!upfrontCollapsed &&
+                  (prepAsYouGoPlan.upfrontTasks.length === 0 ? (
+                    <p className="text-xs text-[#2E5443]">
+                      {prepAsYouGoPlan.duringStepTasks.size > 0
+                        ? 'No heavy upfront prep needed — your prep is tucked safely into cooking gaps below.'
+                        : 'No prep tasks listed. Check Quick Peek Ingredients or plan with AI.'}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {prepAsYouGoPlan.upfrontTasks.map((task) => {
+                        const done = !!checkedPrep[task.id];
+                        const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                        return (
+                          <li key={task.id}>
+                            <button
+                              type="button"
+                              aria-pressed={done}
+                              onClick={() =>
+                                setCheckedPrep((prev) => ({
+                                  ...prev,
+                                  [task.id]: !prev[task.id],
+                                }))
+                              }
+                              className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition ${
+                                done
+                                  ? 'border-[#3D6B56]/25 bg-white/60 text-[#6B6056]'
+                                  : 'border-white bg-white text-[#1F1B18] hover:border-[#3D6B56]/40'
+                              }`}
+                            >
+                              <span
+                                className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  done
+                                    ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
+                                    : 'border-[#C8BEB0] bg-white'
+                                }`}
+                              >
+                                {done && <Check className="h-3 w-3" />}
+                              </span>
+                              <span className="min-w-0 flex-1 space-y-1">
+                                <span className={`block leading-snug ${done ? 'line-through' : ''}`}>
+                                  {task.text}
+                                </span>
+                                {(bowlBadge || task.estimated_minutes != null) && (
+                                  <span className="flex flex-wrap items-center gap-1.5">
+                                    {bowlBadge && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${bowlBadge.theme.pill}`}
+                                      >
+                                        <span
+                                          className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
+                                        />
+                                        {bowlBadge.name}
+                                      </span>
+                                    )}
+                                    {task.estimated_minutes != null && (
+                                      <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                        ~{task.estimated_minutes}m
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ))}
+              </section>
+            )}
+
             <ol className="space-y-4">
               {data.steps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
                 const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
+                const inlinePrep = !miseEnPlaceEnabled
+                  ? prepAsYouGoPlan.duringStepTasks.get(step.id)
+                  : undefined;
+                const doneInlinePrep = inlinePrep
+                  ? inlinePrep.tasks.filter((t) => checkedPrep[t.id]).length
+                  : 0;
                 return (
                   <li
                     key={step.id}
@@ -977,6 +1191,88 @@ export function CookModeView({
                             >
                               <RotateCcw className="h-4 w-4" />
                             </button>
+                          </div>
+                        )}
+
+                        {inlinePrep && inlinePrep.tasks.length > 0 && (
+                          <div className="space-y-2 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/75 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E5443]">
+                                <Clock className="h-3.5 w-3.5" />
+                                While this runs — prep next
+                              </span>
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#2E5443]">
+                                <span className="rounded-full bg-white/80 px-2 py-0.5">
+                                  ~{inlinePrep.totalMinutes}m prep / {inlinePrep.timerMinutes}m gap
+                                </span>
+                                <span className="rounded-full bg-white px-2 py-0.5 font-semibold">
+                                  {doneInlinePrep}/{inlinePrep.tasks.length}
+                                </span>
+                              </div>
+                            </div>
+                            <ul className="space-y-1.5">
+                              {inlinePrep.tasks.map((task) => {
+                                const taskDone = !!checkedPrep[task.id];
+                                const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                                return (
+                                  <li key={task.id}>
+                                    <button
+                                      type="button"
+                                      aria-pressed={taskDone}
+                                      onClick={() =>
+                                        setCheckedPrep((prev) => ({
+                                          ...prev,
+                                          [task.id]: !prev[task.id],
+                                        }))
+                                      }
+                                      className={`flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition ${
+                                        taskDone
+                                          ? 'border-[#3D6B56]/25 bg-white/60 text-[#6B6056]'
+                                          : 'border-white bg-white text-[#1F1B18] hover:border-[#3D6B56]/40'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                          taskDone
+                                            ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
+                                            : 'border-[#C8BEB0] bg-white'
+                                        }`}
+                                      >
+                                        {taskDone && <Check className="h-3 w-3" />}
+                                      </span>
+                                      <span className="min-w-0 flex-1 space-y-1">
+                                        <span
+                                          className={`block leading-snug ${
+                                            taskDone ? 'line-through' : ''
+                                          }`}
+                                        >
+                                          {task.text}
+                                        </span>
+                                        {(bowlBadge || task.estimated_minutes != null) && (
+                                          <span className="flex flex-wrap items-center gap-1.5">
+                                            {bowlBadge && (
+                                              <span
+                                                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${bowlBadge.theme.pill}`}
+                                              >
+                                                <span
+                                                  className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
+                                                />
+                                                {bowlBadge.name}
+                                              </span>
+                                            )}
+                                            {task.estimated_minutes != null && (
+                                              <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                                ~{task.estimated_minutes}m
+                                              </span>
+                                            )}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
                           </div>
                         )}
                       </div>

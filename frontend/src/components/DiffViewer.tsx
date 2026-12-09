@@ -280,6 +280,18 @@ export function DiffViewer({
                       </span>
                     </div>
                   )}
+                  {mod.schedule_changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+                      <span>Prep timing:</span>
+                      <span className="text-rose-700 line-through">
+                        {mod.schedule_changed.before || 'Unscheduled'}
+                      </span>
+                      <ArrowRight className="h-2.5 w-2.5 text-[#6B6056]" />
+                      <span className="font-semibold text-emerald-800">
+                        {mod.schedule_changed.after || 'Unscheduled'}
+                      </span>
+                    </div>
+                  )}
                   {mod.ingredient_ids_changed && (
                     <div className="mt-1 text-[11px] text-amber-900">
                       Linked ingredients updated
