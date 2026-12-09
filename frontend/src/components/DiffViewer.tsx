@@ -71,7 +71,11 @@ export function DiffViewer({
     (diff.stats.steps_added ?? 0) +
     (diff.stats.steps_removed ?? 0) +
     (diff.stats.steps_modified ?? 0) +
-    (diff.stats.steps_reordered ?? 0);
+    (diff.stats.steps_reordered ?? 0) +
+    (diff.stats.cookbook_steps_added ?? 0) +
+    (diff.stats.cookbook_steps_removed ?? 0) +
+    (diff.stats.cookbook_steps_modified ?? 0) +
+    (diff.stats.cookbook_steps_reordered ?? 0);
 
   return (
     <div className="space-y-4">
@@ -414,6 +418,64 @@ export function DiffViewer({
           </ul>
         </div>
       )}
+
+      {/* Cookbook Prose Steps */}
+      {diff.cookbook_steps &&
+        (diff.cookbook_steps.added.length > 0 ||
+          diff.cookbook_steps.removed.length > 0 ||
+          diff.cookbook_steps.modified.length > 0 ||
+          diff.cookbook_steps.reordered) && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+                Cookbook Method
+              </h4>
+              {diff.cookbook_steps.reordered && (
+                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                  Order changed
+                </span>
+              )}
+            </div>
+            <ul className={`space-y-2 ${compact ? 'text-xs' : 'text-sm'}`}>
+              {diff.cookbook_steps.modified.map((mod) => (
+                <li
+                  key={mod.id}
+                  className="rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2 text-[#1F1B18]"
+                >
+                  <div className="mb-1 flex items-center gap-2 text-xs font-medium text-amber-900">
+                    <span>Step {mod.after_index + 1}</span>
+                    {mod.timer_changed && (
+                      <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-white px-1.5 py-0.5 font-mono">
+                        <Clock className="h-3 w-3" />
+                        {mod.timer_changed.before != null ? `${mod.timer_changed.before}m` : 'none'}{' '}
+                        → {mod.timer_changed.after != null ? `${mod.timer_changed.after}m` : 'none'}
+                      </span>
+                    )}
+                  </div>
+                  <TokenLine tokens={mod.tokens} />
+                </li>
+              ))}
+              {diff.cookbook_steps.added.map((s) => (
+                <li
+                  key={s.id || s.text}
+                  className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-emerald-950"
+                >
+                  <Plus className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                  <span>{s.text}</span>
+                </li>
+              ))}
+              {diff.cookbook_steps.removed.map((s) => (
+                <li
+                  key={s.id || s.text}
+                  className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-rose-900 line-through"
+                >
+                  <Minus className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+                  <span>{s.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
     </div>
   );
 }

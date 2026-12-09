@@ -573,6 +573,10 @@ def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
                     bowl="Garlic",
                     bowl_color="sky",
                     ingredient_ids=[valid_ing_id],
+                    estimated_minutes=2,
+                    jit_placement="during_step",
+                    # Bowl A is annotated on orig_steps[0]; scheduling during orig_steps[0] must demote to upfront
+                    jit_step_id=orig_steps[0]["id"],
                 )
             ],
             steps=[
@@ -598,6 +602,8 @@ def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
     assert body2["steps"][0]["timer_minutes"] == orig_steps[0]["timer_minutes"]
     assert "(Bowl A)" in body2["steps"][0]["text"]
     assert "(Bowl Z)" not in body2["steps"][0]["text"]
+    assert body2["prep_tasks"][0]["jit_placement"] == "upfront"
+    assert body2["prep_tasks"][0]["jit_step_id"] == ""
 
 
 def test_delete_version_reparents_recomputes_diff_and_updates_active(client: TestClient):

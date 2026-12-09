@@ -129,8 +129,8 @@ function Layout({ children }: { children: React.ReactNode }) {
                 onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
                 title={
                   miseEnPlaceEnabled
-                    ? 'Mise en Place On — prep bowls first & (Bowl A) tags in steps. Click to switch to Prep as You Go.'
-                    : 'Prep as You Go — skip straight to steps with inline prep windows. Click to enable Mise en Place.'
+                    ? 'Mise en Place On — prep bowls first & (Bowl A) tags in steps. Click to switch to Cookbook mode.'
+                    : 'Cookbook mode — flowing cookbook-style steps without bowl tags. Click to enable Mise en Place.'
                 }
                 className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
                   miseEnPlaceEnabled

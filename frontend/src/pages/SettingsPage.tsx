@@ -150,12 +150,60 @@ export function SettingsPage() {
           const baseVer = detail.active_version;
           const baseData = baseVer.data;
 
-          const alreadyHasBowlsAndRefs =
+          const hasBowlsAndRefs =
             baseData.prep_tasks.some((t) => Boolean(t.bowl?.trim())) &&
             (baseData.steps.length === 0 || hasStepBowlRefs(baseData.steps));
+          const hasCookbook = Boolean(baseData.cookbook_steps && baseData.cookbook_steps.length > 0);
+          const alreadyUpToDate = hasBowlsAndRefs && hasCookbook && !baseData.mode_sync_stale;
 
-          if (!backfillIncludeUpdated && alreadyHasBowlsAndRefs) {
+          if (!backfillIncludeUpdated && alreadyUpToDate) {
             skipped += 1;
+            continue;
+          }
+
+          // Respect stale direction so batch updates never clobber fresh edits from the authoritative mode
+          if (baseData.mode_sync_stale === 'mise_en_place' && hasCookbook) {
+            const synced = await api.syncModes(
+              { data: baseData, source_mode: 'cookbook' },
+              controller.signal
+            );
+            if (controller.signal.aborted || !mountedRef.current || backfillAbortRef.current !== controller) {
+              break;
+            }
+            await api.createVersion(
+              item.id,
+              {
+                parent_version_id: baseVer.id,
+                label: 'Synced Prep Bowls',
+                change_summary: 'Synced Prep Bowls & steps to match Cookbook prose',
+                data: synced.data,
+                set_as_current: true,
+              },
+              controller.signal
+            );
+            updated += 1;
+            continue;
+          }
+          if (baseData.mode_sync_stale === 'cookbook' && hasBowlsAndRefs) {
+            const synced = await api.syncModes(
+              { data: baseData, source_mode: 'mise_en_place' },
+              controller.signal
+            );
+            if (controller.signal.aborted || !mountedRef.current || backfillAbortRef.current !== controller) {
+              break;
+            }
+            await api.createVersion(
+              item.id,
+              {
+                parent_version_id: baseVer.id,
+                label: 'Synced Cookbook',
+                change_summary: 'Synced Cookbook prose to match Prep Bowls & steps',
+                data: synced.data,
+                set_as_current: true,
+              },
+              controller.signal
+            );
+            updated += 1;
             continue;
           }
 
@@ -164,20 +212,25 @@ export function SettingsPage() {
             break;
           }
 
-          if (res.prep_tasks.length > 0) {
+          if (res.prep_tasks.length > 0 || (res.cookbook_steps && res.cookbook_steps.length > 0)) {
             const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+            const hasCookbookUpdate = Boolean(res.cookbook_steps && res.cookbook_steps.length > 0);
             await api.createVersion(
               item.id,
               {
                 parent_version_id: baseVer.id,
-                label: 'Prep Bowls',
-                change_summary: hasStepsUpdate
+                label: 'Prep Bowls & Cookbook',
+                change_summary: hasCookbookUpdate
+                  ? 'Updated lettered Prep Bowls, step references, and Cookbook prose method'
+                  : hasStepsUpdate
                   ? 'Updated lettered Prep Bowls and step references'
                   : 'Updated lettered Prep Bowls',
                 data: {
                   ...baseData,
-                  prep_tasks: res.prep_tasks,
+                  prep_tasks: res.prep_tasks.length > 0 ? res.prep_tasks : baseData.prep_tasks,
                   ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+                  ...(hasCookbookUpdate ? { cookbook_steps: res.cookbook_steps! } : {}),
+                  mode_sync_stale: '',
                 },
                 set_as_current: true,
               },
@@ -953,8 +1006,8 @@ export function SettingsPage() {
                 Cooking Workflow
               </h2>
               <p className="text-xs text-[#6B6056]">
-                Choose whether Cook Mode starts with a dedicated Prepare First screen or skips
-                straight to steps with safe prep-as-you-go windows.
+                Choose whether recipes open in Prepare First mode (lettered prep bowls) or Cookbook
+                mode (flowing cookbook-style steps).
               </p>
             </div>
           </div>
@@ -990,7 +1043,7 @@ export function SettingsPage() {
         <p className="text-xs text-[#6B6056]">
           {miseEnPlaceEnabled
             ? 'Prepare First is active: Cook Mode opens on your color-coded lettered prep bowls (Bowl A, Bowl B…) first, recipe steps highlight matching (Bowl A) tags, and Back from Cook returns to Prepare before returning to the recipe.'
-            : 'Prep as You Go is active: Cook Mode opens straight to the cooking steps (hiding bowl letters), keeping essential or long prep upfront and tucking shorter prep safely into passive simmering/roasting timers.'}
+            : 'Cookbook mode is active: recipes render as flowing numbered cookbook-style steps (hiding bowl letters and prep cards), with marinades and prep woven naturally in order.'}
         </p>
 
         {/* Batch Upgrade Existing Recipes */}
@@ -998,12 +1051,12 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-[#1F1B18]">
-                Update Existing Recipes with Lettered Prep Bowls &amp; Step Refs
+                Update Existing Recipes with Prep Bowls &amp; Cookbook Prose
               </p>
               <p className="text-[11px] text-[#6B6056]">
-                Runs your active AI provider over saved recipes to organize 1-bowl-per-card prep
-                and add inline <code className="font-mono">(Bowl A)</code> references in steps
-                (saved as a new version so nothing is lost).
+                Runs your active AI provider over saved recipes to organize 1-bowl-per-card prep,
+                add inline <code className="font-mono">(Bowl A)</code> references, and generate
+                parity-verified Cookbook prose steps (saved as a new version so nothing is lost).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1036,7 +1089,7 @@ export function SettingsPage() {
               onChange={(e) => setBackfillIncludeUpdated(e.target.checked)}
               className="rounded border-[#C8BEB0] accent-[#3D6B56]"
             />
-            Also re-generate recipes that already have lettered bowls &amp; step references
+            Also re-generate recipes that already have Prep Bowls &amp; Cookbook prose
           </label>
 
           {backfillState && (

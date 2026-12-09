@@ -15,7 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
-import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import {
+  buildPrepAsYouGoPlan,
+  formatPrepMinutes,
+  groupPrepTasksByBowl,
+  isAdvancePrepTask,
+} from '../utils/prepBowls';
 import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
@@ -23,6 +28,7 @@ export type CookStage = 'prep' | 'cook';
 export interface GeneratedMiseEnPlacePayload {
   prep_tasks: PrepTaskItem[];
   steps?: StepItem[] | null;
+  cookbook_steps?: StepItem[] | null;
 }
 
 interface CookModeViewProps {
@@ -73,6 +79,9 @@ export function CookModeView({
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
+  const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(
+    data.cookbook_steps ?? []
+  );
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
@@ -144,25 +153,26 @@ export function CookModeView({
   // Step Timers using wall-clock endsAt timestamps (accurate even when backgrounded)
   const [timers, setTimers] = useState<Record<string, TimerState>>(() => {
     const init: Record<string, TimerState> = {};
-    data.steps.forEach((s) => {
+    for (const s of [...data.steps, ...(data.cookbook_steps ?? [])]) {
       if (s.timer_minutes && s.timer_minutes > 0) {
         init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
       }
-    });
+    }
     return init;
   });
 
   useEffect(() => {
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
+    setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
-  }, [data.prep_tasks, data.steps]);
+  }, [data.prep_tasks, data.steps, data.cookbook_steps]);
 
   useEffect(() => {
     setTimers((prev) => {
       let changed = false;
       const next = { ...prev };
-      for (const s of localSteps) {
+      for (const s of [...localSteps, ...localCookbookSteps]) {
         if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
           next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
           changed = true;
@@ -170,7 +180,7 @@ export function CookModeView({
       }
       return changed ? next : prev;
     });
-  }, [localSteps]);
+  }, [localSteps, localCookbookSteps]);
 
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
@@ -426,7 +436,9 @@ export function CookModeView({
   const prepPercent =
     totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
-  const doneStepsCount = localSteps.filter((s) => checkedSteps[s.id]).length;
+  const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
+  const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
+  const doneStepsCount = activeSteps.filter((s) => checkedSteps[s.id]).length;
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
@@ -464,9 +476,17 @@ export function CookModeView({
     try {
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return;
-      if (generated.prep_tasks.length > 0) {
-        setLocalPrepTasks(generated.prep_tasks);
+      if (
+        generated.prep_tasks.length > 0 ||
+        (generated.cookbook_steps && generated.cookbook_steps.length > 0)
+      ) {
+        if (generated.prep_tasks.length > 0) {
+          setLocalPrepTasks(generated.prep_tasks);
+        }
         setLocalSteps(generated.steps && generated.steps.length > 0 ? generated.steps : data.steps);
+        if (generated.cookbook_steps && generated.cookbook_steps.length > 0) {
+          setLocalCookbookSteps(generated.cookbook_steps);
+        }
         setPrepUnsaved(true);
       } else {
         setPrepError('AI did not return any prep tasks for this recipe.');
@@ -477,13 +497,17 @@ export function CookModeView({
   };
 
   const handleSavePrep = async () => {
-    if (!onSaveMiseEnPlace || localPrepTasks.length === 0) return;
+    if (!onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
     setSavingPrep(true);
     setPrepError(null);
     try {
       await onSaveMiseEnPlace({
         prep_tasks: localPrepTasks,
         steps: localSteps !== data.steps ? localSteps : null,
+        cookbook_steps:
+          localCookbookSteps.length > 0 && localCookbookSteps !== data.cookbook_steps
+            ? localCookbookSteps
+            : null,
       });
       setPrepUnsaved(false);
     } catch (err) {
@@ -595,9 +619,9 @@ export function CookModeView({
         ) : (
           <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
             <Flame className="h-3.5 w-3.5" />
-            Prep as You Go
+            {useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'}
             <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
-              {doneStepsCount}/{localSteps.length}
+              {doneStepsCount}/{activeSteps.length}
             </span>
           </span>
         )}
@@ -612,8 +636,8 @@ export function CookModeView({
             onClick={() => onToggleMiseEnPlace(!miseEnPlaceEnabled)}
             title={
               miseEnPlaceEnabled
-                ? 'Switch to Prep-as-You-Go mode (prep inline during safe cooking gaps)'
-                : 'Switch back to Mise en Place mode (prep everything before cooking)'
+                ? 'Switch to Cookbook Mode (flowing cookbook-style steps without prep bowls)'
+                : 'Switch back to Mise en Place mode (prep everything in bowls before cooking)'
             }
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               miseEnPlaceEnabled
@@ -915,9 +939,7 @@ export function CookModeView({
                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                                       >
                                         <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                                        {miseEnPlaceEnabled && b.bowlLetter != null
-                              ? `${b.bowlLetter} · ${b.name}`
-                              : b.name}
+                                        {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
                                       </span>
                                     ))}
                                   </span>
@@ -970,17 +992,16 @@ export function CookModeView({
                           <span className="font-semibold">{qty}</span> {ing.item}
                           {ing.notes ? <span className="text-[#6B6056]"> ({ing.notes})</span> : null}
                         </span>
-                        {bowls.map((b) => (
-                          <span
-                            key={b.key}
-                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                            {miseEnPlaceEnabled && b.bowlLetter != null
-                              ? `${b.bowlLetter} · ${b.name}`
-                              : b.name}
-                          </span>
-                        ))}
+                        {miseEnPlaceEnabled &&
+                          bowls.map((b) => (
+                            <span
+                              key={b.key}
+                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                              {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
+                            </span>
+                          ))}
                       </li>
                     );
                   })}
@@ -994,7 +1015,31 @@ export function CookModeView({
               </div>
             )}
 
-            {!miseEnPlaceEnabled && (effectivePrepTasks.length > 0 || onGenerateMiseEnPlace) && (
+            {useCookbookProse && prepUnsaved && onSaveMiseEnPlace && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2] px-4 py-2.5 text-xs text-[#2E5443]">
+                <span>Generated verified Cookbook prose and Prep Bowls.</span>
+                <button
+                  type="button"
+                  onClick={handleSavePrep}
+                  disabled={savingPrep}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443] disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingPrep ? 'Saving...' : 'Save to recipe'}
+                </button>
+              </div>
+            )}
+
+            {useCookbookProse && data.mode_sync_stale === 'cookbook' && !prepUnsaved && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+                This recipe was edited in Prepare mode — exit Cook Mode and click{' '}
+                <strong>Sync with AI</strong> on the recipe page to refresh Cookbook steps.
+              </div>
+            )}
+
+            {!miseEnPlaceEnabled &&
+              !useCookbookProse &&
+              (effectivePrepTasks.length > 0 || onGenerateMiseEnPlace) && (
               <section className="space-y-3 rounded-2xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-4 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1007,7 +1052,7 @@ export function CookModeView({
                     </span>
                     {prepAsYouGoPlan.upfrontMinutes > 0 && (
                       <span className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[11px] text-[#2E5443]">
-                        ~{prepAsYouGoPlan.upfrontMinutes}m upfront
+                        ~{formatPrepMinutes(prepAsYouGoPlan.upfrontMinutes)} upfront
                       </span>
                     )}
                   </div>
@@ -1077,6 +1122,8 @@ export function CookModeView({
                       {prepAsYouGoPlan.upfrontTasks.map((task) => {
                         const done = !!checkedPrep[task.id];
                         const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                        const isAdvance = isAdvancePrepTask(task);
+                        const formattedDuration = formatPrepMinutes(task.estimated_minutes);
                         return (
                           <li key={task.id}>
                             <button
@@ -1107,7 +1154,7 @@ export function CookModeView({
                                 <span className={`block leading-snug ${done ? 'line-through' : ''}`}>
                                   {task.text}
                                 </span>
-                                {(bowlBadge || task.estimated_minutes != null) && (
+                                {(bowlBadge || isAdvance || formattedDuration) && (
                                   <span className="flex flex-wrap items-center gap-1.5">
                                     {bowlBadge && (
                                       <span
@@ -1116,14 +1163,17 @@ export function CookModeView({
                                         <span
                                           className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                         />
-                                        {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
-                                          ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
-                                          : bowlBadge.name}
+                                        {bowlBadge.name}
                                       </span>
                                     )}
-                                    {task.estimated_minutes != null && (
+                                    {isAdvance && (
+                                      <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                        Ahead
+                                      </span>
+                                    )}
+                                    {formattedDuration && (
                                       <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                        ~{task.estimated_minutes}m
+                                        ~{formattedDuration}
                                       </span>
                                     )}
                                   </span>
@@ -1139,13 +1189,14 @@ export function CookModeView({
             )}
 
             <ol className="space-y-4">
-              {localSteps.map((step, idx) => {
+              {activeSteps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
                 const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
-                const inlinePrep = !miseEnPlaceEnabled
-                  ? prepAsYouGoPlan.duringStepTasks.get(step.id)
-                  : undefined;
+                const inlinePrep =
+                  !miseEnPlaceEnabled && !useCookbookProse
+                    ? prepAsYouGoPlan.duringStepTasks.get(step.id)
+                    : undefined;
                 const doneInlinePrep = inlinePrep
                   ? inlinePrep.tasks.filter((t) => checkedPrep[t.id]).length
                   : 0;
@@ -1241,7 +1292,8 @@ export function CookModeView({
                               </span>
                               <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#2E5443]">
                                 <span className="rounded-full bg-white/80 px-2 py-0.5">
-                                  ~{inlinePrep.totalMinutes}m prep / {inlinePrep.timerMinutes}m gap
+                                  ~{formatPrepMinutes(inlinePrep.totalMinutes)} prep /{' '}
+                                  {formatPrepMinutes(inlinePrep.timerMinutes)} gap
                                 </span>
                                 <span className="rounded-full bg-white px-2 py-0.5 font-semibold">
                                   {doneInlinePrep}/{inlinePrep.tasks.length}
@@ -1252,6 +1304,7 @@ export function CookModeView({
                               {inlinePrep.tasks.map((task) => {
                                 const taskDone = !!checkedPrep[task.id];
                                 const bowlBadge = prepAsYouGoPlan.bowlBadgeByTaskId.get(task.id);
+                                const formattedDuration = formatPrepMinutes(task.estimated_minutes);
                                 return (
                                   <li key={task.id}>
                                     <button
@@ -1286,7 +1339,7 @@ export function CookModeView({
                                         >
                                           {task.text}
                                         </span>
-                                        {(bowlBadge || task.estimated_minutes != null) && (
+                                        {(bowlBadge || formattedDuration) && (
                                           <span className="flex flex-wrap items-center gap-1.5">
                                             {bowlBadge && (
                                               <span
@@ -1295,14 +1348,12 @@ export function CookModeView({
                                                 <span
                                                   className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                                 />
-                                                {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
-                                                  ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
-                                                  : bowlBadge.name}
+                                                {bowlBadge.name}
                                               </span>
                                             )}
-                                            {task.estimated_minutes != null && (
+                                            {formattedDuration && (
                                               <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                                ~{task.estimated_minutes}m
+                                                ~{formattedDuration}
                                               </span>
                                             )}
                                           </span>

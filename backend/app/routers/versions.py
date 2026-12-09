@@ -26,7 +26,7 @@ from app.schemas import (
     get_bowl_letter_map,
     sanitize_step_bowl_refs,
 )
-from app.services import llm_client
+from app.services import llm_client, mode_parity
 from app.services.context_builder import build_recipe_system_prompt
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
@@ -317,9 +317,10 @@ async def draft_next_version(
     draft_prompt = f"""Propose an improved next version of this recipe based on the base version (v{base_ver_num}), the cook notes, and the instruction below.
 
 IMPORTANT rules for clean diffs:
-- Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`) for every ingredient, prep task, and step you keep or modify!
+- Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`, `cstep_*`) for every ingredient, prep task, step, and cookbook step you keep or modify!
 - Only leave `id` blank for genuinely brand-new items you add.
-- Update `prep_tasks` (Mise en Place) to stay consistent with any ingredient or step changes, keeping 1 literal physical container per `bowl` name (short scannable items, never bundling separate containers into one bowl), consistent `bowl_color` (`terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose`), realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` or `during_step` with a valid earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes). Keep `(Bowl A)`, `(Bowl B)`, etc. references in `steps` aligned with the sequential letter of each distinct `bowl` in `prep_tasks`.
+- Update `prep_tasks` to stay consistent with any ingredient or step changes, keeping 1 literal physical container per `bowl` name (short scannable items, never bundling separate containers into one bowl), consistent `bowl_color` (`terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose`), realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` for mandatory ahead-of-time work like marinating/soaking/preheating and Step 1 prep; `during_step` ONLY on a strictly earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes). Keep `(Bowl A)`, `(Bowl B)`, etc. references in `steps` aligned with the sequential letter of each distinct `bowl` in `prep_tasks`.
+- ALSO keep `cookbook_steps` synchronized as flowing cookbook-style prose (NO `(Bowl A)` markers) containing 100% of the same ingredients, advance prep (marinating/soaking/preheating), timings, and garnishes.
 - Provide a concise 1-sentence `change_summary` describing what changed and why.
 
 Instruction: {user_goal}{chat_snippet}
@@ -351,6 +352,12 @@ Instruction: {user_goal}{chat_snippet}
                 ]
             }
         )
+    proposed_data, _, _ = await mode_parity.verify_and_reconcile_modes(
+        llm_cfg,
+        proposed_data,
+        authoritative="both",
+    )
+    proposed_data = proposed_data.model_copy(update={"mode_sync_stale": ""})
     diff = compute_recipe_diff(base_data, proposed_data)
 
     return DraftVersionResponse(

@@ -18,6 +18,8 @@ export type PrepBowlColor =
   | 'plum'
   | 'rose';
 export type PrepJitPlacement = '' | 'upfront' | 'during_step';
+export type ModeSyncStale = '' | 'mise_en_place' | 'cookbook';
+export type RecipeEditMode = 'cookbook' | 'mise_en_place';
 
 export interface PrepTaskItem {
   id: string;
@@ -46,6 +48,8 @@ export interface RecipeData {
   ingredients: IngredientItem[];
   prep_tasks: PrepTaskItem[];
   steps: StepItem[];
+  cookbook_steps?: StepItem[];
+  mode_sync_stale?: ModeSyncStale;
 }
 
 export interface FieldChange {
@@ -120,6 +124,7 @@ export interface RecipeDiff {
   ingredients: IngredientDiff;
   prep_tasks: PrepTaskDiff;
   steps: StepDiff;
+  cookbook_steps?: StepDiff;
   stats: Record<string, number>;
 }
 

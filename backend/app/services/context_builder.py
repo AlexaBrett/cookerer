@@ -63,23 +63,39 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
                 meta_parts.append(f"during {task.jit_step_id}")
             elif task.jit_placement == "upfront":
                 meta_parts.append("upfront")
+            if task.ingredient_ids:
+                meta_parts.append(f"ingredients: {', '.join(task.ingredient_ids)}")
             meta_tag = f"({'; '.join(meta_parts)}) " if meta_parts else ""
             lines.append(f"{idx}. {id_tag}{meta_tag}{task.text}")
 
-    lines.append("\n## Steps")
-    if not data.steps:
-        lines.append("1. (No steps listed)")
-    else:
-        for idx, step in enumerate(data.steps, start=1):
-            id_tag = f"[{step.id}]" if step.id else ""
+    if data.steps or not data.cookbook_steps:
+        lines.append("\n## Steps")
+        if not data.steps:
+            lines.append("1. (No steps listed)")
+        else:
+            for idx, step in enumerate(data.steps, start=1):
+                id_tag = f"[{step.id}]" if step.id else ""
+                timer = (
+                    f"({step.timer_minutes} min)"
+                    if step.timer_minutes is not None and step.timer_minutes > 0
+                    else ""
+                )
+                prefix_parts = [p for p in (id_tag, timer) if p]
+                prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
+                lines.append(f"{idx}. {prefix}{step.text}")
+
+    if data.cookbook_steps:
+        lines.append("\n## Cookbook Method (Prose / Non-Mise-en-Place)")
+        for idx, cstep in enumerate(data.cookbook_steps, start=1):
+            id_tag = f"[{cstep.id}]" if cstep.id else ""
             timer = (
-                f"({step.timer_minutes} min)"
-                if step.timer_minutes is not None and step.timer_minutes > 0
+                f"({cstep.timer_minutes} min)"
+                if cstep.timer_minutes is not None and cstep.timer_minutes > 0
                 else ""
             )
             prefix_parts = [p for p in (id_tag, timer) if p]
             prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
-            lines.append(f"{idx}. {prefix}{step.text}")
+            lines.append(f"{idx}. {prefix}{cstep.text}")
 
     return "\n".join(lines)
 

@@ -389,6 +389,7 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
         after_step_nums=after_step_nums,
     )
     steps = _diff_steps(before.steps, after.steps)
+    cookbook_steps = _diff_steps(before.cookbook_steps, after.cookbook_steps)
 
     stats = {
         "metadata_changed": len(metadata),
@@ -406,6 +407,10 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
         "steps_removed": len(steps.removed),
         "steps_modified": len(steps.modified),
         "steps_reordered": 1 if steps.reordered else 0,
+        "cookbook_steps_added": len(cookbook_steps.added),
+        "cookbook_steps_removed": len(cookbook_steps.removed),
+        "cookbook_steps_modified": len(cookbook_steps.modified),
+        "cookbook_steps_reordered": 1 if cookbook_steps.reordered else 0,
     }
 
     has_changes = any(v > 0 for v in stats.values())
@@ -417,6 +422,7 @@ def compute_recipe_diff(before: RecipeData, after: RecipeData) -> RecipeDiff:
         ingredients=ingredients,
         prep_tasks=prep_tasks,
         steps=steps,
+        cookbook_steps=cookbook_steps,
         stats=stats,
     )
 
@@ -526,5 +532,26 @@ def format_diff_for_llm(
             lines.append(f'  ~ Step {step_num} timer modified{extra}: "{mod.after.text}"')
     if diff.steps.reordered:
         lines.append("  ~ Steps reordered")
+
+    for s in diff.cookbook_steps.added:
+        lines.append(f"  + Cookbook step added: {s.text}")
+    for s in diff.cookbook_steps.removed:
+        lines.append(f"  - Cookbook step removed: {s.text}")
+    for mod in diff.cookbook_steps.modified:
+        step_num = mod.after_index + 1
+        extra = ""
+        if mod.timer_changed:
+            extra = (
+                f" [timer: {_fmt_timer(mod.timer_changed['before'])}"
+                f" -> {_fmt_timer(mod.timer_changed['after'])}]"
+            )
+        if mod.before.text != mod.after.text:
+            lines.append(
+                f'  ~ Cookbook step {step_num} modified{extra}: "{mod.before.text}" -> "{mod.after.text}"'
+            )
+        elif extra:
+            lines.append(f'  ~ Cookbook step {step_num} timer modified{extra}: "{mod.after.text}"')
+    if diff.cookbook_steps.reordered:
+        lines.append("  ~ Cookbook steps reordered")
 
     return "\n".join(lines)
