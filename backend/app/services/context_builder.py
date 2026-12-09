@@ -50,7 +50,18 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
         lines.append("\n## Mise en Place (Prep Tasks)")
         for idx, task in enumerate(data.prep_tasks, start=1):
             id_tag = f"[{task.id}] " if task.id else ""
-            lines.append(f"{idx}. {id_tag}{task.text}")
+            meta_parts: list[str] = []
+            if task.bowl:
+                color_bit = f", color: {task.bowl_color}" if task.bowl_color else ""
+                meta_parts.append(f"Bowl: {task.bowl}{color_bit}")
+            if task.estimated_minutes is not None:
+                meta_parts.append(f"~{task.estimated_minutes}m")
+            if task.jit_placement == "during_step" and task.jit_step_id:
+                meta_parts.append(f"during {task.jit_step_id}")
+            elif task.jit_placement == "upfront":
+                meta_parts.append("upfront")
+            meta_tag = f"({'; '.join(meta_parts)}) " if meta_parts else ""
+            lines.append(f"{idx}. {id_tag}{meta_tag}{task.text}")
 
     lines.append("\n## Steps")
     if not data.steps:

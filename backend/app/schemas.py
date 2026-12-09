@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -49,15 +51,146 @@ class IngredientItem(BaseModel):
         return str(v).strip()
 
 
+PrepBowlColor = Literal["", "terracotta", "amber", "sage", "sky", "plum", "rose"]
+
+_BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
+    "terracotta": "terracotta",
+    "red": "terracotta",
+    "orange": "terracotta",
+    "coral": "terracotta",
+    "rust": "terracotta",
+    "amber": "amber",
+    "yellow": "amber",
+    "gold": "amber",
+    "ochre": "amber",
+    "sage": "sage",
+    "green": "sage",
+    "olive": "sage",
+    "emerald": "sage",
+    "teal": "sage",
+    "mint": "sage",
+    "sky": "sky",
+    "blue": "sky",
+    "cyan": "sky",
+    "slate": "sky",
+    "plum": "plum",
+    "purple": "plum",
+    "violet": "plum",
+    "indigo": "plum",
+    "lavender": "plum",
+    "rose": "rose",
+    "pink": "rose",
+    "berry": "rose",
+    "magenta": "rose",
+}
+
+
+PrepJitPlacement = Literal["", "upfront", "during_step"]
+
+_JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
+    "": "",
+    "upfront": "upfront",
+    "before_cooking": "upfront",
+    "before_start": "upfront",
+    "start": "upfront",
+    "first": "upfront",
+    "during_step": "during_step",
+    "during": "during_step",
+    "inline": "during_step",
+    "while_cooking": "during_step",
+    "in_step": "during_step",
+}
+
+_STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
+DEFAULT_PREP_TASK_MINUTES = 3
+
+
+def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
+    """Return max safe prep minutes that can comfortably fit inside a passive timed step.
+
+    Never schedules inline prep inside untimed or short (<5 min) steps, and always
+    reserves headroom (>=2 min and >=25% of the timer) so the cook is never rushed.
+    """
+    if timer_minutes is None or timer_minutes < 5:
+        return 0
+    return min(int(timer_minutes * 0.75), timer_minutes - 2)
+
+
 class PrepTaskItem(BaseModel):
     id: str = ""
     text: str = Field(..., min_length=1)
     ingredient_ids: list[str] = Field(default_factory=list)
+    bowl: str = Field(default="", max_length=60)
+    bowl_color: PrepBowlColor = ""
+    estimated_minutes: int | None = Field(default=None, ge=1, le=240)
+    jit_placement: PrepJitPlacement = ""
+    jit_step_id: str = ""
 
     @field_validator("id", "text", mode="before")
     @classmethod
     def _strip_text(cls, v: Any) -> str:
         return "" if v is None else str(v).strip()
+
+    @field_validator("bowl", mode="before")
+    @classmethod
+    def _clean_bowl(cls, v: Any) -> str:
+        if v is None or isinstance(v, (bool, list, dict)):
+            return ""
+        return re.sub(r"\s+", " ", str(v)).strip()[:60].strip()
+
+    @field_validator("bowl_color", mode="before")
+    @classmethod
+    def _coerce_bowl_color(cls, v: Any) -> PrepBowlColor:
+        if v is None or isinstance(v, (bool, list, dict)):
+            return ""
+        cleaned = str(v).strip().lower()
+        return _BOWL_COLOR_ALIASES.get(cleaned, "")
+
+    @field_validator("estimated_minutes", mode="before")
+    @classmethod
+    def _coerce_estimated_minutes(cls, v: Any) -> int | None:
+        if v is None or isinstance(v, (bool, list, dict)):
+            return None
+        if isinstance(v, (int, float)):
+            if not math.isfinite(v):
+                return None
+            rounded = int(round(v))
+            return min(240, rounded) if rounded >= 1 else None
+        if isinstance(v, str):
+            stripped = v.strip()
+            if not stripped or stripped.startswith("-"):
+                return None
+            m = re.search(r"\d+", stripped)
+            if not m:
+                return None
+            parsed = int(m.group(0))
+            return min(240, parsed) if parsed >= 1 else None
+        return None
+
+    @field_validator("jit_placement", mode="before")
+    @classmethod
+    def _coerce_jit_placement(cls, v: Any) -> PrepJitPlacement:
+        if v is None or isinstance(v, (bool, list, dict)):
+            return ""
+        cleaned = re.sub(r"[\s-]+", "_", str(v).strip().lower())
+        return _JIT_PLACEMENT_ALIASES.get(cleaned, "")
+
+    @field_validator("jit_step_id", mode="before")
+    @classmethod
+    def _clean_jit_step_id(cls, v: Any) -> str:
+        if v is None or isinstance(v, (bool, list, dict)):
+            return ""
+        return str(v).strip()
+
+    @model_validator(mode="after")
+    def _normalize_optional_fields(self) -> PrepTaskItem:
+        if not self.bowl:
+            self.bowl_color = ""
+        if self.jit_placement != "during_step":
+            self.jit_step_id = ""
+        elif not self.jit_step_id:
+            self.jit_placement = "upfront"
+        return self
 
     @field_validator("ingredient_ids", mode="before")
     @classmethod
@@ -151,7 +284,20 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
             ing.id = f"ing_{uuid.uuid4().hex[:8]}"
         used_ing.add(ing.id)
 
+    used_step: set[str] = set()
+    step_by_id: dict[str, StepItem] = {}
+    step_by_num: dict[int, StepItem] = {}
+    for idx, step in enumerate(cloned.steps, start=1):
+        step.id = step.id.strip()
+        if not step.id or step.id in used_step:
+            step.id = f"step_{uuid.uuid4().hex[:8]}"
+        used_step.add(step.id)
+        step_by_id[step.id] = step
+        step_by_num[idx] = step
+
     used_prep: set[str] = set()
+    bowl_colors: dict[str, PrepBowlColor] = {}
+    used_minutes_by_step: dict[str, int] = {}
     for prep in cloned.prep_tasks:
         prep.id = prep.id.strip()
         if not prep.id or prep.id in used_prep:
@@ -165,13 +311,46 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
                 seen_ref.add(ref)
                 clean_refs.append(ref)
         prep.ingredient_ids = clean_refs
+        # Canonicalize bowl color per bowl name (first non-empty color wins)
+        if not prep.bowl:
+            prep.bowl_color = ""
+        else:
+            bowl_key = prep.bowl.lower()
+            if bowl_key not in bowl_colors and prep.bowl_color:
+                bowl_colors[bowl_key] = prep.bowl_color
 
-    used_step: set[str] = set()
-    for step in cloned.steps:
-        step.id = step.id.strip()
-        if not step.id or step.id in used_step:
-            step.id = f"step_{uuid.uuid4().hex[:8]}"
-        used_step.add(step.id)
+        # Enforce Prep-as-You-Go safety budget: resolve step refs and demote any
+        # during_step task that doesn't safely fit in the target step's timer window.
+        if prep.jit_placement == "during_step":
+            target_step = step_by_id.get(prep.jit_step_id)
+            if target_step is None:
+                m = _STEP_NUM_REF_RE.fullmatch(prep.jit_step_id)
+                if m:
+                    target_step = step_by_num.get(int(m.group(1)))
+            if target_step is not None:
+                budget = safe_during_step_budget_minutes(target_step.timer_minutes)
+                task_mins = (
+                    prep.estimated_minutes
+                    if prep.estimated_minutes is not None
+                    else DEFAULT_PREP_TASK_MINUTES
+                )
+                used_mins = used_minutes_by_step.get(target_step.id, 0)
+                if budget > 0 and used_mins + task_mins <= budget:
+                    prep.jit_step_id = target_step.id
+                    used_minutes_by_step[target_step.id] = used_mins + task_mins
+                else:
+                    prep.jit_placement = "upfront"
+                    prep.jit_step_id = ""
+            else:
+                prep.jit_placement = "upfront"
+                prep.jit_step_id = ""
+        else:
+            prep.jit_step_id = ""
+    for prep in cloned.prep_tasks:
+        if prep.bowl:
+            canonical_color = bowl_colors.get(prep.bowl.lower())
+            if canonical_color:
+                prep.bowl_color = canonical_color
 
     return cloned
 
@@ -217,6 +396,9 @@ class PrepTaskModification(BaseModel):
     after: PrepTaskItem
     tokens: list[TextDiffToken] = Field(default_factory=list)
     ingredient_ids_changed: dict[str, list[str]] | None = None
+    bowl_changed: dict[str, str] | None = None
+    bowl_color_changed: dict[str, str] | None = None
+    schedule_changed: dict[str, str] | None = None
 
 
 class PrepTaskDiff(BaseModel):

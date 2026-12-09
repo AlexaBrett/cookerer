@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bot,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ChatPanel } from '../components/ChatPanel';
-import { CookModeView } from '../components/CookModeView';
+import { CookModeView, type CookStage } from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
 import { RecipeEditor } from '../components/RecipeEditor';
@@ -34,6 +34,8 @@ import type {
   RecipeData,
   RecipeDetailOut,
 } from '../types/recipe';
+import { groupPrepTasksByBowl } from '../utils/prepBowls';
+import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 function getSafeExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -48,9 +50,29 @@ function getSafeExternalUrl(raw: string | null | undefined): string | null {
   return null;
 }
 
+interface CookHistoryState {
+  cookOrigin?: 'recipe' | 'direct';
+  cookDepth?: number;
+  pushedFromPrep?: boolean;
+}
+
+function getCookHistoryState(raw: unknown): CookHistoryState {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  return {
+    cookOrigin: obj.cookOrigin === 'recipe' || obj.cookOrigin === 'direct' ? obj.cookOrigin : undefined,
+    cookDepth:
+      typeof obj.cookDepth === 'number' && Number.isInteger(obj.cookDepth) && obj.cookDepth >= 0
+        ? obj.cookDepth
+        : undefined,
+    pushedFromPrep: typeof obj.pushedFromPrep === 'boolean' ? obj.pushedFromPrep : undefined,
+  };
+}
+
 export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [detail, setDetail] = useState<RecipeDetailOut | null>(null);
   const [viewedVersionId, setViewedVersionId] = useState<string | undefined>(undefined);
@@ -60,7 +82,14 @@ export function RecipeDetailPage() {
   const [rightTab, setRightTab] = useState<'chat' | 'notes' | 'history'>('chat');
   const [showInlineDiff, setShowInlineDiff] = useState(false);
   const [showRawSource, setShowRawSource] = useState(false);
-  const [cookModeOpen, setCookModeOpen] = useState(false);
+  const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
+
+  const cookStage: CookStage | null = useMemo(() => {
+    const mode = new URLSearchParams(location.search).get('mode');
+    return mode === 'prep' || mode === 'cook' ? mode : null;
+  }, [location.search]);
+  const cookModeOpen = cookStage !== null;
+  const cookHistory = useMemo(() => getCookHistoryState(location.state), [location.state]);
 
   // Version editing & AI drafting state
   const [editingNewVersion, setEditingNewVersion] = useState(false);
@@ -137,11 +166,144 @@ export function RecipeDetailPage() {
     [id]
   );
 
+  const buildModeUrl = useCallback(
+    (mode: CookStage | null) => {
+      const params = new URLSearchParams(location.search);
+      if (mode) {
+        params.set('mode', mode);
+      } else {
+        params.delete('mode');
+      }
+      const search = params.toString();
+      return `${location.pathname}${search ? `?${search}` : ''}${location.hash}`;
+    },
+    [location.pathname, location.search, location.hash]
+  );
+
+  const getRouterHistoryIdx = () =>
+    typeof window.history.state?.idx === 'number' ? window.history.state.idx : 0;
+
+  const pendingCookNavKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    pendingCookNavKeyRef.current = null;
+  }, [location.key]);
+
+  const handleOpenCookMode = useCallback(() => {
+    if (cookModeOpen || pendingCookNavKeyRef.current === location.key) return;
+    pendingCookNavKeyRef.current = location.key;
+    navigate(buildModeUrl(miseEnPlaceEnabled ? 'prep' : 'cook'), {
+      state: {
+        cookOrigin: 'recipe',
+        cookDepth: 1,
+        pushedFromPrep: false,
+      } satisfies CookHistoryState,
+    });
+  }, [cookModeOpen, miseEnPlaceEnabled, location.key, navigate, buildModeUrl]);
+
+  const handleToggleMiseEnPlace = useCallback(
+    (enabled: boolean) => {
+      setMiseEnPlaceEnabled(enabled);
+      if (!enabled && cookStage === 'prep') {
+        if (pendingCookNavKeyRef.current === location.key) return;
+        pendingCookNavKeyRef.current = location.key;
+        navigate(buildModeUrl('cook'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+            pushedFromPrep: false,
+          } satisfies CookHistoryState,
+        });
+      }
+    },
+    [setMiseEnPlaceEnabled, cookStage, cookHistory, location.key, navigate, buildModeUrl]
+  );
+
+  const handleChangeCookStage = useCallback(
+    (nextStage: CookStage) => {
+      if (nextStage === cookStage || pendingCookNavKeyRef.current === location.key) return;
+      pendingCookNavKeyRef.current = location.key;
+      if (nextStage === 'cook') {
+        const nextOrigin = cookHistory.cookOrigin ?? 'direct';
+        const nextDepth = (cookHistory.cookDepth ?? 0) + 1;
+        navigate(buildModeUrl('cook'), {
+          state: {
+            cookOrigin: nextOrigin,
+            cookDepth: nextDepth,
+            pushedFromPrep: true,
+          } satisfies CookHistoryState,
+        });
+        return;
+      }
+      // Returning to Mise en Place from Cook: pop the pushed cook entry when present
+      // so pressing Back from Mise en Place goes cleanly to the recipe.
+      if (cookHistory.pushedFromPrep && getRouterHistoryIdx() >= 1) {
+        navigate(-1);
+      } else {
+        navigate(buildModeUrl('prep'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+          } satisfies CookHistoryState,
+        });
+      }
+    },
+    [cookStage, cookHistory, location.key, navigate, buildModeUrl]
+  );
+
   const handleCloseCookMode = useCallback(() => {
+    if (pendingCookNavKeyRef.current === location.key) return;
+    pendingCookNavKeyRef.current = location.key;
     prepAbortRef.current?.abort();
     setGeneratingPrep(false);
-    setCookModeOpen(false);
-  }, []);
+    const depth = cookHistory.cookDepth ?? 0;
+    if (cookHistory.cookOrigin === 'recipe' && depth > 0 && getRouterHistoryIdx() >= depth) {
+      navigate(-depth);
+    } else {
+      navigate(buildModeUrl(null), { replace: true });
+    }
+  }, [cookHistory, location.key, navigate, buildModeUrl]);
+
+  // Reconcile if URL lands on ?mode=prep while Mise en Place is Off (e.g., mid-cook toggle +
+  // browser Back, direct ?mode=prep URL, or cross-tab Settings toggle).
+  const prevCookStageRef = useRef<CookStage | null>(cookStage);
+  useEffect(() => {
+    const prevStage = prevCookStageRef.current;
+    prevCookStageRef.current = cookStage;
+
+    if (cookStage === 'prep' && !miseEnPlaceEnabled) {
+      if (pendingCookNavKeyRef.current === location.key) return;
+      pendingCookNavKeyRef.current = location.key;
+      if (prevStage === 'cook') {
+        const depth = cookHistory.cookDepth ?? 0;
+        if (cookHistory.cookOrigin === 'recipe' && depth > 0 && getRouterHistoryIdx() >= depth) {
+          navigate(-depth);
+        } else {
+          navigate(buildModeUrl(null), { replace: true });
+        }
+      } else {
+        navigate(buildModeUrl('cook'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+            pushedFromPrep: false,
+          } satisfies CookHistoryState,
+        });
+      }
+    }
+  }, [cookStage, miseEnPlaceEnabled, cookHistory, location.key, navigate, buildModeUrl]);
+
+  // Also abort any in-flight prep generation when Cook Mode closes via browser Back
+  const prevCookModeOpenRef = useRef(cookModeOpen);
+  useEffect(() => {
+    if (prevCookModeOpenRef.current && !cookModeOpen) {
+      prepAbortRef.current?.abort();
+      setGeneratingPrep(false);
+    }
+    prevCookModeOpenRef.current = cookModeOpen;
+  }, [cookModeOpen]);
 
   // Reset transient state & abort any in-flight requests when switching recipes or unmounting
   useEffect(() => {
@@ -160,7 +322,6 @@ export function RecipeDetailPage() {
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
-    setCookModeOpen(false);
     setShowInlineDiff(false);
     setShowRawSource(false);
     setChatMessages([]);
@@ -541,6 +702,11 @@ export function RecipeDetailPage() {
     return Array.from(map.entries());
   }, [activeVer]);
 
+  const prepBowlData = useMemo(
+    () => groupPrepTasksByBowl(activeVer?.data.prep_tasks ?? []),
+    [activeVer]
+  );
+
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
   if (loading) {
@@ -571,11 +737,15 @@ export function RecipeDetailPage() {
   return (
     <div className="space-y-6">
       {/* Full-screen Cook & Mise en Place Mode */}
-      {cookModeOpen && (
+      {cookStage && (
         <CookModeView
           recipeTitle={data.title}
           versionNumber={activeVer.version_number}
           data={data}
+          stage={cookStage}
+          onStageChange={handleChangeCookStage}
+          miseEnPlaceEnabled={miseEnPlaceEnabled}
+          onToggleMiseEnPlace={handleToggleMiseEnPlace}
           generatingPrep={generatingPrep}
           onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
@@ -618,10 +788,11 @@ export function RecipeDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCookModeOpen(true)}
+            onClick={handleOpenCookMode}
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
-            <ChefHat className="h-4 w-4" /> Cook &amp; Mise en Place
+            <ChefHat className="h-4 w-4" />
+            {miseEnPlaceEnabled ? 'Cook & Mise en Place' : 'Start Cooking (Prep as you go)'}
           </button>
 
           <button
@@ -873,14 +1044,28 @@ export function RecipeDetailPage() {
                 <ul className="divide-y divide-[#F2ECE3]">
                   {items.map((ing) => {
                     const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                    const bowls = prepBowlData.ingredientBowls.get(ing.id) ?? [];
                     return (
                       <li
                         key={ing.id}
-                        className="flex items-baseline justify-between gap-3 py-2 text-sm"
+                        className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm"
                       >
-                        <span>
-                          {qty && <strong className="font-semibold text-[#1F1B18]">{qty} </strong>}
-                          <span className="text-[#1F1B18]">{ing.item}</span>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {qty && (
+                              <strong className="font-semibold text-[#1F1B18]">{qty} </strong>
+                            )}
+                            <span className="text-[#1F1B18]">{ing.item}</span>
+                          </span>
+                          {bowls.map((b) => (
+                            <span
+                              key={b.name}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                              {b.name}
+                            </span>
+                          ))}
                         </span>
                         {ing.notes && (
                           <span className="text-right text-xs italic text-[#6B6056]">
@@ -904,7 +1089,38 @@ export function RecipeDetailPage() {
                   Mise en Place (Prep Checklist)
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Mise en Place mode"
+                  aria-checked={miseEnPlaceEnabled}
+                  onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
+                  title={
+                    miseEnPlaceEnabled
+                      ? 'Turn off to prep as you go during safe cooking gaps'
+                      : 'Turn on to complete all prep before cooking'
+                  }
+                  className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    miseEnPlaceEnabled
+                      ? 'border-[#3D6B56]/30 bg-white text-[#2E5443] hover:bg-[#EFF5F2]'
+                      : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:text-[#1F1B18]'
+                  }`}
+                >
+                  <span>{miseEnPlaceEnabled ? 'Mise en Place: On' : 'Prep as you go'}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+                      miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
+                        miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
@@ -920,10 +1136,10 @@ export function RecipeDetailPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCookModeOpen(true)}
+                  onClick={handleOpenCookMode}
                   className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                 >
-                  Start Prep Mode
+                  {miseEnPlaceEnabled ? 'Start Prep Mode' : 'Start Cooking'}
                 </button>
               </div>
             </div>
@@ -933,6 +1149,41 @@ export function RecipeDetailPage() {
                 No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
                 <strong>Cook &amp; Mise en Place</strong> to prep from ingredient notes.
               </p>
+            ) : prepBowlData.hasBowls ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {prepBowlData.groups.map((grp) => (
+                  <div
+                    key={grp.key}
+                    className={`overflow-hidden rounded-xl border bg-white ${grp.theme.cardBorder}`}
+                  >
+                    <div
+                      className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                        <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
+                          {grp.name}
+                        </h3>
+                      </div>
+                      <span
+                        className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[10px] font-semibold ${grp.theme.headerText}`}
+                      >
+                        {grp.tasks.length}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 p-3 text-sm text-[#1F1B18]">
+                      {grp.tasks.map((task) => (
+                        <li key={task.id} className="flex items-start gap-2">
+                          <span
+                            className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`}
+                          />
+                          <span className="leading-snug">{task.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             ) : (
               <ol className="space-y-1.5 text-sm text-[#1F1B18]">
                 {data.prep_tasks.map((task, idx) => (

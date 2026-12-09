@@ -28,7 +28,10 @@ Convert the user's raw recipe text (which may be a messy Instagram caption, blog
 
 Rules:
 - Split every ingredient cleanly into `amount`, `unit`, `item`, `notes` (prep details like "finely minced", "room temperature"), and optional `group` (like "Sauce", "Marinade", "Base"). Leave `id` empty (the system assigns IDs).
-- Extract `prep_tasks` for Mise en Place: list concrete pre-cooking prep tasks the cook should do BEFORE turning on the heat (chopping, mincing, measuring sauces/spices, preheating oven, boiling water, patting meat dry). Order them logically.
+- Extract `prep_tasks` for Mise en Place: list concrete pre-cooking prep tasks the cook should do BEFORE turning on the heat (chopping, mincing, measuring sauces/spices, preheating oven, boiling water, patting meat dry).
+- Organize `prep_tasks` into separate logical **Prep Bowls** using `bowl` (short label like "Whole Spices", "Aromatics", "Spice Mix", "Sauce & Liquids", "Finishing & Garnish", "Equipment & Heat") so ingredients that enter the pan at the same cooking stage share a bowl.
+- Assign each distinct bowl a consistent `bowl_color` chosen from: `terracotta`, `amber`, `sage`, `sky`, `plum`, `rose` (use different colors across different bowls, and the same `bowl_color` for every task in the same `bowl`). Order tasks grouped by bowl in cooking order.
+- Also support Prep-as-You-Go timing on every prep task: set realistic `estimated_minutes` (integer minutes, e.g. 2, 5, 10) and `jit_placement` (`"upfront"` or `"during_step"`). Use `"during_step"` ONLY for prep needed in a LATER step that can comfortably be done during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — NEVER during active searing/stir-frying/stirring) AND only when the combined `estimated_minutes` of tasks assigned to that step safely fits within ~75% of that step's `timer_minutes` (never in a <5 min gap; leave at least 2 min buffer). When `jit_placement` is `"during_step"`, set `jit_step_id` to that earlier passive step's 1-based step number (e.g. `"2"`). Put everything needed right away or too long for available passive gaps as `jit_placement: "upfront"` with `jit_step_id: ""`.
 - Keep `steps` clear, concise, and actionable. Set `timer_minutes` (integer minutes) when a step specifies a concrete wait/cook duration.
 - Generate 2-5 concise lowercase `tags` (e.g. "pasta", "quick", "weeknight", "vegetarian").
 - Do not invent ingredients that aren't implied or stated in the source."""
@@ -180,10 +183,22 @@ async def generate_mise_en_place(
     )
 
     prompt = (
-        "Generate a practical Mise en Place checklist for this recipe: every chopping, measuring, "
-        "mixing, marinating, and preheating task the cook should complete BEFORE starting active cooking. "
-        "Reference the exact ingredient IDs (e.g. ing_xxxx) in `ingredient_ids` when applicable. "
-        "Keep each task crisp and actionable."
+        "Generate a practical Mise en Place checklist for this recipe organized into separate Prep Bowls: "
+        "every chopping, measuring, mixing, marinating, and preheating task the cook should complete BEFORE "
+        "starting active cooking. Group tasks that go into the pan at the same stage into the same `bowl` "
+        "(short label like 'Whole Spices', 'Aromatics', 'Spice Mix', 'Sauce Base', 'Finishing & Garnish', "
+        "'Equipment & Heat'), and assign each distinct bowl a unique `bowl_color` from: "
+        "`terracotta`, `amber`, `sage`, `sky`, `plum`, `rose` (same `bowl_color` for tasks sharing a `bowl`). "
+        "Reference the exact ingredient IDs (e.g. ing_xxxx) in `ingredient_ids` whenever a task prepares or "
+        "measures those ingredients. Also set Prep-as-You-Go timing on every task: realistic `estimated_minutes` "
+        "(integer minutes) and `jit_placement` ('upfront' or 'during_step'). Use 'during_step' ONLY for prep "
+        "needed in a LATER step that can comfortably happen during an earlier PASSIVE timed step (simmering, "
+        "boiling, roasting, baking, resting — never active searing or constant stirring) and ONLY when the "
+        "combined `estimated_minutes` assigned to that step safely fits within ~75% of its timer (at least 2 min "
+        "buffer, never in a <5 min gap). When `jit_placement` is 'during_step', set `jit_step_id` to that earlier "
+        "passive step's exact `step_xxxx` ID from the recipe. Everything needed immediately or too long for a safe "
+        "passive gap must be `jit_placement: 'upfront'` with `jit_step_id: ''`. Keep each task crisp and actionable, "
+        "ordered by cooking stage."
     )
 
     try:

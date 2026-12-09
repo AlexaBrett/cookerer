@@ -256,7 +256,7 @@ async def draft_next_version(
 IMPORTANT rules for clean diffs:
 - Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`) for every ingredient, prep task, and step you keep or modify!
 - Only leave `id` blank for genuinely brand-new items you add.
-- Update `prep_tasks` (Mise en Place) to stay consistent with any ingredient or step changes.
+- Update `prep_tasks` (Mise en Place) to stay consistent with any ingredient or step changes, keeping logical `bowl` names, `bowl_color` (`terracotta`, `amber`, `sage`, `sky`, `plum`, `rose`) groupings, realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` or `during_step` with a valid earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes).
 - Provide a concise 1-sentence `change_summary` describing what changed and why.
 
 Instruction: {user_goal}{chat_snippet}

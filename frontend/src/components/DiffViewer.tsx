@@ -1,5 +1,6 @@
 import { ArrowRight, Clock, Minus, Plus, RefreshCw } from 'lucide-react';
 import type { IngredientItem, RecipeDiff, TextDiffToken } from '../types/recipe';
+import { getBowlTheme, hashBowlName } from '../utils/prepBowls';
 
 interface DiffViewerProps {
   diff: RecipeDiff;
@@ -234,43 +235,127 @@ export function DiffViewer({
             )}
           </div>
           <ul className="space-y-1.5 text-sm">
-            {diff.prep_tasks.modified.map((mod) => (
-              <li
-                key={mod.id}
-                className="rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2 text-[#1F1B18]"
-              >
-                <TokenLine tokens={mod.tokens} />
-                {mod.ingredient_ids_changed && (
-                  <div className="mt-1 text-[11px] text-amber-900">
-                    Linked ingredients updated
-                    {mod.ingredient_ids_changed.added.length > 0
-                      ? ` (+${mod.ingredient_ids_changed.added.length})`
-                      : ''}
-                    {mod.ingredient_ids_changed.removed.length > 0
-                      ? ` (-${mod.ingredient_ids_changed.removed.length})`
-                      : ''}
+            {diff.prep_tasks.modified.map((mod) => {
+              const bowlName = mod.after.bowl?.trim();
+              const bowlTheme = bowlName
+                ? getBowlTheme(mod.after.bowl_color, hashBowlName(bowlName))
+                : null;
+              return (
+                <li
+                  key={mod.id}
+                  className="rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2 text-[#1F1B18]"
+                >
+                  {bowlName && bowlTheme && (
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${bowlTheme.pill}`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${bowlTheme.dot}`} />
+                        {bowlName}
+                      </span>
+                    </div>
+                  )}
+                  <TokenLine tokens={mod.tokens} />
+                  {mod.bowl_changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+                      <span>Bowl:</span>
+                      <span className="text-rose-700 line-through">
+                        {mod.bowl_changed.before || 'Unassigned'}
+                      </span>
+                      <ArrowRight className="h-2.5 w-2.5 text-[#6B6056]" />
+                      <span className="font-semibold text-emerald-800">
+                        {mod.bowl_changed.after || 'Unassigned'}
+                      </span>
+                    </div>
+                  )}
+                  {mod.bowl_color_changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+                      <span>Bowl color:</span>
+                      <span className="capitalize text-rose-700 line-through">
+                        {mod.bowl_color_changed.before || 'Auto'}
+                      </span>
+                      <ArrowRight className="h-2.5 w-2.5 text-[#6B6056]" />
+                      <span className="capitalize font-semibold text-emerald-800">
+                        {mod.bowl_color_changed.after || 'Auto'}
+                      </span>
+                    </div>
+                  )}
+                  {mod.schedule_changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+                      <span>Prep timing:</span>
+                      <span className="text-rose-700 line-through">
+                        {mod.schedule_changed.before || 'Unscheduled'}
+                      </span>
+                      <ArrowRight className="h-2.5 w-2.5 text-[#6B6056]" />
+                      <span className="font-semibold text-emerald-800">
+                        {mod.schedule_changed.after || 'Unscheduled'}
+                      </span>
+                    </div>
+                  )}
+                  {mod.ingredient_ids_changed && (
+                    <div className="mt-1 text-[11px] text-amber-900">
+                      Linked ingredients updated
+                      {mod.ingredient_ids_changed.added.length > 0
+                        ? ` (+${mod.ingredient_ids_changed.added.length})`
+                        : ''}
+                      {mod.ingredient_ids_changed.removed.length > 0
+                        ? ` (-${mod.ingredient_ids_changed.removed.length})`
+                        : ''}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {diff.prep_tasks.added.map((p) => {
+              const bowlName = p.bowl?.trim();
+              const bowlTheme = bowlName
+                ? getBowlTheme(p.bowl_color, hashBowlName(bowlName))
+                : null;
+              return (
+                <li
+                  key={p.id || p.text}
+                  className="flex flex-wrap items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-emerald-950"
+                >
+                  <Plus className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {bowlName && bowlTheme && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${bowlTheme.pill}`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${bowlTheme.dot}`} />
+                        {bowlName}
+                      </span>
+                    )}
+                    <div>{p.text}</div>
                   </div>
-                )}
-              </li>
-            ))}
-            {diff.prep_tasks.added.map((p) => (
-              <li
-                key={p.id || p.text}
-                className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-emerald-950"
-              >
-                <Plus className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                <span>{p.text}</span>
-              </li>
-            ))}
-            {diff.prep_tasks.removed.map((p) => (
-              <li
-                key={p.id || p.text}
-                className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900 line-through"
-              >
-                <Minus className="mt-1 h-3.5 w-3.5 shrink-0 text-rose-700" />
-                <span>{p.text}</span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
+            {diff.prep_tasks.removed.map((p) => {
+              const bowlName = p.bowl?.trim();
+              const bowlTheme = bowlName
+                ? getBowlTheme(p.bowl_color, hashBowlName(bowlName))
+                : null;
+              return (
+                <li
+                  key={p.id || p.text}
+                  className="flex flex-wrap items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900"
+                >
+                  <Minus className="mt-1 h-3.5 w-3.5 shrink-0 text-rose-700" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {bowlName && bowlTheme && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${bowlTheme.pill}`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${bowlTheme.dot}`} />
+                        {bowlName}
+                      </span>
+                    )}
+                    <div className="line-through">{p.text}</div>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

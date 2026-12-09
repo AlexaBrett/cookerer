@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChefHat,
   Copy,
   Database,
   KeyRound,
@@ -16,8 +17,10 @@ import {
 import { api } from '../api/client';
 import { HEALTH_REFRESH_EVENT } from '../App';
 import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from '../types/recipe';
+import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 export function SettingsPage() {
+  const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [settings, setSettings] = useState<SettingsOut | null>(null);
   const [provider, setProvider] = useState<LLMProvider>('ollama');
   const [baseUrl, setBaseUrl] = useState('');
@@ -782,6 +785,57 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
+
+      {/* Cooking Workflow Preference */}
+      <div className="space-y-3 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <ChefHat className="h-5 w-5 text-[#3D6B56]" />
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
+                Cooking Workflow
+              </h2>
+              <p className="text-xs text-[#6B6056]">
+                Choose whether Cook Mode starts with a dedicated Mise en Place screen or skips
+                straight to steps with safe prep-as-you-go windows.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-label="Mise en Place First"
+            aria-checked={miseEnPlaceEnabled}
+            onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
+            className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              miseEnPlaceEnabled
+                ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
+                : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D] hover:bg-[#F9E3DD]'
+            }`}
+          >
+            <span>{miseEnPlaceEnabled ? 'Mise en Place First' : 'Prep as You Go'}</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
+                miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8553D]'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-2xs transition ${
+                  miseEnPlaceEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+
+        <p className="text-xs text-[#6B6056]">
+          {miseEnPlaceEnabled
+            ? 'Mise en Place is enabled: Cook Mode opens on your color-coded prep bowls first, and Back from Cook returns to Mise en Place before returning to the recipe.'
+            : 'Prep as You Go is active: Cook Mode opens straight to the cooking steps, keeping essential or long prep upfront and tucking shorter prep safely into passive simmering/roasting timers (never cramming long prep into short gaps).'}
+        </p>
+      </div>
 
       {/* Phone Share Setup (iOS Shortcut + Android PWA) */}
       <div className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
