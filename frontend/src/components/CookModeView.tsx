@@ -511,7 +511,7 @@ export function CookModeView({
 
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-2.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 max-w-[200px] items-center gap-2.5 sm:max-w-xs lg:max-w-sm">
           <button
             type="button"
             onClick={handleBack}

@@ -41,6 +41,7 @@ import type {
 } from '../types/recipe';
 import { groupPrepTasksByBowl } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
+import { useSetRecipeHeaderActions } from '../utils/recipeHeaderContext';
 
 function getSafeExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -78,6 +79,7 @@ export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const setRecipeHeaderActions = useSetRecipeHeaderActions();
 
   const [detail, setDetail] = useState<RecipeDetailOut | null>(null);
   const [viewedVersionId, setViewedVersionId] = useState<string | undefined>(undefined);
@@ -768,6 +770,18 @@ export function RecipeDetailPage() {
   };
 
   const activeVer = detail?.active_version;
+
+  // Expose Cook CTA in the global sticky header only while a valid recipe is loaded
+  useEffect(() => {
+    if (!loading && detail && activeVer) {
+      setRecipeHeaderActions({ onStartCooking: handleOpenCookMode });
+    } else {
+      setRecipeHeaderActions(null);
+    }
+    return () => {
+      setRecipeHeaderActions(null);
+    };
+  }, [loading, detail, activeVer, handleOpenCookMode, setRecipeHeaderActions]);
 
   const nextVersionNumber = useMemo(() => {
     if (!detail || detail.versions.length === 0) return 2;
