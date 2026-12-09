@@ -559,3 +559,78 @@ def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
     tasks = r.json()["prep_tasks"]
     assert len(tasks) == 1
     assert tasks[0]["ingredient_ids"] == [valid_ing_id]
+
+
+def test_delete_version_reparents_recomputes_diff_and_updates_active(client: TestClient):
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    recipe_id = created["id"]
+    v1_id = created["active_version"]["id"]
+    v1_data = created["active_version"]["data"]
+
+    # Cannot delete the only version of a recipe
+    r_only = client.delete(f"/api/recipes/{recipe_id}/versions/{v1_id}")
+    assert r_only.status_code == 400
+
+    # Create v2 (from v1) and v3 (from v2)
+    v2_data = {**v1_data, "title": "Chicken Korma v2", "servings": "6"}
+    v2 = client.post(
+        f"/api/recipes/{recipe_id}/versions",
+        json={"parent_version_id": v1_id, "label": "More servings", "data": v2_data},
+    ).json()
+    v2_id = v2["id"]
+
+    v3_data = {**v2_data, "title": "Chicken Korma v3", "cook_time_minutes": 45}
+    v3 = client.post(
+        f"/api/recipes/{recipe_id}/versions",
+        json={"parent_version_id": v2_id, "label": "Longer simmer", "data": v3_data},
+    ).json()
+    v3_id = v3["id"]
+
+    # Attach notes to v1 and v2
+    n1 = client.post(
+        f"/api/recipes/{recipe_id}/notes", json={"version_id": v1_id, "content": "Keep v1 note"}
+    ).json()
+    client.post(
+        f"/api/recipes/{recipe_id}/notes", json={"version_id": v2_id, "content": "Delete v2 note"}
+    )
+
+    # Delete middle version v2 -> v3 should re-parent to v1 and recompute diff vs v1
+    r_del_v2 = client.delete(f"/api/recipes/{recipe_id}/versions/{v2_id}")
+    assert r_del_v2.status_code == 200
+    assert r_del_v2.json() == {"deleted_version_id": v2_id, "current_version_id": v3_id}
+
+    detail_after_v2 = client.get(f"/api/recipes/{recipe_id}").json()
+    assert [v["id"] for v in detail_after_v2["versions"]] == [v1_id, v3_id]
+    assert [n["id"] for n in detail_after_v2["notes"]] == [n1["id"]]
+    active_v3 = detail_after_v2["active_version"]
+    assert active_v3["parent_version_id"] == v1_id
+    # Recomputed diff vs v1 should include BOTH servings (from v2) and cook_time_minutes (from v3)
+    meta_fields = {m["field"] for m in active_v3["diff_from_parent"]["metadata"]}
+    assert {"title", "servings", "cook_time_minutes"}.issubset(meta_fields)
+
+    # Delete active version v3 -> current_version_id and recipe title fall back to parent v1
+    r_del_v3 = client.delete(f"/api/recipes/{recipe_id}/versions/{v3_id}")
+    assert r_del_v3.status_code == 200
+    assert r_del_v3.json() == {"deleted_version_id": v3_id, "current_version_id": v1_id}
+
+    detail_after_v3 = client.get(f"/api/recipes/{recipe_id}").json()
+    assert detail_after_v3["current_version_id"] == v1_id
+    assert detail_after_v3["title"] == v1_data["title"]
+
+    # Create v4 from v1, then delete root v1 -> v4 becomes root with no parent or diff
+    v4_data = {**v1_data, "title": "Chicken Korma v4"}
+    v4 = client.post(
+        f"/api/recipes/{recipe_id}/versions",
+        json={"parent_version_id": v1_id, "label": "Fresh", "data": v4_data},
+    ).json()
+    v4_id = v4["id"]
+    r_del_v1 = client.delete(f"/api/recipes/{recipe_id}/versions/{v1_id}")
+    assert r_del_v1.status_code == 200
+    assert r_del_v1.json()["current_version_id"] == v4_id
+
+    v4_detail = client.get(f"/api/recipes/{recipe_id}/versions/{v4_id}").json()
+    assert v4_detail["parent_version_id"] is None
+    assert v4_detail["diff_from_parent"] is None
+
+    # 404 on unknown version
+    assert client.delete(f"/api/recipes/{recipe_id}/versions/does-not-exist").status_code == 404

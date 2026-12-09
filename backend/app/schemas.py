@@ -538,6 +538,11 @@ class VersionCreate(BaseModel):
     set_as_current: bool = True
 
 
+class VersionDeleteOut(BaseModel):
+    deleted_version_id: str
+    current_version_id: str | None = None
+
+
 class RecipeCreate(BaseModel):
     source_url: str | None = None
     source_type: Literal["paste", "url", "manual"] = "paste"

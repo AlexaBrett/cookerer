@@ -160,6 +160,12 @@ export const api = {
       method: 'POST',
     }),
 
+  deleteVersion: (recipeId: string, versionId: string) =>
+    request<{ deleted_version_id: string; current_version_id: string | null }>(
+      `/recipes/${enc(recipeId)}/versions/${enc(versionId)}`,
+      { method: 'DELETE' }
+    ),
+
   compareVersions: (recipeId: string, fromId: string, toId: string, signal?: AbortSignal) =>
     request<CompareVersionsOut>(
       `/recipes/${enc(recipeId)}/compare?from=${enc(fromId)}&to=${enc(toId)}`,
