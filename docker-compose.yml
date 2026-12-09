@@ -1,7 +1,7 @@
 services:
   cookerer:
     build: .
-    image: cookerer:latest
+    image: ghcr.io/alexabrett/cookerer:latest
     container_name: cookerer
     restart: unless-stopped
     ports:

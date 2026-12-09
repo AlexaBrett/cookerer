@@ -10,6 +10,10 @@ RUN npm run build
 FROM python:3.12-slim AS runtime
 WORKDIR /app
 
+LABEL org.opencontainers.image.title="Cookerer" \
+      org.opencontainers.image.description="Self-hosted AI cooking lab with versioned recipes, diffs, Mise en Place, and Reels import" \
+      org.opencontainers.image.source="https://github.com/AlexaBrett/cookerer"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATABASE_PATH=/data/cookerer.db \
