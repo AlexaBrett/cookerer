@@ -19,10 +19,15 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ChatPanel } from '../components/ChatPanel';
-import { CookModeView, type CookStage } from '../components/CookModeView';
+import {
+  CookModeView,
+  type CookStage,
+  type GeneratedMiseEnPlacePayload,
+} from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
 import { RecipeEditor } from '../components/RecipeEditor';
+import { StepTextWithBowls } from '../components/StepTextWithBowls';
 import { VersionTimeline } from '../components/VersionTimeline';
 import type {
   ChatContextSummary,
@@ -30,7 +35,6 @@ import type {
   CompareVersionsOut,
   DraftVersionResponse,
   IngredientItem,
-  PrepTaskItem,
   RecipeData,
   RecipeDetailOut,
   VersionSummaryOut,
@@ -522,36 +526,41 @@ export function RecipeDetailPage() {
     }
   };
 
-  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<PrepTaskItem[] | null> => {
-    if (!id || !detail) return null;
-    prepAbortRef.current?.abort();
-    const controller = new AbortController();
-    prepAbortRef.current = controller;
+  const handleGenerateMiseEnPlaceForCookMode =
+    async (): Promise<GeneratedMiseEnPlacePayload | null> => {
+      if (!id || !detail) return null;
+      prepAbortRef.current?.abort();
+      const controller = new AbortController();
+      prepAbortRef.current = controller;
 
-    setGeneratingPrep(true);
-    try {
-      const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
-      if (controller.signal.aborted) return null;
-      return res.prep_tasks;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return null;
-      if (controller.signal.aborted) return null;
-      throw err;
-    } finally {
-      if (prepAbortRef.current === controller) {
-        setGeneratingPrep(false);
+      setGeneratingPrep(true);
+      try {
+        const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
+        if (controller.signal.aborted) return null;
+        return res;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return null;
+        if (controller.signal.aborted) return null;
+        throw err;
+      } finally {
+        if (prepAbortRef.current === controller) {
+          setGeneratingPrep(false);
+        }
       }
-    }
-  };
+    };
 
-  const handleSaveMiseEnPlaceTasks = async (tasks: PrepTaskItem[]) => {
-    if (!id || !detail || tasks.length === 0) return;
+  const handleSaveMiseEnPlaceTasks = async (payload: GeneratedMiseEnPlacePayload) => {
+    if (!id || !detail || payload.prep_tasks.length === 0) return;
     const targetRecipeId = id;
-    const updatedData: RecipeData = { ...detail.active_version.data, prep_tasks: tasks };
+    const updatedData: RecipeData = {
+      ...detail.active_version.data,
+      prep_tasks: payload.prep_tasks,
+      ...(payload.steps && payload.steps.length > 0 ? { steps: payload.steps } : {}),
+    };
     const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
       label: 'Mise en Place',
-      change_summary: 'Added AI-generated Mise en Place prep checklist',
+      change_summary: 'Updated lettered Prep Bowls and step references',
       data: updatedData,
       set_as_current: true,
     });
@@ -581,8 +590,12 @@ export function RecipeDetailPage() {
         const created = await api.createVersion(targetRecipeId, {
           parent_version_id: baseVersionId,
           label: 'Mise en Place',
-          change_summary: 'Added AI-generated Mise en Place prep checklist',
-          data: { ...baseData, prep_tasks: res.prep_tasks },
+          change_summary: 'Updated lettered Prep Bowls and step references',
+          data: {
+            ...baseData,
+            prep_tasks: res.prep_tasks,
+            ...(res.steps && res.steps.length > 0 ? { steps: res.steps } : {}),
+          },
           set_as_current: true,
         });
         if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
@@ -591,7 +604,7 @@ export function RecipeDetailPage() {
         setStreamingText('');
         await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
       } else {
-        setError('Ollama did not return any prep tasks for this recipe.');
+        setError('AI did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -1129,7 +1142,7 @@ export function RecipeDetailPage() {
                               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                             >
                               <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                              {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                              {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
                             </span>
                           ))}
                         </span>
@@ -1226,11 +1239,11 @@ export function RecipeDetailPage() {
                       className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        {grp.bowlNumber != null ? (
+                        {grp.bowlLetter != null ? (
                           <span
                             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${grp.theme.checkFill}`}
                           >
-                            {grp.bowlNumber}
+                            {grp.bowlLetter}
                           </span>
                         ) : (
                           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
@@ -1282,7 +1295,13 @@ export function RecipeDetailPage() {
                     {idx + 1}
                   </span>
                   <div className="space-y-1">
-                    <p className="text-sm leading-relaxed text-[#1F1B18]">{step.text}</p>
+                    <p className="text-sm leading-relaxed text-[#1F1B18]">
+                      <StepTextWithBowls
+                        text={step.text}
+                        miseEnPlaceEnabled={miseEnPlaceEnabled}
+                        bowlByLetter={prepBowlData.bowlByLetter}
+                      />
+                    </p>
                     {step.timer_minutes != null && step.timer_minutes > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
                         <Clock className="h-3 w-3" /> {step.timer_minutes} min

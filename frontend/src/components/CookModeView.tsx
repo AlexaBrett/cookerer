@@ -15,10 +15,16 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
+import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
 import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
+
+export interface GeneratedMiseEnPlacePayload {
+  prep_tasks: PrepTaskItem[];
+  steps?: StepItem[] | null;
+}
 
 interface CookModeViewProps {
   recipeTitle: string;
@@ -29,8 +35,8 @@ interface CookModeViewProps {
   miseEnPlaceEnabled: boolean;
   onToggleMiseEnPlace: (enabled: boolean) => void;
   generatingPrep?: boolean;
-  onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
-  onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
+  onGenerateMiseEnPlace?: () => Promise<GeneratedMiseEnPlacePayload | null>;
+  onSaveMiseEnPlace?: (payload: GeneratedMiseEnPlacePayload) => Promise<void>;
   onClose: () => void;
 }
 
@@ -67,6 +73,7 @@ export function CookModeView({
   onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
+  const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
@@ -148,8 +155,9 @@ export function CookModeView({
 
   useEffect(() => {
     setLocalPrepTasks(data.prep_tasks);
+    setLocalSteps(data.steps);
     setPrepUnsaved(false);
-  }, [data.prep_tasks]);
+  }, [data.prep_tasks, data.steps]);
 
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
@@ -368,11 +376,12 @@ export function CookModeView({
     hasBowls,
     groups: prepBowlGroups,
     ingredientBowls,
+    bowlByLetter,
   } = useMemo(() => groupPrepTasksByBowl(effectivePrepTasks), [effectivePrepTasks]);
 
   const prepAsYouGoPlan = useMemo(
-    () => buildPrepAsYouGoPlan(effectivePrepTasks, data.steps),
-    [effectivePrepTasks, data.steps]
+    () => buildPrepAsYouGoPlan(effectivePrepTasks, localSteps),
+    [effectivePrepTasks, localSteps]
   );
   const doneUpfrontCount = prepAsYouGoPlan.upfrontTasks.filter((t) => checkedPrep[t.id]).length;
 
@@ -442,11 +451,14 @@ export function CookModeView({
     try {
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return;
-      if (generated.length > 0) {
-        setLocalPrepTasks(generated);
+      if (generated.prep_tasks.length > 0) {
+        setLocalPrepTasks(generated.prep_tasks);
+        if (generated.steps && generated.steps.length > 0) {
+          setLocalSteps(generated.steps);
+        }
         setPrepUnsaved(true);
       } else {
-        setPrepError('Ollama did not return any prep tasks for this recipe.');
+        setPrepError('AI did not return any prep tasks for this recipe.');
       }
     } catch (err) {
       setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
@@ -458,7 +470,10 @@ export function CookModeView({
     setSavingPrep(true);
     setPrepError(null);
     try {
-      await onSaveMiseEnPlace(localPrepTasks);
+      await onSaveMiseEnPlace({
+        prep_tasks: localPrepTasks,
+        steps: localSteps !== data.steps ? localSteps : null,
+      });
       setPrepUnsaved(false);
     } catch (err) {
       setPrepError(err instanceof Error ? err.message : 'Failed to save prep tasks to recipe.');
@@ -716,11 +731,11 @@ export function CookModeView({
                             className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 ${grp.theme.headerBg}`}
                           >
                             <div className="flex min-w-0 items-center gap-2">
-                              {grp.bowlNumber != null ? (
+                              {grp.bowlLetter != null ? (
                                 <span
                                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold text-white ${grp.theme.checkFill}`}
                                 >
-                                  {grp.bowlNumber}
+                                  {grp.bowlLetter}
                                 </span>
                               ) : (
                                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
@@ -893,7 +908,7 @@ export function CookModeView({
                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                                       >
                                         <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                                        {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                                        {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
                                       </span>
                                     ))}
                                   </span>
@@ -952,7 +967,7 @@ export function CookModeView({
                             className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
                           >
                             <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                            {b.bowlNumber != null ? `${b.bowlNumber} · ${b.name}` : b.name}
+                            {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
                           </span>
                         ))}
                       </li>
@@ -1094,8 +1109,8 @@ export function CookModeView({
                                         <span
                                           className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                         />
-                                        {bowlBadge.bowlNumber != null
-                                          ? `${bowlBadge.bowlNumber} · ${bowlBadge.name}`
+                                        {bowlBadge.bowlLetter != null
+                                          ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                           : bowlBadge.name}
                                       </span>
                                     )}
@@ -1117,7 +1132,7 @@ export function CookModeView({
             )}
 
             <ol className="space-y-4">
-              {data.steps.map((step, idx) => {
+              {localSteps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
                 const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
@@ -1162,7 +1177,11 @@ export function CookModeView({
                             done ? 'text-[#6B6056] line-through' : 'text-[#1F1B18]'
                           }`}
                         >
-                          {step.text}
+                          <StepTextWithBowls
+                            text={step.text}
+                            miseEnPlaceEnabled={miseEnPlaceEnabled}
+                            bowlByLetter={bowlByLetter}
+                          />
                         </p>
 
                         {timer && step.timer_minutes && (
@@ -1269,8 +1288,8 @@ export function CookModeView({
                                                 <span
                                                   className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                                 />
-                                                {bowlBadge.bowlNumber != null
-                                                  ? `${bowlBadge.bowlNumber} · ${bowlBadge.name}`
+                                                {bowlBadge.bowlLetter != null
+                                                  ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                                   : bowlBadge.name}
                                               </span>
                                             )}

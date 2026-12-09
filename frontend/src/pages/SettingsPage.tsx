@@ -17,6 +17,7 @@ import {
 import { api } from '../api/client';
 import { HEALTH_REFRESH_EVENT } from '../App';
 import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from '../types/recipe';
+import { hasStepBowlRefs } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 export function SettingsPage() {
@@ -47,10 +48,23 @@ export function SettingsPage() {
   const [savedToast, setSavedToast] = useState(false);
   const [copiedShortcut, setCopiedShortcut] = useState(false);
 
+  const [backfillIncludeUpdated, setBackfillIncludeUpdated] = useState(false);
+  const [backfillState, setBackfillState] = useState<{
+    running: boolean;
+    total: number;
+    processed: number;
+    updated: number;
+    skipped: number;
+    currentTitle: string;
+    errors: string[];
+    cancelled: boolean;
+  } | null>(null);
+
   const mountedRef = useRef(true);
   const testAbortRef = useRef<AbortController | null>(null);
   const geminiAbortRef = useRef<AbortController | null>(null);
   const whisperAbortRef = useRef<AbortController | null>(null);
+  const backfillAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const shortcutInputRef = useRef<HTMLInputElement | null>(null);
@@ -62,6 +76,7 @@ export function SettingsPage() {
       testAbortRef.current?.abort();
       geminiAbortRef.current?.abort();
       whisperAbortRef.current?.abort();
+      backfillAbortRef.current?.abort();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -70,6 +85,132 @@ export function SettingsPage() {
       }
     };
   }, []);
+
+  const handleBackfillPrepBowls = async () => {
+    if (backfillState?.running) return;
+    backfillAbortRef.current?.abort();
+    const controller = new AbortController();
+    backfillAbortRef.current = controller;
+
+    setBackfillState({
+      running: true,
+      total: 0,
+      processed: 0,
+      updated: 0,
+      skipped: 0,
+      currentTitle: 'Loading recipes…',
+      errors: [],
+      cancelled: false,
+    });
+
+    try {
+      const recipes = await api.listRecipes('', '', controller.signal);
+      if (controller.signal.aborted || !mountedRef.current) return;
+
+      let updated = 0;
+      let skipped = 0;
+      const errors: string[] = [];
+
+      setBackfillState({
+        running: true,
+        total: recipes.length,
+        processed: 0,
+        updated: 0,
+        skipped: 0,
+        currentTitle: recipes[0]?.title ?? '',
+        errors: [],
+        cancelled: false,
+      });
+
+      for (let idx = 0; idx < recipes.length; idx += 1) {
+        if (controller.signal.aborted || !mountedRef.current) break;
+        const item = recipes[idx];
+        setBackfillState({
+          running: true,
+          total: recipes.length,
+          processed: idx,
+          updated,
+          skipped,
+          currentTitle: item.title,
+          errors: [...errors],
+          cancelled: false,
+        });
+
+        try {
+          const detail = await api.getRecipe(item.id, undefined, controller.signal);
+          if (controller.signal.aborted || !mountedRef.current) break;
+          const baseVer = detail.active_version;
+          const baseData = baseVer.data;
+
+          const alreadyHasBowlsAndRefs =
+            baseData.prep_tasks.some((t) => Boolean(t.bowl?.trim())) &&
+            hasStepBowlRefs(baseData.steps);
+
+          if (!backfillIncludeUpdated && alreadyHasBowlsAndRefs) {
+            skipped += 1;
+            continue;
+          }
+
+          const res = await api.generateMiseEnPlace(item.id, baseVer.id, controller.signal);
+          if (controller.signal.aborted || !mountedRef.current) break;
+
+          if (res.prep_tasks.length > 0) {
+            await api.createVersion(item.id, {
+              parent_version_id: baseVer.id,
+              label: 'Mise en Place',
+              change_summary: 'Updated lettered Prep Bowls and step references',
+              data: {
+                ...baseData,
+                prep_tasks: res.prep_tasks,
+                ...(res.steps && res.steps.length > 0 ? { steps: res.steps } : {}),
+              },
+              set_as_current: true,
+            });
+            updated += 1;
+          } else {
+            skipped += 1;
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') break;
+          errors.push(
+            `${item.title}: ${err instanceof Error ? err.message : 'Failed to update recipe.'}`
+          );
+        }
+      }
+
+      if (mountedRef.current) {
+        setBackfillState({
+          running: false,
+          total: recipes.length,
+          processed: controller.signal.aborted ? updated + skipped + errors.length : recipes.length,
+          updated,
+          skipped,
+          currentTitle: '',
+          errors,
+          cancelled: controller.signal.aborted,
+        });
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (mountedRef.current) {
+          setBackfillState((prev) => (prev ? { ...prev, running: false, cancelled: true } : null));
+        }
+        return;
+      }
+      if (mountedRef.current) {
+        setBackfillState({
+          running: false,
+          total: 0,
+          processed: 0,
+          updated: 0,
+          skipped: 0,
+          currentTitle: '',
+          errors: [err instanceof Error ? err.message : 'Failed to load recipes.'],
+          cancelled: false,
+        });
+      }
+    }
+  };
 
   const loadModels = useCallback(async (urlToTest: string) => {
     testAbortRef.current?.abort();
@@ -832,9 +973,107 @@ export function SettingsPage() {
 
         <p className="text-xs text-[#6B6056]">
           {miseEnPlaceEnabled
-            ? 'Mise en Place is enabled: Cook Mode opens on your color-coded prep bowls first, and Back from Cook returns to Mise en Place before returning to the recipe.'
-            : 'Prep as You Go is active: Cook Mode opens straight to the cooking steps, keeping essential or long prep upfront and tucking shorter prep safely into passive simmering/roasting timers (never cramming long prep into short gaps).'}
+            ? 'Mise en Place is enabled: Cook Mode opens on your color-coded lettered prep bowls (Bowl A, Bowl B…) first, recipe steps highlight matching (Bowl A) tags, and Back from Cook returns to Mise en Place before returning to the recipe.'
+            : 'Prep as You Go is active: Cook Mode opens straight to the cooking steps (hiding bowl letters), keeping essential or long prep upfront and tucking shorter prep safely into passive simmering/roasting timers.'}
         </p>
+
+        {/* Batch Upgrade Existing Recipes */}
+        <div className="space-y-2.5 border-t border-[#F2ECE3] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-[#1F1B18]">
+                Update Existing Recipes with Lettered Prep Bowls &amp; Step Refs
+              </p>
+              <p className="text-[11px] text-[#6B6056]">
+                Runs your active AI provider over saved recipes to organize 1-bowl-per-card prep
+                and add inline <code className="font-mono">(Bowl A)</code> references in steps
+                (saved as a new version so nothing is lost).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {backfillState?.running ? (
+                <button
+                  type="button"
+                  onClick={() => backfillAbortRef.current?.abort()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleBackfillPrepBowls}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2] px-3 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Update Existing Recipes
+                </button>
+              )}
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-[#6B6056]">
+            <input
+              type="checkbox"
+              checked={backfillIncludeUpdated}
+              disabled={Boolean(backfillState?.running)}
+              onChange={(e) => setBackfillIncludeUpdated(e.target.checked)}
+              className="rounded border-[#C8BEB0] accent-[#3D6B56]"
+            />
+            Also re-generate recipes that already have lettered bowls &amp; step references
+          </label>
+
+          {backfillState && (
+            <div className="space-y-1.5 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 text-xs">
+              {backfillState.running ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 font-medium text-[#1F1B18]">
+                    <span className="truncate">
+                      {backfillState.total > 0
+                        ? `Processing ${Math.min(backfillState.processed + 1, backfillState.total)}/${backfillState.total}: ${backfillState.currentTitle}`
+                        : backfillState.currentTitle}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[#2E5443]">
+                      {backfillState.updated} updated · {backfillState.skipped} skipped
+                    </span>
+                  </div>
+                  {backfillState.total > 0 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
+                      <div
+                        className="h-full rounded-full bg-[#3D6B56] transition-all"
+                        style={{
+                          width: `${Math.round(
+                            (backfillState.processed / backfillState.total) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="font-medium text-[#2E5443]">
+                  {backfillState.cancelled ? 'Cancelled — ' : 'Done — '}
+                  Updated <strong>{backfillState.updated}</strong> recipe
+                  {backfillState.updated === 1 ? '' : 's'}
+                  {backfillState.skipped > 0
+                    ? `, skipped ${backfillState.skipped} already up to date`
+                    : ''}
+                  {backfillState.errors.length > 0
+                    ? `, ${backfillState.errors.length} failed`
+                    : ''}
+                  .
+                </div>
+              )}
+              {backfillState.errors.length > 0 && (
+                <ul className="space-y-0.5 text-[11px] text-rose-800">
+                  {backfillState.errors.map((errMsg, idx) => (
+                    <li key={idx}>• {errMsg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Phone Share Setup (iOS Shortcut + Android PWA) */}

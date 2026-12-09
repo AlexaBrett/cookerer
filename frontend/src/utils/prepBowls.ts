@@ -138,7 +138,7 @@ export const SUGGESTED_BOWL_NAMES = [
 export interface PrepBowlGroup {
   key: string;
   name: string;
-  bowlNumber: number | null;
+  bowlLetter: string | null;
   color: ActiveBowlColor;
   theme: BowlColorTheme;
   tasks: PrepTaskItem[];
@@ -147,9 +147,64 @@ export interface PrepBowlGroup {
 export interface IngredientBowlBadge {
   key: string;
   name: string;
-  bowlNumber: number | null;
+  bowlLetter: string | null;
   color: ActiveBowlColor;
   theme: BowlColorTheme;
+}
+
+export function bowlIndexToLetter(index: number): string {
+  if (index < 0) return '';
+  let n = index;
+  const chars: string[] = [];
+  while (true) {
+    chars.push(String.fromCharCode(65 + (n % 26)));
+    n = Math.floor(n / 26) - 1;
+    if (n < 0) break;
+  }
+  return chars.reverse().join('');
+}
+
+const STEP_BOWL_REF_RE = /[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]/gi;
+
+export type StepBowlToken =
+  | { type: 'text'; value: string }
+  | { type: 'bowl'; letter: string; raw: string };
+
+export function parseStepBowlTokens(text: string): StepBowlToken[] {
+  const tokens: StepBowlToken[] = [];
+  STEP_BOWL_REF_RE.lastIndex = 0;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = STEP_BOWL_REF_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ type: 'text', value: text.slice(lastIndex, match.index) });
+    }
+    tokens.push({
+      type: 'bowl',
+      letter: match[1].toUpperCase(),
+      raw: match[0],
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    tokens.push({ type: 'text', value: text.slice(lastIndex) });
+  }
+  return tokens;
+}
+
+export function stripStepBowlRefs(text: string): string {
+  return text
+    .replace(STEP_BOWL_REF_RE, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim();
+}
+
+export function hasStepBowlRefs(steps: StepItem[]): boolean {
+  return steps.some((s) => {
+    STEP_BOWL_REF_RE.lastIndex = 0;
+    return STEP_BOWL_REF_RE.test(s.text);
+  });
 }
 
 export function isActiveBowlColor(val: string | undefined): val is ActiveBowlColor {
@@ -176,6 +231,7 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   hasBowls: boolean;
   groups: PrepBowlGroup[];
   ingredientBowls: Map<string, IngredientBowlBadge[]>;
+  bowlByLetter: Map<string, PrepBowlGroup>;
 } {
   const hasBowls = tasks.some((t) => Boolean(t.bowl?.trim()));
   const groupMap = new Map<
@@ -225,24 +281,29 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   };
 
   const groups: PrepBowlGroup[] = [];
+  const bowlByLetter = new Map<string, PrepBowlGroup>();
   let bowlSeq = 0;
   for (const [key, entry] of groupMap.entries()) {
     const color = entry.explicitColor || pickNextColor();
-    const bowlNumber = entry.isExplicitBowl ? ++bowlSeq : null;
-    groups.push({
+    const bowlLetter = entry.isExplicitBowl ? bowlIndexToLetter(bowlSeq++) : null;
+    const grp: PrepBowlGroup = {
       key,
       name: entry.name,
-      bowlNumber,
+      bowlLetter,
       color,
       theme: BOWL_THEMES[color],
       tasks: entry.tasks,
-    });
+    };
+    groups.push(grp);
+    if (bowlLetter) {
+      bowlByLetter.set(bowlLetter, grp);
+    }
   }
 
   const ingredientBowls = new Map<string, IngredientBowlBadge[]>();
   if (hasBowls) {
     for (const grp of groups) {
-      if (!grp.name || grp.bowlNumber === null) continue;
+      if (!grp.name || grp.bowlLetter === null) continue;
       for (const task of grp.tasks) {
         for (const ingId of task.ingredient_ids) {
           const list = ingredientBowls.get(ingId) ?? [];
@@ -250,7 +311,7 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
             list.push({
               key: grp.key,
               name: grp.name,
-              bowlNumber: grp.bowlNumber,
+              bowlLetter: grp.bowlLetter,
               color: grp.color,
               theme: grp.theme,
             });
@@ -261,7 +322,7 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
     }
   }
 
-  return { hasBowls, groups, ingredientBowls };
+  return { hasBowls, groups, ingredientBowls, bowlByLetter };
 }
 
 export const DEFAULT_PREP_TASK_MINUTES = 3;
@@ -304,7 +365,7 @@ export function buildPrepAsYouGoPlan(
           bowlBadgeByTaskId.set(t.id, {
             key: grp.key,
             name: grp.name,
-            bowlNumber: grp.bowlNumber,
+            bowlLetter: grp.bowlLetter,
             color: grp.color,
             theme: grp.theme,
           });

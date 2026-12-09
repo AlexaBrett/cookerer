@@ -16,7 +16,10 @@ from app.schemas import (
     MiseEnPlaceGenerateResponse,
     PrepTaskItem,
     RecipeData,
+    StepItem,
     ensure_item_ids,
+    get_bowl_letter_map,
+    sanitize_step_bowl_refs,
 )
 from app.services import gemini_client, llm_client, scraper, social_extractor, whisper_client
 from app.services.context_builder import format_recipe_markdown
@@ -32,16 +35,47 @@ Rules:
   - **1 `bowl` = 1 literal physical bowl, ramekin, jug, or container** whose contents can sit **together in the exact same vessel** and go into the pan at the **exact same moment**.
   - **NEVER bundle separate containers into one broad category** (do NOT create vague buckets like "Vegetables & Aromatics", "Spice Mix & Sauce Base", or "Creamy Base" with text saying "keep in separate containers"). Split every separate addition into its own concrete bowl (e.g. `"Onion & Carrot"`, `"Garlic & Ginger"`, `"Whole Spices"`, `"Ground Spices"`, `"Yoghurt"`, `"Coconut Cream"`, `"Single Cream & Finishing Spices"`, `"Garnish"`).
   - **Keep each `text` crisp and scannable** — 1 short ingredient/prep bullet per item (e.g. `"Finely dice 2 large onions"` and `"Peel & finely grate 1 small carrot"` as separate short items inside `bowl: "Onion & Carrot"`). Omit redundant phrasing like `"place in a small bowl"` or `"into separate containers"` because the `bowl` card already IS the bowl.
-  - Order tasks grouped by `bowl` strictly in the order the cook will grab each bowl during cooking.
+  - Order tasks grouped by `bowl` strictly in the order the cook will grab each bowl during cooking. Bowls are automatically lettered in order of first appearance: first distinct bowl = `Bowl A`, second = `Bowl B`, third = `Bowl C`, etc.
   - Assign each distinct `bowl` a `bowl_color` from: `terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose` (rotate through unused colors before repeating; every task in the same `bowl` must share the exact same `bowl_color`).
 - Also support Prep-as-You-Go timing on every prep task: set realistic `estimated_minutes` (integer minutes, e.g. 2, 5, 10) and `jit_placement` (`"upfront"` or `"during_step"`). Use `"during_step"` ONLY for prep needed in a LATER step that can comfortably be done during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — NEVER during active searing/stir-frying/stirring) AND only when the combined `estimated_minutes` of tasks assigned to that step safely fits within ~75% of that step's `timer_minutes` (never in a <5 min gap; leave at least 2 min buffer). When `jit_placement` is `"during_step"`, set `jit_step_id` to that earlier passive step's 1-based step number (e.g. `"2"`). Put everything needed right away or too long for available passive gaps as `jit_placement: "upfront"` with `jit_step_id: ""`.
-- Keep `steps` clear, concise, and actionable. Set `timer_minutes` (integer minutes) when a step specifies a concrete wait/cook duration.
+- Keep `steps` clear, concise, and actionable. Set `timer_minutes` (integer minutes) when a step specifies a concrete wait/cook duration. Whenever a step instructs adding or using the contents of a prep bowl, include its letter in brackets right after the ingredient(s) — e.g. `"Add the whole spices (Bowl B) and sizzle 30 seconds"`, `"Stir in the onion and carrot (Bowl C)"`. Always use the exact format `(Bowl A)`, `(Bowl B)`, `(Bowl C)` matching the sequential order of distinct bowls in `prep_tasks` (use separate brackets like `(Bowl D)` and `(Bowl E)` if two bowls are added in one step).
 - Generate 2-5 concise lowercase `tags` (e.g. "pasta", "quick", "weeknight", "vegetarian").
 - Do not invent ingredients that aren't implied or stated in the source."""
 
 
 class _PrepTasksEnvelope(BaseModel):
     prep_tasks: list[PrepTaskItem] = Field(default_factory=list)
+    steps: list[StepItem] = Field(
+        default_factory=list,
+        description="The recipe's exact steps (preserving each step's id, timer_minutes, and instruction), updated only to include '(Bowl A)', '(Bowl B)', etc. where each bowl's contents are added.",
+    )
+
+
+def _merge_bowl_annotated_steps(
+    original_steps: list[StepItem],
+    proposed_steps: list[StepItem],
+    valid_letters: set[str],
+) -> list[StepItem] | None:
+    """Safely merge AI-annotated step texts onto existing steps without losing IDs, timers, or order."""
+    if not original_steps or not proposed_steps:
+        return None
+
+    proposed_by_id = {s.id.strip(): s for s in proposed_steps if s.id and s.id.strip()}
+    paired: list[tuple[StepItem, StepItem]] = []
+    if all(orig.id in proposed_by_id for orig in original_steps):
+        paired = [(orig, proposed_by_id[orig.id]) for orig in original_steps]
+    elif len(proposed_steps) == len(original_steps):
+        paired = list(zip(original_steps, proposed_steps, strict=True))
+    else:
+        return None
+
+    merged: list[StepItem] = []
+    for orig, prop in paired:
+        cleaned = sanitize_step_bowl_refs(prop.text, valid_letters) if prop.text.strip() else orig.text
+        merged.append(
+            orig.model_copy(update={"text": cleaned or orig.text})
+        )
+    return merged
 
 
 def _read_ingest_configs() -> tuple[LLMConfig, str, str]:
@@ -147,12 +181,25 @@ async def parse_recipe(payload: IngestParseRequest):
             extraction_method = f"jsonld+{provider_tag}"
         else:
             extraction_method = provider_tag
+        normalized_parsed = ensure_item_ids(parsed)
+        valid_letters = set(get_bowl_letter_map(normalized_parsed.prep_tasks).values())
+        if valid_letters and normalized_parsed.steps:
+            normalized_parsed = normalized_parsed.model_copy(
+                update={
+                    "steps": [
+                        s.model_copy(
+                            update={"text": sanitize_step_bowl_refs(s.text, valid_letters) or s.text}
+                        )
+                        for s in normalized_parsed.steps
+                    ]
+                }
+            )
         return IngestParseResponse(
             source_type="url" if source_type == "url" else "paste",
             source_url=source_url,
             source_raw=raw_text,
             extraction_method=extraction_method,
-            data=ensure_item_ids(parsed),
+            data=normalized_parsed,
         )
     except llm_client.LLMError as exc:
         if jsonld_node is not None:
@@ -199,11 +246,16 @@ async def generate_mise_en_place(
         "- Write 1 short, scannable ingredient/action per task item inside its bowl (e.g. 'Finely dice 2 large onions' "
         "and 'Peel & finely grate 1 small carrot' as two short bullets inside 'Onion & Carrot'). NEVER write filler "
         "like 'place together in a small bowl' or 'into separate containers' inside `text` — the bowl card IS the bowl.\n"
-        "- Order bowls strictly in the sequence the cook grabs them during cooking.\n"
+        "- Order bowls strictly in the sequence the cook grabs them during cooking. Bowls are automatically lettered "
+        "in order of first appearance: 1st distinct bowl = Bowl A, 2nd = Bowl B, 3rd = Bowl C, etc.\n"
         "- Assign each distinct `bowl` a `bowl_color` from: `terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, "
         "`plum`, `rose` (rotate through unused colors before repeating; every task in the same `bowl` MUST share the "
         "exact same `bowl_color`).\n"
         "- Reference exact ingredient IDs (e.g. ing_xxxx) in `ingredient_ids` for each task.\n"
+        "- ALSO return `steps`: copy EVERY existing step from the recipe in the exact same order, keeping each step's "
+        "exact `id` (e.g. step_xxxx), `timer_minutes`, and cooking instructions, and ONLY insert `(Bowl A)`, `(Bowl B)`, "
+        "`(Bowl C)` in brackets right where each prep bowl's contents are added or used (replacing any outdated bowl "
+        "references). Use separate brackets like `(Bowl D)` and `(Bowl E)` if two bowls are added in the same step.\n"
         "- Also set Prep-as-You-Go timing on every task: realistic `estimated_minutes` (integer minutes) and "
         "`jit_placement` ('upfront' or 'during_step'). Use 'during_step' ONLY for prep needed in a LATER step that "
         "comfortably fits during an earlier PASSIVE timed step (simmering, boiling, roasting, baking, resting — never "
@@ -227,4 +279,6 @@ async def generate_mise_en_place(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     normalized = ensure_item_ids(data.model_copy(update={"prep_tasks": envelope.prep_tasks}))
-    return MiseEnPlaceGenerateResponse(prep_tasks=normalized.prep_tasks)
+    valid_letters = set(get_bowl_letter_map(normalized.prep_tasks).values())
+    merged_steps = _merge_bowl_annotated_steps(normalized.steps, envelope.steps, valid_letters)
+    return MiseEnPlaceGenerateResponse(prep_tasks=normalized.prep_tasks, steps=merged_steps)

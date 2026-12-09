@@ -15,6 +15,7 @@ import type {
   RecipeDetailOut,
   RecipeListItemOut,
   SettingsOut,
+  StepItem,
   VersionDetailOut,
 } from '../types/recipe';
 
@@ -103,11 +104,14 @@ export const api = {
     }),
 
   generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
-    request<{ prep_tasks: PrepTaskItem[] }>(`/recipes/${enc(recipeId)}/mise-en-place/generate`, {
-      method: 'POST',
-      body: JSON.stringify({ version_id: versionId ?? null }),
-      signal,
-    }),
+    request<{ prep_tasks: PrepTaskItem[]; steps?: StepItem[] | null }>(
+      `/recipes/${enc(recipeId)}/mise-en-place/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ version_id: versionId ?? null }),
+        signal,
+      }
+    ),
 
   listRecipes: (q = '', tag = '', signal?: AbortSignal) => {
     const params = new URLSearchParams();

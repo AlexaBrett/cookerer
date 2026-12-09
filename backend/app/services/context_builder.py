@@ -3,7 +3,7 @@ from __future__ import annotations
 from pydantic import ValidationError
 
 from app.models import Note, Recipe, RecipeVersion
-from app.schemas import ChatContextSummary, RecipeData, RecipeDiff
+from app.schemas import ChatContextSummary, RecipeData, RecipeDiff, get_bowl_letter_map
 from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
@@ -48,12 +48,15 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
 
     if data.prep_tasks:
         lines.append("\n## Mise en Place (Prep Tasks)")
+        bowl_letters = get_bowl_letter_map(data.prep_tasks)
         for idx, task in enumerate(data.prep_tasks, start=1):
             id_tag = f"[{task.id}] " if task.id else ""
             meta_parts: list[str] = []
             if task.bowl:
+                letter = bowl_letters.get(task.bowl.lower(), "")
+                bowl_label = f"Bowl {letter}: {task.bowl}" if letter else f"Bowl: {task.bowl}"
                 color_bit = f", color: {task.bowl_color}" if task.bowl_color else ""
-                meta_parts.append(f"Bowl: {task.bowl}{color_bit}")
+                meta_parts.append(f"{bowl_label}{color_bit}")
             if task.estimated_minutes is not None:
                 meta_parts.append(f"~{task.estimated_minutes}m")
             if task.jit_placement == "during_step" and task.jit_step_id:

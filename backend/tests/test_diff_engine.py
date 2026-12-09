@@ -424,8 +424,8 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     assert dup_diff.prep_tasks.removed[0].bowl == "Marinade"
 
     md = format_recipe_markdown(after, 2, "Bowl polish")
-    assert "(Bowl: Finishing Bowl, color: sage)" in md
-    assert "(Bowl: Garnish, color: sage)" in md
+    assert "(Bowl A: Finishing Bowl, color: sage)" in md
+    assert "(Bowl B: Garnish, color: sage)" in md
 
 
 def test_prep_as_you_go_time_budget_guardrail_and_diffs():
@@ -552,3 +552,28 @@ def test_prep_as_you_go_time_budget_guardrail_and_diffs():
     }
     diff_txt = format_diff_for_llm(diff, "v1", "v2")
     assert "timing: Upfront (~3m) -> During Step 1 (~3m)" in diff_txt
+
+
+def test_bowl_letter_mapping_and_step_ref_sanitization():
+    from app.schemas import bowl_index_to_letter, get_bowl_letter_map, sanitize_step_bowl_refs
+
+    assert bowl_index_to_letter(0) == "A"
+    assert bowl_index_to_letter(1) == "B"
+    assert bowl_index_to_letter(25) == "Z"
+    assert bowl_index_to_letter(26) == "AA"
+
+    tasks = [
+        PrepTaskItem(text="Dice onion", bowl="Onion & Carrot", bowl_color="sage"),
+        PrepTaskItem(text="Grate carrot", bowl="onion & carrot", bowl_color="sage"),
+        PrepTaskItem(text="Mince garlic", bowl="Garlic & Ginger", bowl_color="sky"),
+        PrepTaskItem(text="Preheat oven", bowl=""),
+    ]
+    letters = get_bowl_letter_map(tasks)
+    assert letters == {"onion & carrot": "A", "garlic & ginger": "B"}
+
+    # Normalizes brackets/case for valid bowls and strips nonexistent bowl letters cleanly
+    raw = "Add onions [bowl a], then add garlic (Bowl b) and mystery spice (Bowl Z)."
+    assert (
+        sanitize_step_bowl_refs(raw, set(letters.values()))
+        == "Add onions (Bowl A), then add garlic (Bowl B) and mystery spice."
+    )
