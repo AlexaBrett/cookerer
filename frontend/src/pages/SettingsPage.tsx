@@ -4,23 +4,34 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  KeyRound,
   Mic,
   RefreshCw,
   Server,
   Smartphone,
+  Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { HEALTH_REFRESH_EVENT } from '../App';
-import type { OllamaModelInfo, SettingsOut } from '../types/recipe';
+import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from '../types/recipe';
 
 export function SettingsPage() {
   const [settings, setSettings] = useState<SettingsOut | null>(null);
+  const [provider, setProvider] = useState<LLMProvider>('ollama');
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [models, setModels] = useState<OllamaModelInfo[]>([]);
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('');
+  const [geminiApiKeySet, setGeminiApiKeySet] = useState(false);
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [geminiModels, setGeminiModels] = useState<GeminiModelInfo[]>([]);
+  const [geminiTesting, setGeminiTesting] = useState(false);
+  const [geminiStatus, setGeminiStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const [whisperBaseUrl, setWhisperBaseUrl] = useState('');
   const [whisperModel, setWhisperModel] = useState('');
@@ -35,6 +46,7 @@ export function SettingsPage() {
 
   const mountedRef = useRef(true);
   const testAbortRef = useRef<AbortController | null>(null);
+  const geminiAbortRef = useRef<AbortController | null>(null);
   const whisperAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -45,6 +57,7 @@ export function SettingsPage() {
     return () => {
       mountedRef.current = false;
       testAbortRef.current?.abort();
+      geminiAbortRef.current?.abort();
       whisperAbortRef.current?.abort();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -125,6 +138,36 @@ export function SettingsPage() {
     }
   }, []);
 
+  const testGeminiConnection = useCallback(async (overrideKey?: string) => {
+    geminiAbortRef.current?.abort();
+    const controller = new AbortController();
+    geminiAbortRef.current = controller;
+
+    setGeminiTesting(true);
+    setGeminiStatus(null);
+    try {
+      const res = await api.testGemini(overrideKey?.trim() || undefined, controller.signal);
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setGeminiModels(res.models);
+      setGeminiStatus({
+        ok: true,
+        msg: `Connected to Google Gemini API — found ${res.models.length} model(s).`,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setGeminiModels([]);
+      setGeminiStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Could not connect to Gemini API.',
+      });
+    } finally {
+      if (mountedRef.current && geminiAbortRef.current === controller) {
+        setGeminiTesting(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     api
@@ -132,11 +175,20 @@ export function SettingsPage() {
       .then((s) => {
         if (!mounted) return;
         setSettings(s);
+        setProvider(s.llm_provider || 'ollama');
         setBaseUrl(s.ollama_base_url);
         setModel(s.ollama_model);
+        setGeminiApiKeySet(Boolean(s.gemini_api_key_set));
+        setGeminiModel(s.gemini_model || 'gemini-2.5-flash');
         setWhisperBaseUrl(s.whisper_base_url || '');
         setWhisperModel(s.whisper_model || '');
-        loadModels(s.ollama_base_url);
+        if ((s.llm_provider || 'ollama') === 'gemini') {
+          if (s.gemini_api_key_set) {
+            testGeminiConnection();
+          }
+        } else {
+          loadModels(s.ollama_base_url);
+        }
         if (s.whisper_base_url) {
           testWhisperConnection(s.whisper_base_url);
         }
@@ -148,41 +200,100 @@ export function SettingsPage() {
     return () => {
       mounted = false;
     };
-  }, [loadModels, testWhisperConnection]);
+  }, [loadModels, testGeminiConnection, testWhisperConnection]);
+
+  const handleClearGeminiKey = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    geminiAbortRef.current?.abort();
+    setGeminiTesting(false);
+    try {
+      const updated = await api.updateSettings({ gemini_api_key: '' });
+      if (!mountedRef.current) return;
+      geminiAbortRef.current?.abort();
+      setGeminiTesting(false);
+      setGeminiStatus(null);
+      setGeminiModels([]);
+      setSettings(updated);
+      setGeminiApiKeySet(Boolean(updated.gemini_api_key_set));
+      setGeminiApiKeyInput('');
+      window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
+    } catch (err) {
+      if (mountedRef.current) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to clear Gemini API key.');
+      }
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || settings === null) return;
+    if (provider === 'gemini' && !geminiApiKeySet && !geminiApiKeyInput.trim()) {
+      setSaveError('Enter a Google Gemini API key before activating Gemini.');
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
     setSavedToast(false);
     try {
       const payload: {
-        ollama_base_url: string;
-        ollama_model: string;
+        llm_provider: LLMProvider;
+        ollama_base_url?: string;
+        ollama_model?: string;
+        gemini_api_key?: string;
+        gemini_model?: string;
         whisper_base_url: string;
         whisper_model?: string;
       } = {
-        ollama_base_url: baseUrl.trim(),
-        ollama_model: model.trim(),
+        llm_provider: provider,
         whisper_base_url: whisperBaseUrl.trim(),
       };
-      if (whisperModel.trim()) {
-        payload.whisper_model = whisperModel.trim();
+      if (provider === 'ollama') {
+        if (baseUrl.trim()) payload.ollama_base_url = baseUrl.trim();
+        if (model.trim()) payload.ollama_model = model.trim();
+      } else {
+        if (geminiModel.trim()) payload.gemini_model = geminiModel.trim();
+        if (geminiApiKeyInput.trim()) payload.gemini_api_key = geminiApiKeyInput.trim();
       }
+      if (whisperModel.trim()) payload.whisper_model = whisperModel.trim();
+
       const updated = await api.updateSettings(payload);
       if (!mountedRef.current) return;
-      const prevUrl = settings?.ollama_base_url;
-      const prevWhisperUrl = settings?.whisper_base_url;
+      const prevProvider = settings.llm_provider;
+      const prevUrl = settings.ollama_base_url;
+      const prevWhisperUrl = settings.whisper_base_url;
+      const replacedGeminiKey = provider === 'gemini' && Boolean(geminiApiKeyInput.trim());
+
       setSettings(updated);
+      setProvider(updated.llm_provider);
       setBaseUrl(updated.ollama_base_url);
       setModel(updated.ollama_model);
+      setGeminiModel(updated.gemini_model);
+      setGeminiApiKeySet(Boolean(updated.gemini_api_key_set));
+      if (provider === 'gemini') {
+        setGeminiApiKeyInput('');
+      }
       setWhisperBaseUrl(updated.whisper_base_url || '');
       setWhisperModel(updated.whisper_model || '');
       setSavedToast(true);
       window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
-      if (prevUrl !== updated.ollama_base_url) {
+
+      if (
+        updated.llm_provider === 'ollama' &&
+        (prevProvider !== 'ollama' || prevUrl !== updated.ollama_base_url)
+      ) {
         loadModels(updated.ollama_base_url);
+      }
+      if (
+        updated.llm_provider === 'gemini' &&
+        updated.gemini_api_key_set &&
+        (prevProvider !== 'gemini' || replacedGeminiKey || geminiModels.length === 0)
+      ) {
+        testGeminiConnection();
       }
       if (!updated.whisper_base_url) {
         whisperAbortRef.current?.abort();
@@ -247,8 +358,8 @@ export function SettingsPage() {
       <div>
         <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">Settings</h1>
         <p className="mt-1 text-sm text-[#6B6056]">
-          Point Cookerer at your Unraid Ollama instance and switch models live without restarting
-          the container.
+          Switch live between your local Unraid Ollama server and Google Gemini API without
+          restarting the container.
         </p>
       </div>
 
@@ -256,9 +367,58 @@ export function SettingsPage() {
         onSubmit={handleSave}
         className="space-y-5 rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs"
       >
-        <div className="flex items-center gap-2 border-b border-[#E5DDD2] pb-3">
-          <Server className="h-5 w-5 text-[#C8553D]" />
-          <h2 className="font-display text-lg font-semibold text-[#1F1B18]">Ollama Connection</h2>
+        <div className="space-y-3 border-b border-[#E5DDD2] pb-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-[#C8553D]" />
+            <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-[#1F1B18]">
+              AI Provider
+            </h2>
+          </div>
+
+          <div
+            role="group"
+            aria-labelledby="ai-provider-heading"
+            className="grid grid-cols-2 gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1"
+          >
+            <button
+              type="button"
+              aria-pressed={provider === 'ollama'}
+              disabled={saving || settings === null}
+              onClick={() => {
+                geminiAbortRef.current?.abort();
+                setGeminiTesting(false);
+                setSaveError(null);
+                setProvider('ollama');
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                provider === 'ollama'
+                  ? 'bg-[#1F1B18] text-white shadow-xs'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <Server className="h-3.5 w-3.5" aria-hidden="true" />
+              Local Ollama
+            </button>
+            <button
+              type="button"
+              aria-pressed={provider === 'gemini'}
+              disabled={saving || settings === null}
+              onClick={() => {
+                testAbortRef.current?.abort();
+                setTesting(false);
+                setSaveError(null);
+                setProvider('gemini');
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                provider === 'gemini'
+                  ? 'bg-[#1F1B18] text-white shadow-xs'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Google Gemini API
+            </button>
+          </div>
         </div>
 
         {saveError && (
@@ -270,98 +430,224 @@ export function SettingsPage() {
           </div>
         )}
 
-        <div>
-          <label
-            htmlFor="ollama-base-url"
-            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
-          >
-            Ollama Base URL
-          </label>
-          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
-            <input
-              id="ollama-base-url"
-              type="url"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="http://192.168.1.50:11434"
-              className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
-              required
-            />
-            <button
-              type="button"
-              onClick={() => loadModels(baseUrl.trim())}
-              disabled={testing || !baseUrl.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />
-              Test &amp; Refresh
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-[#6B6056]">
-            On Unraid: use your server LAN IP (e.g.{' '}
-            <code className="font-mono">http://192.168.1.x:11434</code>) or container name (
-            <code className="font-mono">http://ollama:11434</code>) if sharing a custom Docker
-            bridge network.
-          </p>
-        </div>
+        {provider === 'ollama' ? (
+          <div className="space-y-4">
+            <div>
+              <label
+                htmlFor="ollama-base-url"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+              >
+                Ollama Base URL
+              </label>
+              <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="ollama-base-url"
+                  type="url"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="http://192.168.1.50:11434"
+                  className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => loadModels(baseUrl.trim())}
+                  disabled={testing || saving || !baseUrl.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />
+                  Test &amp; Refresh
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-[#6B6056]">
+                On Unraid: use your server LAN IP (e.g.{' '}
+                <code className="font-mono">http://192.168.1.x:11434</code>) or container name (
+                <code className="font-mono">http://ollama:11434</code>) if sharing a custom Docker
+                bridge network.
+              </p>
+            </div>
 
-        {testStatus && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-              testStatus.ok
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-800'
-            }`}
-          >
-            {testStatus.ok ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            {testStatus && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  testStatus.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                {testStatus.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                )}
+                <span>{testStatus.msg}</span>
+              </div>
             )}
-            <span>{testStatus.msg}</span>
+
+            <div>
+              <label
+                htmlFor="ollama-model"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+              >
+                Active Ollama Model
+              </label>
+              {models.length > 0 && (
+                <select
+                  aria-label="Select installed Ollama model"
+                  value={models.some((m) => m.name === model) ? model : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') setModel(e.target.value);
+                  }}
+                  className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:outline-none"
+                >
+                  {models.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                      {m.parameter_size ? ` (${m.parameter_size})` : ''}
+                      {m.quantization_level ? ` · ${m.quantization_level}` : ''}
+                    </option>
+                  ))}
+                  {!models.some((m) => m.name === model) && (
+                    <option value="__custom__">Custom: {model || '(default)'}</option>
+                  )}
+                </select>
+              )}
+              <input
+                id="ollama-model"
+                type="text"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="qwen4:32b"
+                className="mt-2 w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+                required
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="gemini-api-key"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#C8553D]" aria-hidden="true" />
+                  Gemini API Key
+                </label>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      geminiApiKeySet
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {geminiApiKeySet ? 'API key saved' : 'No key saved'}
+                  </span>
+                  {geminiApiKeySet && (
+                    <button
+                      type="button"
+                      onClick={handleClearGeminiKey}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" /> Clear key
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="gemini-api-key"
+                  type="password"
+                  autoComplete="new-password"
+                  required={!geminiApiKeySet}
+                  value={geminiApiKeyInput}
+                  onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                  placeholder={
+                    geminiApiKeySet
+                      ? 'Saved (enter a new key only to replace it)'
+                      : 'AIza... (from Google AI Studio)'
+                  }
+                  className="min-w-0 flex-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => testGeminiConnection(geminiApiKeyInput)}
+                  disabled={geminiTesting || saving || (!geminiApiKeyInput.trim() && !geminiApiKeySet)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${geminiTesting ? 'animate-spin' : ''}`} />
+                  Test &amp; Load Models
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-[#6B6056]">
+                Stored server-side and never sent back to the browser. Bonus: when Gemini is active
+                and no Whisper server is set, spoken Instagram Reels are automatically transcribed
+                via Gemini&apos;s native audio input.
+              </p>
+            </div>
+
+            {geminiStatus && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  geminiStatus.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                {geminiStatus.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                )}
+                <span>{geminiStatus.msg}</span>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="gemini-model"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
+              >
+                Active Gemini Model
+              </label>
+              {geminiModels.length > 0 && (
+                <select
+                  aria-label="Select available Gemini model"
+                  value={geminiModels.some((m) => m.name === geminiModel) ? geminiModel : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') setGeminiModel(e.target.value);
+                  }}
+                  className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:outline-none"
+                >
+                  {geminiModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                      {m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}
+                    </option>
+                  ))}
+                  {!geminiModels.some((m) => m.name === geminiModel) && (
+                    <option value="__custom__">Custom: {geminiModel || '(default)'}</option>
+                  )}
+                </select>
+              )}
+              <input
+                id="gemini-model"
+                type="text"
+                value={geminiModel}
+                onChange={(e) => setGeminiModel(e.target.value)}
+                placeholder="gemini-2.5-flash"
+                className="mt-2 w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
+                required
+              />
+            </div>
           </div>
         )}
-
-        <div>
-          <label
-            htmlFor="ollama-model"
-            className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]"
-          >
-            Active Model
-          </label>
-          {models.length > 0 && (
-            <select
-              aria-label="Select installed Ollama model"
-              value={models.some((m) => m.name === model) ? model : '__custom__'}
-              onChange={(e) => {
-                if (e.target.value !== '__custom__') setModel(e.target.value);
-              }}
-              className="mt-1.5 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:outline-none"
-            >
-              {models.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name}
-                  {m.parameter_size ? ` (${m.parameter_size})` : ''}
-                  {m.quantization_level ? ` · ${m.quantization_level}` : ''}
-                </option>
-              ))}
-              {!models.some((m) => m.name === model) && (
-                <option value="__custom__">Custom: {model}</option>
-              )}
-            </select>
-          )}
-          <input
-            id="ollama-model"
-            type="text"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="qwen4:32b"
-            className="mt-2 w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2 font-mono text-sm focus:border-[#C8553D] focus:bg-white focus:outline-none"
-            required
-          />
-        </div>
 
         {/* Optional External Whisper Section for Spoken Reels/TikToks */}
         <div className="space-y-4 border-t border-[#E5DDD2] pt-5">
@@ -489,7 +775,7 @@ export function SettingsPage() {
           )}
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || settings === null}
             className="rounded-xl bg-[#C8553D] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#A9422D] disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Save Settings'}
@@ -575,8 +861,15 @@ export function SettingsPage() {
           </div>
           <div>
             Env defaults:{' '}
+            <code className="font-mono">{settings.env_defaults.llm_provider ?? 'ollama'}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_model}</code>
+            {settings.env_defaults.gemini_model && (
+              <>
+                {' '}
+                · <code className="font-mono">{settings.env_defaults.gemini_model}</code>
+              </>
+            )}
           </div>
         </div>
       )}

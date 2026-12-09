@@ -48,29 +48,42 @@ function Layout({ children }: { children: React.ReactNode }) {
         : 'text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
     }`;
 
-  const ollamaStatus = (() => {
+  const llmStatus = (() => {
     if (!health) return null;
-    if (!health.ollama.reachable) {
+    const llm = health.llm ?? {
+      provider: 'ollama' as const,
+      target: health.ollama.base_url,
+      model: health.ollama.model,
+      reachable: health.ollama.reachable,
+      models_count: health.ollama.models_count,
+      model_available: health.ollama.model_available,
+      error: health.ollama.error,
+    };
+    const providerName = llm.provider === 'gemini' ? 'Gemini' : 'Ollama';
+
+    if (!llm.reachable) {
+      const missingKey =
+        llm.provider === 'gemini' && Boolean(llm.error?.toLowerCase().includes('not configured'));
       return {
         dot: 'bg-rose-500',
         pill: 'border-rose-200 bg-rose-50 text-rose-900',
-        label: 'Ollama offline',
-        title: health.ollama.error ?? 'Ollama unreachable',
+        label: missingKey ? 'Gemini key needed' : `${providerName} offline`,
+        title: llm.error ?? `${providerName} unreachable`,
       };
     }
-    if (!health.ollama.model_available) {
+    if (!llm.model_available) {
       return {
         dot: 'bg-amber-500',
         pill: 'border-amber-200 bg-amber-50 text-amber-900',
-        label: `Model missing (${health.ollama.model})`,
-        title: `Connected to ${health.ollama.base_url}, but '${health.ollama.model}' is not pulled`,
+        label: `Model missing (${llm.model})`,
+        title: `Connected to ${llm.target}, but '${llm.model}' is not available`,
       };
     }
     return {
       dot: 'bg-emerald-500',
       pill: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-      label: health.ollama.model,
-      title: `Connected to ${health.ollama.base_url}`,
+      label: llm.provider === 'gemini' ? `Gemini · ${llm.model}` : llm.model,
+      title: `Connected to ${llm.target}`,
     };
   })();
 
@@ -113,15 +126,15 @@ function Layout({ children }: { children: React.ReactNode }) {
               <span className="sr-only sm:not-sr-only">Settings</span>
             </Link>
 
-            {ollamaStatus && (
+            {llmStatus && (
               <Link
                 to="/settings"
-                className={`ml-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${ollamaStatus.pill}`}
-                title={ollamaStatus.title}
-                aria-label={ollamaStatus.title}
+                className={`ml-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${llmStatus.pill}`}
+                title={llmStatus.title}
+                aria-label={`${llmStatus.label} — ${llmStatus.title}`}
               >
-                <span className={`h-2 w-2 rounded-full ${ollamaStatus.dot}`} />
-                <span className="hidden md:inline">{ollamaStatus.label}</span>
+                <span className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
+                <span className="hidden md:inline">{llmStatus.label}</span>
               </Link>
             )}
           </nav>

@@ -4,8 +4,10 @@ import type {
   ChatMessageOut,
   CompareVersionsOut,
   DraftVersionResponse,
+  GeminiModelInfo,
   HealthResponse,
   IngestParseResponse,
+  LLMProvider,
   NoteOut,
   OllamaModelInfo,
   PrepTaskItem,
@@ -65,8 +67,11 @@ export const api = {
 
   getSettings: () => request<SettingsOut>('/settings'),
   updateSettings: (payload: {
+    llm_provider?: LLMProvider;
     ollama_base_url?: string;
     ollama_model?: string;
+    gemini_api_key?: string;
+    gemini_model?: string;
     whisper_base_url?: string;
     whisper_model?: string;
   }) => request<SettingsOut>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
@@ -75,6 +80,12 @@ export const api = {
       baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models',
       { signal }
     ),
+  testGemini: (apiKey?: string, signal?: AbortSignal) =>
+    request<{ reachable: boolean; models: GeminiModelInfo[] }>('/settings/gemini/test', {
+      method: 'POST',
+      body: JSON.stringify(apiKey ? { api_key: apiKey } : {}),
+      signal,
+    }),
   testWhisper: (baseUrl?: string, signal?: AbortSignal) =>
     request<{ base_url: string; reachable: boolean; models: string[] }>(
       baseUrl ? `/settings/whisper/test?base_url=${enc(baseUrl)}` : '/settings/whisper/test',

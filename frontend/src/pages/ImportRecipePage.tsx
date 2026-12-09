@@ -208,8 +208,8 @@ export function ImportRecipePage() {
       <div>
         <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">Add a Recipe</h1>
         <p className="mt-1 text-sm text-[#6B6056]">
-          Paste an Instagram caption, food blog post, or URL — Ollama extracts clean ingredients,
-          steps, and Mise en Place prep tasks for you to review before saving v1.
+          Paste an Instagram caption, food blog post, or Reel URL — your active AI model extracts
+          clean ingredients, steps, and Mise en Place prep tasks for you to review before saving v1.
         </p>
       </div>
 
@@ -311,7 +311,7 @@ export function ImportRecipePage() {
                 />
                 <p className="mt-2 text-xs text-[#6B6056]">
                   Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>,{' '}
-                  <strong>YouTube Shorts</strong> (caption + optional Whisper audio transcription),
+                  <strong>YouTube Shorts</strong> (caption + Whisper or Gemini audio transcription),
                   and standard food blogs (Schema.org JSON-LD / page text).
                 </p>
               </div>
@@ -388,7 +388,7 @@ export function ImportRecipePage() {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   {mode === 'url' && isSocialVideoUrl(scrapeUrl.trim())
                     ? 'Fetching Reel & extracting recipe...'
-                    : 'Extracting with Ollama...'}
+                    : 'Extracting recipe...'}
                 </>
               ) : (
                 <>
