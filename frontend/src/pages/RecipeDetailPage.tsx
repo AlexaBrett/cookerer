@@ -562,7 +562,7 @@ export function RecipeDetailPage() {
     };
     const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
-      label: 'Mise en Place',
+      label: 'Prep Bowls',
       change_summary: hasStepsUpdate
         ? 'Updated lettered Prep Bowls and step references'
         : 'Updated lettered Prep Bowls',
@@ -597,7 +597,7 @@ export function RecipeDetailPage() {
           targetRecipeId,
           {
             parent_version_id: baseVersionId,
-            label: 'Mise en Place',
+            label: 'Prep Bowls',
             change_summary: hasStepsUpdate
               ? 'Updated lettered Prep Bowls and step references'
               : 'Updated lettered Prep Bowls',
@@ -621,7 +621,7 @@ export function RecipeDetailPage() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
-        setError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+        setError(err instanceof Error ? err.message : 'Failed to generate preparation tasks.');
       }
     } finally {
       if (prepAbortRef.current === controller) {
@@ -895,7 +895,7 @@ export function RecipeDetailPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
             <ChefHat className="h-4 w-4" />
-            {miseEnPlaceEnabled ? 'Cook & Mise en Place' : 'Start Cooking (Prep as you go)'}
+            {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking (Prep as you go)'}
           </button>
 
           <button
@@ -1189,7 +1189,7 @@ export function RecipeDetailPage() {
               <div className="flex items-center gap-2">
                 <ListChecks className="h-5 w-5 text-[#3D6B56]" />
                 <h2 className="font-display text-lg font-semibold text-[#1F1B18]">
-                  Mise en Place (Prep Checklist)
+                  Prepare First
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1211,7 +1211,7 @@ export function RecipeDetailPage() {
                   onClick={handleOpenCookMode}
                   className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                 >
-                  {miseEnPlaceEnabled ? 'Start Prep Mode' : 'Start Cooking'}
+                  {miseEnPlaceEnabled ? 'Prepare First' : 'Start Cooking'}
                 </button>
               </div>
             </div>
@@ -1219,7 +1219,7 @@ export function RecipeDetailPage() {
             {data.prep_tasks.length === 0 ? (
               <p className="text-xs text-[#2E5443]">
                 No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
-                <strong>Cook &amp; Mise en Place</strong> to prep from ingredient notes.
+                <strong>Prepare &amp; Cook</strong> to prepare from ingredient notes.
               </p>
             ) : prepBowlData.hasBowls ? (
               <div className="grid gap-3 sm:grid-cols-2">

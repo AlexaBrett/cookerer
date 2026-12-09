@@ -226,7 +226,7 @@ export function DiffViewer({
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
-              Mise en Place (Prep)
+              Prepare
             </h4>
             {diff.prep_tasks.reordered && (
               <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">

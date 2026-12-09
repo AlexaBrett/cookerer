@@ -209,7 +209,7 @@ export function ImportRecipePage() {
         <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">Add a Recipe</h1>
         <p className="mt-1 text-sm text-[#6B6056]">
           Paste an Instagram caption, food blog post, or Reel URL — your active AI model extracts
-          clean ingredients, steps, and Mise en Place prep tasks for you to review before saving v1.
+          clean ingredients, steps, and prep bowl tasks for you to review before saving v1.
         </p>
       </div>
 

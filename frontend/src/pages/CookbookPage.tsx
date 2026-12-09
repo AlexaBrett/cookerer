@@ -104,7 +104,7 @@ export function CookbookPage() {
           <p className="mx-auto mt-1 max-w-md text-sm text-[#6B6056]">
             {hasFilters
               ? 'No recipes match your current search.'
-              : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your local Ollama model will turn it into v1 with ingredients, steps, and mise en place.'}
+              : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
           </p>
           {hasFilters ? (
             <button

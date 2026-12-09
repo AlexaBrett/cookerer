@@ -170,7 +170,7 @@ export function SettingsPage() {
               item.id,
               {
                 parent_version_id: baseVer.id,
-                label: 'Mise en Place',
+                label: 'Prep Bowls',
                 change_summary: hasStepsUpdate
                   ? 'Updated lettered Prep Bowls and step references'
                   : 'Updated lettered Prep Bowls',
@@ -953,7 +953,7 @@ export function SettingsPage() {
                 Cooking Workflow
               </h2>
               <p className="text-xs text-[#6B6056]">
-                Choose whether Cook Mode starts with a dedicated Mise en Place screen or skips
+                Choose whether Cook Mode starts with a dedicated Prepare First screen or skips
                 straight to steps with safe prep-as-you-go windows.
               </p>
             </div>
@@ -962,7 +962,7 @@ export function SettingsPage() {
           <button
             type="button"
             role="switch"
-            aria-label="Mise en Place First"
+            aria-label="Mise en Place"
             aria-checked={miseEnPlaceEnabled}
             onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
             className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
@@ -971,11 +971,11 @@ export function SettingsPage() {
                 : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D] hover:bg-[#F9E3DD]'
             }`}
           >
-            <span>{miseEnPlaceEnabled ? 'Mise en Place First' : 'Prep as You Go'}</span>
+            <span>Mise en Place</span>
             <span
               aria-hidden="true"
               className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
-                miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8553D]'
+                miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
               }`}
             >
               <span
@@ -989,7 +989,7 @@ export function SettingsPage() {
 
         <p className="text-xs text-[#6B6056]">
           {miseEnPlaceEnabled
-            ? 'Mise en Place is enabled: Cook Mode opens on your color-coded lettered prep bowls (Bowl A, Bowl B…) first, recipe steps highlight matching (Bowl A) tags, and Back from Cook returns to Mise en Place before returning to the recipe.'
+            ? 'Prepare First is active: Cook Mode opens on your color-coded lettered prep bowls (Bowl A, Bowl B…) first, recipe steps highlight matching (Bowl A) tags, and Back from Cook returns to Prepare before returning to the recipe.'
             : 'Prep as You Go is active: Cook Mode opens straight to the cooking steps (hiding bowl letters), keeping essential or long prep upfront and tucking shorter prep safely into passive simmering/roasting timers.'}
         </p>
 

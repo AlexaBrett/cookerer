@@ -16,7 +16,7 @@ interface ChatPanelProps {
 
 const STARTER_PROMPTS = [
   'What can I substitute if I am missing an ingredient?',
-  'How should I organize my mise en place ahead of time?',
+  'How should I organize my prep ahead of time?',
   'Review my notes & version history — what should I tweak next?',
 ];
 

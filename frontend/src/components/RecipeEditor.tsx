@@ -434,7 +434,7 @@ export function RecipeEditor({
         <div className="flex items-center justify-between">
           <div>
             <h3 className="font-display text-lg font-semibold text-[#1F1B18]">
-              Mise en Place (Prep Tasks)
+              Prepare First (Prep Bowls)
             </h3>
             <p className="text-xs text-[#6B6056]">
               Chopping, measuring, marinating, and preheating steps to finish before cooking.

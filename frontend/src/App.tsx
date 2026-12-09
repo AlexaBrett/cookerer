@@ -165,7 +165,7 @@ function Layout({ children }: { children: React.ReactNode }) {
                     <Flame className="h-4 w-4" aria-hidden="true" />
                   )}
                   <span className="hidden sm:inline">
-                    {miseEnPlaceEnabled ? 'Cook & Prep' : 'Start Cooking'}
+                    {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}
                   </span>
                   <span className="sm:hidden">Cook</span>
                 </button>

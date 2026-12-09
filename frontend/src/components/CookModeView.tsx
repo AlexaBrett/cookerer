@@ -472,7 +472,7 @@ export function CookModeView({
         setPrepError('AI did not return any prep tasks for this recipe.');
       }
     } catch (err) {
-      setPrepError(err instanceof Error ? err.message : 'Failed to generate Mise en Place tasks.');
+      setPrepError(err instanceof Error ? err.message : 'Failed to generate preparation tasks.');
     }
   };
 
@@ -499,7 +499,7 @@ export function CookModeView({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`Cook and Mise en Place mode for ${recipeTitle}`}
+      aria-label={`Prepare and Cook mode for ${recipeTitle}`}
       className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
     >
       {/* Live region for screen-reader timer completion */}
@@ -516,10 +516,10 @@ export function CookModeView({
             type="button"
             onClick={handleBack}
             aria-label={
-              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Prepare' : 'Back to recipe'
             }
             title={
-              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'
+              miseEnPlaceEnabled && stage === 'cook' ? 'Back to Prepare' : 'Back to recipe'
             }
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD2] bg-white text-[#1F1B18] transition hover:bg-[#F2ECE3]"
           >
@@ -570,7 +570,7 @@ export function CookModeView({
               }`}
             >
               <ListChecks className="h-4 w-4" />
-              1. Mise en Place
+              1. Prepare
               <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
                 {donePrepChecklist}/{totalPrepChecklist}
               </span>
@@ -657,7 +657,7 @@ export function CookModeView({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-xl font-semibold text-[#1F1B18]">
-                    Mise en Place — Prep Everything First
+                    Prepare First
                   </h3>
                   <p className="text-sm text-[#2E5443]">
                     Measure ingredients and finish chopping before turning on the heat.
@@ -669,7 +669,7 @@ export function CookModeView({
               </div>
               <div
                 role="progressbar"
-                aria-label="Mise en Place readiness"
+                aria-label="Preparation readiness"
                 aria-valuenow={prepPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
