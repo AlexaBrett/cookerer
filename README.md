@@ -21,14 +21,17 @@ Every push to `main` runs backend/frontend checks and automatically publishes a 
 ghcr.io/alexabrett/cookerer:latest
 ```
 
-### One-Time GHCR Auth on Unraid *(for private repositories)*
-If the repository/package is private, log Unraid into GHCR once using a GitHub Classic PAT with `read:packages` scope (or set the `cookerer` package visibility to **Public** under GitHub → Packages → Package Settings to skip login):
+### GHCR Auth on Unraid *(for private repositories)*
+The published image lives at **GitHub Container Registry (GHCR)**: `https://github.com/AlexaBrett/cookerer/pkgs/container/cookerer`.
+
+* **Simplest option:** Set the `cookerer` package visibility to **Public** (GitHub → Packages → `cookerer` → Package settings → Change visibility) so Unraid pulls and updates with zero credentials.
+* **Keeping the package Private:** Because Unraid's `/root/.docker/config.json` runs in RAM and resets on reboot, persist login across reboots by adding a **User Scripts** script (*At Startup of Array*) or adding this line to `/boot/config/go` using a Classic PAT with **only** the `read:packages` scope:
 
 ```bash
-echo "<YOUR_GITHUB_PAT>" | docker login ghcr.io -u AlexaBrett --password-stdin
+echo "<YOUR_READ_PACKAGES_PAT>" | docker login ghcr.io -u AlexaBrett --password-stdin
 ```
 
-*(Or build locally from source with `docker build -t cookerer:latest .`.)*
+*(Or build locally from a cloned repo with `docker build -t ghcr.io/alexabrett/cookerer:latest .`.)*
 
 ### Option A: Unraid Docker Compose Manager
 Use `docker-compose.yml` and update the volume & AI provider settings:
@@ -66,9 +69,8 @@ services:
   * *(Optional)* Place a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt` if Instagram rate-limits anonymous Reel fetches.
 
 ### Automatic Updates on Unraid
-* **Built-in Unraid Docker UI:** Click **Check for Updates** → **apply update** whenever a new build publishes to `ghcr.io/alexabrett/cookerer:latest`.
-* **Hands-off nightly auto-updates:** Install the **CA Auto Update Applications** plugin on Unraid (or run `watchtower`) to pull new `:latest` builds automatically on a schedule.
-* **Docker Compose Manager:** Click **Update Stack** (or run `docker compose pull && docker compose up -d`).
+* **Option B (Native Unraid Docker UI):** Click **Check for Updates** → **apply update**, or install the **CA Auto Update Applications** plugin on Unraid to pull new `:latest` builds automatically on a schedule.
+* **Option A (Docker Compose Manager):** Click **Update Stack**, run `watchtower`, or schedule a **User Script** running `docker compose pull && docker compose up -d`.
 
 ### Sharing Reels from Your Phone
 * **iOS (Apple Shortcut):** Open **Settings → Share Reels from Your Phone** in Cookerer to copy your host's deep-link URL (`https://<your-cookerer>/import?text=`), then create a Shortcut enabled for the Share Sheet (*URL Encode Shortcut Input → Open URLs* using that template + encoded input). Supports both Reel URLs and plain recipe text.
