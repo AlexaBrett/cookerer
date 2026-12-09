@@ -51,6 +51,7 @@ services:
   * `PUID` = `99`, `PGID` = `100` (Unraid default `nobody:users`; the entrypoint adjusts `/data` ownership and drops privileges via `gosu`)
   * `OLLAMA_BASE_URL` = `http://<unraid-ip>:11434` (or `http://ollama:11434` if on the same custom Docker bridge network as Ollama; if targeting `host.docker.internal`, add `--add-host=host.docker.internal:host-gateway` to Extra Parameters)
   * `OLLAMA_MODEL` = `qwen4:32b` (you can also switch models live inside the **Settings** tab!)
+  * *(Optional — Google Gemini API)* `LLM_PROVIDER` = `ollama` or `gemini`, `GEMINI_API_KEY` = your Google AI Studio key, `GEMINI_MODEL` = `gemini-2.5-flash` (all configurable live inside **Settings** without restarting — and Gemini can also transcribe spoken Reels directly without Whisper!)
   * *(Optional)* `WHISPER_BASE_URL` = `http://<unraid-ip>:8001` (OpenAI-compatible Whisper container such as `ghcr.io/speaches-ai/speaches:latest-cuda` for transcribing spoken Reels/TikToks)
   * *(Optional)* `WHISPER_MODEL` = `Systran/faster-whisper-small`
   * *(Optional)* Mount a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt` if Instagram rate-limits anonymous Reel fetches.

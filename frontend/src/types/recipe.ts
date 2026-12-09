@@ -217,8 +217,19 @@ export interface ChatHistoryOut {
   context_summary: ChatContextSummary;
 }
 
+export type LLMProvider = 'ollama' | 'gemini';
+
 export interface HealthResponse {
   status: string;
+  llm?: {
+    provider: LLMProvider;
+    target: string;
+    model: string;
+    reachable: boolean;
+    models_count: number;
+    model_available: boolean;
+    error: string | null;
+  };
   ollama: {
     base_url: string;
     model: string;
@@ -230,19 +241,32 @@ export interface HealthResponse {
 }
 
 export interface SettingsOut {
+  llm_provider: LLMProvider;
   ollama_base_url: string;
   ollama_model: string;
+  gemini_model: string;
+  gemini_api_key_set: boolean;
   whisper_base_url: string;
   whisper_model: string;
   cookies_file_present: boolean;
   ytdlp_cookies_path: string;
   database_path: string;
   env_defaults: {
+    llm_provider?: LLMProvider;
     ollama_base_url: string;
     ollama_model: string;
+    gemini_model?: string;
     whisper_base_url?: string;
     whisper_model?: string;
   };
+}
+
+export interface GeminiModelInfo {
+  name: string;
+  display_name: string;
+  description: string;
+  input_token_limit: number | null;
+  output_token_limit: number | null;
 }
 
 export interface OllamaModelInfo {
