@@ -1181,37 +1181,6 @@ export function RecipeDetailPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  role="switch"
-                  aria-label="Mise en Place mode"
-                  aria-checked={miseEnPlaceEnabled}
-                  onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
-                  title={
-                    miseEnPlaceEnabled
-                      ? 'Turn off to prep as you go during safe cooking gaps'
-                      : 'Turn on to complete all prep before cooking'
-                  }
-                  className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                    miseEnPlaceEnabled
-                      ? 'border-[#3D6B56]/30 bg-white text-[#2E5443] hover:bg-[#EFF5F2]'
-                      : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:text-[#1F1B18]'
-                  }`}
-                >
-                  <span>{miseEnPlaceEnabled ? 'Mise en Place: On' : 'Prep as you go'}</span>
-                  <span
-                    aria-hidden="true"
-                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
-                      miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
-                        miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </span>
-                </button>
-                <button
-                  type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
                   disabled={generatingPrep}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#EFF5F2] disabled:opacity-50"

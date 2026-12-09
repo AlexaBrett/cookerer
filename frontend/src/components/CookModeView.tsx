@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChefHat,
   Clock,
   Flame,
   ListChecks,
@@ -511,8 +510,8 @@ export function CookModeView({
       </div>
 
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-2.5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={handleBack}
@@ -526,11 +525,8 @@ export function CookModeView({
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF5F2] text-[#3D6B56]">
-            <ChefHat className="h-5 w-5" />
-          </span>
           <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-semibold text-[#1F1B18]">
+            <h2 className="truncate font-display text-lg font-semibold leading-tight text-[#1F1B18]">
               {recipeTitle}
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B6056]">
@@ -560,56 +556,58 @@ export function CookModeView({
           </div>
         </div>
 
-        {/* Two-Stage Mode Switcher + Mise en Place Toggle */}
-        <div className="flex flex-wrap items-center gap-2">
-          {miseEnPlaceEnabled ? (
-            <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
-              <button
-                type="button"
-                aria-pressed={stage === 'prep'}
-                onClick={() => onStageChange('prep')}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                  stage === 'prep'
-                    ? 'bg-[#3D6B56] text-white shadow-sm'
-                    : 'text-[#6B6056] hover:text-[#1F1B18]'
-                }`}
-              >
-                <ListChecks className="h-4 w-4" />
-                1. Mise en Place
-                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-                  {donePrepChecklist}/{totalPrepChecklist}
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={stage === 'cook'}
-                onClick={() => onStageChange('cook')}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                  stage === 'cook'
-                    ? 'bg-[#C8553D] text-white shadow-sm'
-                    : 'text-[#6B6056] hover:text-[#1F1B18]'
-                }`}
-              >
-                <Flame className="h-4 w-4" />
-                2. Cook
-                <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-                  {doneStepsCount}/{localSteps.length}
-                </span>
-              </button>
-            </div>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
-              <Flame className="h-3.5 w-3.5" />
-              Prep as You Go
-              <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
+        {/* Center Stage Switcher */}
+        {miseEnPlaceEnabled ? (
+          <div className="flex rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+            <button
+              type="button"
+              aria-pressed={stage === 'prep'}
+              onClick={() => onStageChange('prep')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                stage === 'prep'
+                  ? 'bg-[#3D6B56] text-white shadow-sm'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <ListChecks className="h-4 w-4" />
+              1. Mise en Place
+              <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
+                {donePrepChecklist}/{totalPrepChecklist}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={stage === 'cook'}
+              onClick={() => onStageChange('cook')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                stage === 'cook'
+                  ? 'bg-[#C8553D] text-white shadow-sm'
+                  : 'text-[#6B6056] hover:text-[#1F1B18]'
+              }`}
+            >
+              <Flame className="h-4 w-4" />
+              2. Cook
+              <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
                 {doneStepsCount}/{localSteps.length}
               </span>
+            </button>
+          </div>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
+            <Flame className="h-3.5 w-3.5" />
+            Prep as You Go
+            <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
+              {doneStepsCount}/{localSteps.length}
             </span>
-          )}
+          </span>
+        )}
 
+        {/* Right Controls: Mise en Place Toggle + Exit */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
             role="switch"
+            aria-label="Mise en Place mode"
             aria-checked={miseEnPlaceEnabled}
             onClick={() => onToggleMiseEnPlace(!miseEnPlaceEnabled)}
             title={
@@ -617,16 +615,16 @@ export function CookModeView({
                 ? 'Switch to Prep-as-You-Go mode (prep inline during safe cooking gaps)'
                 : 'Switch back to Mise en Place mode (prep everything before cooking)'
             }
-            className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               miseEnPlaceEnabled
                 ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
                 : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
             }`}
           >
-            <span>Mise en Place</span>
+            <span className="whitespace-nowrap">Mise en Place</span>
             <span
               aria-hidden="true"
-              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
                 miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
               }`}
             >
@@ -637,16 +635,17 @@ export function CookModeView({
               />
             </span>
           </button>
-        </div>
 
-        <button
-          type="button"
-          onClick={requestClose}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
-          aria-label="Exit cook mode"
-        >
-          <X className="h-4 w-4" /> Exit
-        </button>
+          <button
+            type="button"
+            onClick={requestClose}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3 text-sm font-medium text-[#1F1B18] transition hover:bg-[#F2ECE3]"
+            aria-label="Exit cook mode"
+          >
+            <X className="h-4 w-4" />
+            <span className="hidden sm:inline">Exit</span>
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}
