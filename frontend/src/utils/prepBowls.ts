@@ -124,7 +124,16 @@ export interface IngredientBowlBadge {
 }
 
 export function isActiveBowlColor(val: string | undefined): val is ActiveBowlColor {
-  return Boolean(val && val in BOWL_THEMES);
+  return Boolean(val && Object.prototype.hasOwnProperty.call(BOWL_THEMES, val));
+}
+
+export function hashBowlName(name: string): number {
+  const normalized = name.trim().replace(/\s+/g, ' ').toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash = (hash * 31 + normalized.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash);
 }
 
 export function getBowlTheme(color: PrepBowlColor | undefined, fallbackIdx = 0): BowlColorTheme {
@@ -143,10 +152,10 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   const groupMap = new Map<string, { name: string; explicitColor: ActiveBowlColor | ''; tasks: PrepTaskItem[] }>();
 
   for (const task of tasks) {
-    const rawBowl = task.bowl?.trim() || '';
+    const rawBowl = (task.bowl ?? '').trim().replace(/\s+/g, ' ');
     const displayName = rawBowl || (hasBowls ? 'General Prep' : '');
     const key = displayName.toLowerCase();
-    const explicit = isActiveBowlColor(task.bowl_color) ? task.bowl_color : '';
+    const explicit = rawBowl && isActiveBowlColor(task.bowl_color) ? task.bowl_color : '';
 
     const existing = groupMap.get(key);
     if (existing) {

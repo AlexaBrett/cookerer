@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type {
   IngredientItem,
@@ -45,6 +45,7 @@ export function RecipeEditor({
 }: RecipeEditorProps) {
   const keySeq = useRef(0);
   const nextKey = (prefix: string) => `${prefix}_${++keySeq.current}`;
+  const bowlSuggestionsId = useId();
 
   const [title, setTitle] = useState(initialData.title);
   const [description, setDescription] = useState(initialData.description);
@@ -86,21 +87,30 @@ export function RecipeEditor({
   const updatePrepTask = (key: string, patch: Partial<PrepTaskItem>) => {
     setPrepTasks((prev) => {
       const target = prev.find((p) => p._key === key);
-      const nextBowlName = (patch.bowl !== undefined ? patch.bowl : target?.bowl ?? '').trim();
+      const nextBowlName = (patch.bowl !== undefined ? patch.bowl : target?.bowl ?? '')
+        .trim()
+        .replace(/\s+/g, ' ');
       return prev.map((p) => {
         if (p._key === key) {
           const merged = { ...p, ...patch };
-          // Auto-inherit existing bowl color when typing an already-colored bowl name
-          if (patch.bowl !== undefined && !merged.bowl_color && nextBowlName) {
-            const match = prev.find(
-              (other) =>
-                other._key !== key &&
-                other.bowl?.trim().toLowerCase() === nextBowlName.toLowerCase() &&
-                other.bowl_color
-            );
-            if (match?.bowl_color) {
-              merged.bowl_color = match.bowl_color;
+          if (patch.bowl !== undefined) {
+            if (!nextBowlName) {
+              merged.bowl_color = '';
+            } else {
+              const match = prev.find(
+                (other) =>
+                  other._key !== key &&
+                  (other.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() ===
+                    nextBowlName.toLowerCase() &&
+                  other.bowl_color
+              );
+              if (match?.bowl_color) {
+                merged.bowl_color = match.bowl_color;
+              }
             }
+          }
+          if (!nextBowlName) {
+            merged.bowl_color = '';
           }
           return merged;
         }
@@ -108,7 +118,7 @@ export function RecipeEditor({
         if (
           patch.bowl_color !== undefined &&
           nextBowlName &&
-          p.bowl?.trim().toLowerCase() === nextBowlName.toLowerCase()
+          (p.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === nextBowlName.toLowerCase()
         ) {
           return { ...p, bowl_color: patch.bowl_color };
         }
@@ -154,7 +164,14 @@ export function RecipeEditor({
       .map(({ _key: _ignored, ...rest }) => rest);
     const cleanPrep: PrepTaskItem[] = prepTasks
       .filter((p) => p.text.trim().length > 0)
-      .map(({ _key: _ignored, ...rest }) => rest);
+      .map(({ _key: _ignored, ...rest }) => {
+        const cleanBowl = (rest.bowl ?? '').trim().replace(/\s+/g, ' ').slice(0, 60).trim();
+        return {
+          ...rest,
+          bowl: cleanBowl,
+          bowl_color: cleanBowl ? (rest.bowl_color ?? '') : '',
+        };
+      });
     const cleanSteps: StepItem[] = steps
       .filter((s) => s.text.trim().length > 0)
       .map(({ _key: _ignored, ...rest }) => rest);
@@ -437,7 +454,7 @@ export function RecipeEditor({
           </button>
         </div>
 
-        <datalist id="cookerer-prep-bowl-suggestions">
+        <datalist id={bowlSuggestionsId}>
           {bowlNameSuggestions.map((b) => (
             <option key={b} value={b} />
           ))}
@@ -452,7 +469,7 @@ export function RecipeEditor({
           <div className="space-y-2.5">
             {prepTasks.map((task, idx) => {
               const hasBowl = Boolean(task.bowl?.trim());
-              const activeTheme = task.bowl_color ? getBowlTheme(task.bowl_color) : null;
+              const activeTheme = hasBowl && task.bowl_color ? getBowlTheme(task.bowl_color) : null;
               return (
                 <div
                   key={task._key}
@@ -492,7 +509,7 @@ export function RecipeEditor({
                   <div className="flex flex-wrap items-center gap-2 pl-8">
                     <input
                       type="text"
-                      list="cookerer-prep-bowl-suggestions"
+                      list={bowlSuggestionsId}
                       maxLength={60}
                       aria-label={`Prep bowl for task ${idx + 1}`}
                       value={task.bowl ?? ''}
@@ -507,14 +524,17 @@ export function RecipeEditor({
                     >
                       {BOWL_COLOR_ORDER.map((colorId) => {
                         const swatchTheme = BOWL_THEMES[colorId];
-                        const selected = task.bowl_color === colorId;
+                        const selected = hasBowl && task.bowl_color === colorId;
                         return (
                           <button
                             key={colorId}
                             type="button"
+                            disabled={!hasBowl}
                             aria-label={`${swatchTheme.label} bowl color`}
                             aria-pressed={selected}
-                            title={swatchTheme.label}
+                            title={
+                              hasBowl ? swatchTheme.label : 'Enter a bowl name to pick a color'
+                            }
                             onClick={() =>
                               updatePrepTask(task._key, {
                                 bowl_color: (selected ? '' : colorId) as PrepBowlColor,
@@ -525,7 +545,7 @@ export function RecipeEditor({
                                 ? 'ring-2 ring-[#1F1B18] ring-offset-1'
                                 : hasBowl
                                 ? 'opacity-70 hover:opacity-100'
-                                : 'opacity-45 hover:opacity-90'
+                                : 'cursor-not-allowed opacity-30'
                             }`}
                           >
                             <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />

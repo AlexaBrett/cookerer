@@ -1,6 +1,6 @@
 import { ArrowRight, Clock, Minus, Plus, RefreshCw } from 'lucide-react';
 import type { IngredientItem, RecipeDiff, TextDiffToken } from '../types/recipe';
-import { getBowlTheme } from '../utils/prepBowls';
+import { getBowlTheme, hashBowlName } from '../utils/prepBowls';
 
 interface DiffViewerProps {
   diff: RecipeDiff;
@@ -235,9 +235,11 @@ export function DiffViewer({
             )}
           </div>
           <ul className="space-y-1.5 text-sm">
-            {diff.prep_tasks.modified.map((mod, idx) => {
+            {diff.prep_tasks.modified.map((mod) => {
               const bowlName = mod.after.bowl?.trim();
-              const bowlTheme = bowlName ? getBowlTheme(mod.after.bowl_color, idx) : null;
+              const bowlTheme = bowlName
+                ? getBowlTheme(mod.after.bowl_color, hashBowlName(bowlName))
+                : null;
               return (
                 <li
                   key={mod.id}
@@ -266,6 +268,18 @@ export function DiffViewer({
                       </span>
                     </div>
                   )}
+                  {mod.bowl_color_changed && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+                      <span>Bowl color:</span>
+                      <span className="capitalize text-rose-700 line-through">
+                        {mod.bowl_color_changed.before || 'Auto'}
+                      </span>
+                      <ArrowRight className="h-2.5 w-2.5 text-[#6B6056]" />
+                      <span className="capitalize font-semibold text-emerald-800">
+                        {mod.bowl_color_changed.after || 'Auto'}
+                      </span>
+                    </div>
+                  )}
                   {mod.ingredient_ids_changed && (
                     <div className="mt-1 text-[11px] text-amber-900">
                       Linked ingredients updated
@@ -280,9 +294,11 @@ export function DiffViewer({
                 </li>
               );
             })}
-            {diff.prep_tasks.added.map((p, idx) => {
+            {diff.prep_tasks.added.map((p) => {
               const bowlName = p.bowl?.trim();
-              const bowlTheme = bowlName ? getBowlTheme(p.bowl_color, idx) : null;
+              const bowlTheme = bowlName
+                ? getBowlTheme(p.bowl_color, hashBowlName(bowlName))
+                : null;
               return (
                 <li
                   key={p.id || p.text}
@@ -303,25 +319,27 @@ export function DiffViewer({
                 </li>
               );
             })}
-            {diff.prep_tasks.removed.map((p, idx) => {
+            {diff.prep_tasks.removed.map((p) => {
               const bowlName = p.bowl?.trim();
-              const bowlTheme = bowlName ? getBowlTheme(p.bowl_color, idx) : null;
+              const bowlTheme = bowlName
+                ? getBowlTheme(p.bowl_color, hashBowlName(bowlName))
+                : null;
               return (
                 <li
                   key={p.id || p.text}
-                  className="flex flex-wrap items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900 line-through"
+                  className="flex flex-wrap items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900"
                 >
                   <Minus className="mt-1 h-3.5 w-3.5 shrink-0 text-rose-700" />
                   <div className="min-w-0 flex-1 space-y-1">
                     {bowlName && bowlTheme && (
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium no-underline ${bowlTheme.pill}`}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${bowlTheme.pill}`}
                       >
                         <span className={`h-2 w-2 rounded-full ${bowlTheme.dot}`} />
                         {bowlName}
                       </span>
                     )}
-                    <div>{p.text}</div>
+                    <div className="line-through">{p.text}</div>
                   </div>
                 </li>
               );

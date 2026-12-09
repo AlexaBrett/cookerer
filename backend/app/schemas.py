@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -98,17 +99,23 @@ class PrepTaskItem(BaseModel):
     @field_validator("bowl", mode="before")
     @classmethod
     def _clean_bowl(cls, v: Any) -> str:
-        if v is None:
+        if v is None or isinstance(v, (bool, list, dict)):
             return ""
-        return str(v).strip()[:60].strip()
+        return re.sub(r"\s+", " ", str(v)).strip()[:60].strip()
 
     @field_validator("bowl_color", mode="before")
     @classmethod
     def _coerce_bowl_color(cls, v: Any) -> PrepBowlColor:
-        if v is None:
+        if v is None or isinstance(v, (bool, list, dict)):
             return ""
         cleaned = str(v).strip().lower()
         return _BOWL_COLOR_ALIASES.get(cleaned, "")
+
+    @model_validator(mode="after")
+    def _clear_orphan_bowl_color(self) -> PrepTaskItem:
+        if not self.bowl:
+            self.bowl_color = ""
+        return self
 
     @field_validator("ingredient_ids", mode="before")
     @classmethod
@@ -203,6 +210,7 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
         used_ing.add(ing.id)
 
     used_prep: set[str] = set()
+    bowl_colors: dict[str, PrepBowlColor] = {}
     for prep in cloned.prep_tasks:
         prep.id = prep.id.strip()
         if not prep.id or prep.id in used_prep:
@@ -216,6 +224,18 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
                 seen_ref.add(ref)
                 clean_refs.append(ref)
         prep.ingredient_ids = clean_refs
+        # Canonicalize bowl color per bowl name (first non-empty color wins)
+        if not prep.bowl:
+            prep.bowl_color = ""
+        else:
+            bowl_key = prep.bowl.lower()
+            if bowl_key not in bowl_colors and prep.bowl_color:
+                bowl_colors[bowl_key] = prep.bowl_color
+    for prep in cloned.prep_tasks:
+        if prep.bowl:
+            canonical_color = bowl_colors.get(prep.bowl.lower())
+            if canonical_color:
+                prep.bowl_color = canonical_color
 
     used_step: set[str] = set()
     for step in cloned.steps:
@@ -269,6 +289,7 @@ class PrepTaskModification(BaseModel):
     tokens: list[TextDiffToken] = Field(default_factory=list)
     ingredient_ids_changed: dict[str, list[str]] | None = None
     bowl_changed: dict[str, str] | None = None
+    bowl_color_changed: dict[str, str] | None = None
 
 
 class PrepTaskDiff(BaseModel):

@@ -224,6 +224,14 @@ def _diff_prep_tasks(
     matched_pairs, used_before, used_after = _match_by_id_pass(
         before_list, after_list, lambda p: p.id
     )
+    _match_by_key_tier(
+        before_list,
+        after_list,
+        used_before,
+        used_after,
+        matched_pairs,
+        key_fn=lambda p: (_norm(p.text), _norm(p.bowl)),
+    )
     _match_by_text_similarity(
         before_list,
         after_list,
@@ -248,7 +256,17 @@ def _diff_prep_tasks(
             if b_item.bowl != a_item.bowl
             else None
         )
-        if b_item.text != a_item.text or refs_changed is not None or bowl_changed is not None:
+        bowl_color_changed = (
+            {"before": b_item.bowl_color, "after": a_item.bowl_color}
+            if b_item.bowl_color != a_item.bowl_color
+            else None
+        )
+        if (
+            b_item.text != a_item.text
+            or refs_changed is not None
+            or bowl_changed is not None
+            or bowl_color_changed is not None
+        ):
             modified.append(
                 PrepTaskModification(
                     id=a_item.id or b_item.id,
@@ -257,6 +275,7 @@ def _diff_prep_tasks(
                     tokens=compute_word_diff_tokens(b_item.text, a_item.text),
                     ingredient_ids_changed=refs_changed,
                     bowl_changed=bowl_changed,
+                    bowl_color_changed=bowl_color_changed,
                 )
             )
 
@@ -424,6 +443,10 @@ def format_diff_for_llm(
         if mod.bowl_changed:
             extras.append(
                 f"bowl: {mod.bowl_changed.get('before') or '(none)'} -> {mod.bowl_changed.get('after') or '(none)'}"
+            )
+        if mod.bowl_color_changed:
+            extras.append(
+                f"color: {mod.bowl_color_changed.get('before') or '(auto)'} -> {mod.bowl_color_changed.get('after') or '(auto)'}"
             )
         if mod.ingredient_ids_changed:
             extras.append(

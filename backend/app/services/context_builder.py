@@ -50,7 +50,11 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
         lines.append("\n## Mise en Place (Prep Tasks)")
         for idx, task in enumerate(data.prep_tasks, start=1):
             id_tag = f"[{task.id}] " if task.id else ""
-            bowl_tag = f"(Bowl: {task.bowl}) " if task.bowl else ""
+            if task.bowl:
+                color_bit = f", color: {task.bowl_color}" if task.bowl_color else ""
+                bowl_tag = f"(Bowl: {task.bowl}{color_bit}) "
+            else:
+                bowl_tag = ""
             lines.append(f"{idx}. {id_tag}{bowl_tag}{task.text}")
 
     lines.append("\n## Steps")

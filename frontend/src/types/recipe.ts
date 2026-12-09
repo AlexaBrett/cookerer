@@ -72,6 +72,7 @@ export interface PrepTaskModification {
   tokens: TextDiffToken[];
   ingredient_ids_changed?: { added: string[]; removed: string[] } | null;
   bowl_changed?: { before: string; after: string } | null;
+  bowl_color_changed?: { before: string; after: string } | null;
 }
 
 export interface PrepTaskDiff {

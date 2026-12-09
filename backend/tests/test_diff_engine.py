@@ -302,19 +302,49 @@ def test_ensure_item_ids_preserves_existing_deduplicates_and_prunes_refs():
 
 
 def test_prep_task_bowls_coercion_diff_and_context_markdown():
+    from app.schemas import RecipeDiff, ensure_item_ids
     from app.services.context_builder import format_recipe_markdown
 
-    # Coerce color synonyms, unknown colors, and truncate >60-char bowl labels cleanly
+    # Coerce color synonyms, unknown colors, collapse internal whitespace, ignore non-scalars, and truncate >60-char labels
     p_alias = PrepTaskItem.model_validate(
-        {"id": "prep_1", "text": "Grind garam masala", "bowl": " " + ("Spice Bowl " * 8), "bowl_color": "GOLD"}
+        {"id": "prep_1", "text": "Grind garam masala", "bowl": "  Spice   " + ("Bowl " * 14), "bowl_color": "GOLD"}
     )
     assert len(p_alias.bowl) <= 60
+    assert "  " not in p_alias.bowl
     assert p_alias.bowl_color == "amber"
 
     p_unknown = PrepTaskItem.model_validate(
         {"id": "prep_2", "text": "Slice garlic", "bowl": "Aromatics", "bowl_color": "neon-chartreuse"}
     )
     assert p_unknown.bowl_color == ""
+
+    # Orphan bowl_color is cleared when bowl is empty or non-scalar
+    p_orphan = PrepTaskItem.model_validate(
+        {"id": "prep_3", "text": "Preheat oven", "bowl": False, "bowl_color": "terracotta"}
+    )
+    assert p_orphan.bowl == ""
+    assert p_orphan.bowl_color == ""
+
+    # Legacy RecipeData & RecipeDiff payloads without bowl fields still validate cleanly
+    legacy_recipe = RecipeData.model_validate(
+        {"title": "Legacy Soup", "prep_tasks": [{"id": "p1", "text": "Dice carrots"}]}
+    )
+    assert legacy_recipe.prep_tasks[0].bowl == ""
+    assert legacy_recipe.prep_tasks[0].bowl_color == ""
+    legacy_diff = RecipeDiff.model_validate({"has_changes": False})
+    assert legacy_diff.prep_tasks.modified == []
+
+    # ensure_item_ids canonicalizes conflicting colors within the same bowl
+    canonicalized = ensure_item_ids(
+        RecipeData(
+            title="Curry",
+            prep_tasks=[
+                PrepTaskItem(id="p1", text="Toast cumin", bowl="Spice Mix", bowl_color="amber"),
+                PrepTaskItem(id="p2", text="Measure paprika", bowl="spice mix", bowl_color="rose"),
+            ],
+        )
+    )
+    assert [p.bowl_color for p in canonicalized.prep_tasks] == ["amber", "amber"]
 
     before = RecipeData(
         title="Chicken Curry",
@@ -335,12 +365,54 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
         "before": "Spice Mix",
         "after": "Finishing Bowl",
     }
+    assert diff.prep_tasks.modified[0].bowl_color_changed == {
+        "before": "amber",
+        "after": "sage",
+    }
     assert len(diff.prep_tasks.added) == 1
 
+    # Bowl-only change with unchanged text still renders in format_diff_for_llm
     diff_txt = format_diff_for_llm(diff, "v1", "v2")
+    assert 'Prep task updated ("Measure garam masala")' in diff_txt
     assert "bowl: Spice Mix -> Finishing Bowl" in diff_txt
+    assert "color: amber -> sage" in diff_txt
     assert "[Garnish] Chop cilantro" in diff_txt
 
+    # Color-only change is detected as a real structural diff
+    recolored = RecipeData(
+        title="Chicken Curry",
+        prep_tasks=[
+            PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="plum"),
+        ],
+    )
+    color_diff = compute_recipe_diff(before, recolored)
+    assert color_diff.has_changes is True
+    assert len(color_diff.prep_tasks.modified) == 1
+    assert color_diff.prep_tasks.modified[0].bowl_changed is None
+    assert color_diff.prep_tasks.modified[0].bowl_color_changed == {
+        "before": "amber",
+        "after": "plum",
+    }
+
+    # Duplicate prep task text across different bowls matches by (text, bowl) when IDs are omitted
+    dup_before = RecipeData(
+        title="Tacos",
+        prep_tasks=[
+            PrepTaskItem(id="", text="Measure 1 tsp salt", bowl="Marinade", bowl_color="terracotta"),
+            PrepTaskItem(id="", text="Measure 1 tsp salt", bowl="Sauce", bowl_color="sage"),
+        ],
+    )
+    dup_after = RecipeData(
+        title="Tacos",
+        prep_tasks=[
+            PrepTaskItem(id="", text="Measure 1 tsp salt", bowl="Sauce", bowl_color="sage"),
+        ],
+    )
+    dup_diff = compute_recipe_diff(dup_before, dup_after)
+    assert dup_diff.prep_tasks.modified == []
+    assert len(dup_diff.prep_tasks.removed) == 1
+    assert dup_diff.prep_tasks.removed[0].bowl == "Marinade"
+
     md = format_recipe_markdown(after, 2, "Bowl polish")
-    assert "(Bowl: Finishing Bowl)" in md
-    assert "(Bowl: Garnish)" in md
+    assert "(Bowl: Finishing Bowl, color: sage)" in md
+    assert "(Bowl: Garnish, color: sage)" in md

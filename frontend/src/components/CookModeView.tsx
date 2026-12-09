@@ -645,6 +645,12 @@ export function CookModeView({
                             </div>
                             <button
                               type="button"
+                              aria-pressed={allDone}
+                              aria-label={
+                                allDone
+                                  ? `Uncheck all tasks in ${grp.name}`
+                                  : `Check all tasks in ${grp.name}`
+                              }
                               onClick={() =>
                                 toggleBowlTasks(
                                   grp.tasks.map((t) => t.id),
