@@ -183,7 +183,7 @@ async def parse_recipe(payload: IngestParseRequest):
             extraction_method = provider_tag
         normalized_parsed = ensure_item_ids(parsed)
         valid_letters = set(get_bowl_letter_map(normalized_parsed.prep_tasks).values())
-        if valid_letters and normalized_parsed.steps:
+        if normalized_parsed.steps:
             normalized_parsed = normalized_parsed.model_copy(
                 update={
                     "steps": [

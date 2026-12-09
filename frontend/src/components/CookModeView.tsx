@@ -159,6 +159,20 @@ export function CookModeView({
     setPrepUnsaved(false);
   }, [data.prep_tasks, data.steps]);
 
+  useEffect(() => {
+    setTimers((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const s of localSteps) {
+        if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
+          next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [localSteps]);
+
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
   const finishedTimerCount = Object.values(timers).filter((t) => t.finished).length;
@@ -413,7 +427,7 @@ export function CookModeView({
   const prepPercent =
     totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
-  const doneStepsCount = data.steps.filter((s) => checkedSteps[s.id]).length;
+  const doneStepsCount = localSteps.filter((s) => checkedSteps[s.id]).length;
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
@@ -453,9 +467,7 @@ export function CookModeView({
       if (generated === null) return;
       if (generated.prep_tasks.length > 0) {
         setLocalPrepTasks(generated.prep_tasks);
-        if (generated.steps && generated.steps.length > 0) {
-          setLocalSteps(generated.steps);
-        }
+        setLocalSteps(generated.steps && generated.steps.length > 0 ? generated.steps : data.steps);
         setPrepUnsaved(true);
       } else {
         setPrepError('AI did not return any prep tasks for this recipe.');
@@ -581,7 +593,7 @@ export function CookModeView({
                 <Flame className="h-4 w-4" />
                 2. Cook
                 <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">
-                  {doneStepsCount}/{data.steps.length}
+                  {doneStepsCount}/{localSteps.length}
                 </span>
               </button>
             </div>
@@ -590,7 +602,7 @@ export function CookModeView({
               <Flame className="h-3.5 w-3.5" />
               Prep as You Go
               <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
-                {doneStepsCount}/{data.steps.length}
+                {doneStepsCount}/{localSteps.length}
               </span>
             </span>
           )}
@@ -1109,7 +1121,7 @@ export function CookModeView({
                                         <span
                                           className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                         />
-                                        {bowlBadge.bowlLetter != null
+                                        {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
                                           ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                           : bowlBadge.name}
                                       </span>
@@ -1288,7 +1300,7 @@ export function CookModeView({
                                                 <span
                                                   className={`h-1.5 w-1.5 rounded-full ${bowlBadge.theme.dot}`}
                                                 />
-                                                {bowlBadge.bowlLetter != null
+                                                {miseEnPlaceEnabled && bowlBadge.bowlLetter != null
                                                   ? `${bowlBadge.bowlLetter} · ${bowlBadge.name}`
                                                   : bowlBadge.name}
                                               </span>

@@ -37,7 +37,10 @@ export function StepTextWithBowls({
             title={`Bowl ${tok.letter}: ${grp.name}`}
             className={`mx-0.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 align-baseline font-mono text-[0.78em] font-semibold leading-tight ${grp.theme.pill}`}
           >
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`}
+            />
             (Bowl {tok.letter})
           </span>
         );

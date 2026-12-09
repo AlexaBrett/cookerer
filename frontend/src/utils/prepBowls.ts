@@ -153,7 +153,7 @@ export interface IngredientBowlBadge {
 }
 
 export function bowlIndexToLetter(index: number): string {
-  if (index < 0) return '';
+  if (!Number.isInteger(index) || index < 0) return '';
   let n = index;
   const chars: string[] = [];
   while (true) {
@@ -164,7 +164,8 @@ export function bowlIndexToLetter(index: number): string {
   return chars.reverse().join('');
 }
 
-const STEP_BOWL_REF_RE = /[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]/gi;
+const STEP_BOWL_REF_PATTERN = '[\\(\\[]\\s*bowl\\s+([A-Za-z]{1,2})\\s*[\\)\\]]';
+const STEP_BOWL_REF_TEST_RE = new RegExp(STEP_BOWL_REF_PATTERN, 'i');
 
 export type StepBowlToken =
   | { type: 'text'; value: string }
@@ -172,19 +173,19 @@ export type StepBowlToken =
 
 export function parseStepBowlTokens(text: string): StepBowlToken[] {
   const tokens: StepBowlToken[] = [];
-  STEP_BOWL_REF_RE.lastIndex = 0;
+  const re = new RegExp(STEP_BOWL_REF_PATTERN, 'gi');
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = STEP_BOWL_REF_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ type: 'text', value: text.slice(lastIndex, match.index) });
+  for (const match of text.matchAll(re)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      tokens.push({ type: 'text', value: text.slice(lastIndex, idx) });
     }
     tokens.push({
       type: 'bowl',
       letter: match[1].toUpperCase(),
       raw: match[0],
     });
-    lastIndex = match.index + match[0].length;
+    lastIndex = idx + match[0].length;
   }
   if (lastIndex < text.length) {
     tokens.push({ type: 'text', value: text.slice(lastIndex) });
@@ -193,18 +194,18 @@ export function parseStepBowlTokens(text: string): StepBowlToken[] {
 }
 
 export function stripStepBowlRefs(text: string): string {
+  if (!STEP_BOWL_REF_TEST_RE.test(text)) {
+    return text;
+  }
   return text
-    .replace(STEP_BOWL_REF_RE, '')
+    .replace(new RegExp(STEP_BOWL_REF_PATTERN, 'gi'), '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .trim();
 }
 
 export function hasStepBowlRefs(steps: StepItem[]): boolean {
-  return steps.some((s) => {
-    STEP_BOWL_REF_RE.lastIndex = 0;
-    return STEP_BOWL_REF_RE.test(s.text);
-  });
+  return steps.some((s) => STEP_BOWL_REF_TEST_RE.test(s.text));
 }
 
 export function isActiveBowlColor(val: string | undefined): val is ActiveBowlColor {

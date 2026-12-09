@@ -105,7 +105,11 @@ export function SettingsPage() {
 
     try {
       const recipes = await api.listRecipes('', '', controller.signal);
-      if (controller.signal.aborted || !mountedRef.current) return;
+      if (!mountedRef.current || backfillAbortRef.current !== controller) return;
+      if (controller.signal.aborted) {
+        setBackfillState((prev) => (prev ? { ...prev, running: false, cancelled: true } : null));
+        return;
+      }
 
       let updated = 0;
       let skipped = 0;
@@ -123,7 +127,9 @@ export function SettingsPage() {
       });
 
       for (let idx = 0; idx < recipes.length; idx += 1) {
-        if (controller.signal.aborted || !mountedRef.current) break;
+        if (controller.signal.aborted || !mountedRef.current || backfillAbortRef.current !== controller) {
+          break;
+        }
         const item = recipes[idx];
         setBackfillState({
           running: true,
@@ -138,13 +144,15 @@ export function SettingsPage() {
 
         try {
           const detail = await api.getRecipe(item.id, undefined, controller.signal);
-          if (controller.signal.aborted || !mountedRef.current) break;
+          if (controller.signal.aborted || !mountedRef.current || backfillAbortRef.current !== controller) {
+            break;
+          }
           const baseVer = detail.active_version;
           const baseData = baseVer.data;
 
           const alreadyHasBowlsAndRefs =
             baseData.prep_tasks.some((t) => Boolean(t.bowl?.trim())) &&
-            hasStepBowlRefs(baseData.steps);
+            (baseData.steps.length === 0 || hasStepBowlRefs(baseData.steps));
 
           if (!backfillIncludeUpdated && alreadyHasBowlsAndRefs) {
             skipped += 1;
@@ -152,33 +160,44 @@ export function SettingsPage() {
           }
 
           const res = await api.generateMiseEnPlace(item.id, baseVer.id, controller.signal);
-          if (controller.signal.aborted || !mountedRef.current) break;
+          if (controller.signal.aborted || !mountedRef.current || backfillAbortRef.current !== controller) {
+            break;
+          }
 
           if (res.prep_tasks.length > 0) {
-            await api.createVersion(item.id, {
-              parent_version_id: baseVer.id,
-              label: 'Mise en Place',
-              change_summary: 'Updated lettered Prep Bowls and step references',
-              data: {
-                ...baseData,
-                prep_tasks: res.prep_tasks,
-                ...(res.steps && res.steps.length > 0 ? { steps: res.steps } : {}),
+            const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+            await api.createVersion(
+              item.id,
+              {
+                parent_version_id: baseVer.id,
+                label: 'Mise en Place',
+                change_summary: hasStepsUpdate
+                  ? 'Updated lettered Prep Bowls and step references'
+                  : 'Updated lettered Prep Bowls',
+                data: {
+                  ...baseData,
+                  prep_tasks: res.prep_tasks,
+                  ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+                },
+                set_as_current: true,
               },
-              set_as_current: true,
-            });
+              controller.signal
+            );
             updated += 1;
           } else {
             skipped += 1;
           }
         } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') break;
+          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            break;
+          }
           errors.push(
             `${item.title}: ${err instanceof Error ? err.message : 'Failed to update recipe.'}`
           );
         }
       }
 
-      if (mountedRef.current) {
+      if (mountedRef.current && backfillAbortRef.current === controller) {
         setBackfillState({
           running: false,
           total: recipes.length,
@@ -191,24 +210,21 @@ export function SettingsPage() {
         });
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        if (mountedRef.current) {
-          setBackfillState((prev) => (prev ? { ...prev, running: false, cancelled: true } : null));
-        }
+      if (!mountedRef.current || backfillAbortRef.current !== controller) return;
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        setBackfillState((prev) => (prev ? { ...prev, running: false, cancelled: true } : null));
         return;
       }
-      if (mountedRef.current) {
-        setBackfillState({
-          running: false,
-          total: 0,
-          processed: 0,
-          updated: 0,
-          skipped: 0,
-          currentTitle: '',
-          errors: [err instanceof Error ? err.message : 'Failed to load recipes.'],
-          cancelled: false,
-        });
-      }
+      setBackfillState({
+        running: false,
+        total: 0,
+        processed: 0,
+        updated: 0,
+        skipped: 0,
+        currentTitle: '',
+        errors: [err instanceof Error ? err.message : 'Failed to load recipes.'],
+        cancelled: false,
+      });
     }
   };
 
@@ -1024,7 +1040,11 @@ export function SettingsPage() {
           </label>
 
           {backfillState && (
-            <div className="space-y-1.5 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 text-xs">
+            <div
+              role="status"
+              aria-live="polite"
+              className="space-y-1.5 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5 text-xs"
+            >
               {backfillState.running ? (
                 <>
                   <div className="flex items-center justify-between gap-2 font-medium text-[#1F1B18]">
@@ -1038,7 +1058,16 @@ export function SettingsPage() {
                     </span>
                   </div>
                   {backfillState.total > 0 && (
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
+                    <div
+                      role="progressbar"
+                      aria-label="Updating existing recipes"
+                      aria-valuenow={Math.round(
+                        (backfillState.processed / backfillState.total) * 100
+                      )}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-white"
+                    >
                       <div
                         className="h-full rounded-full bg-[#3D6B56] transition-all"
                         style={{
@@ -1055,9 +1084,7 @@ export function SettingsPage() {
                   {backfillState.cancelled ? 'Cancelled — ' : 'Done — '}
                   Updated <strong>{backfillState.updated}</strong> recipe
                   {backfillState.updated === 1 ? '' : 's'}
-                  {backfillState.skipped > 0
-                    ? `, skipped ${backfillState.skipped} already up to date`
-                    : ''}
+                  {backfillState.skipped > 0 ? `, skipped ${backfillState.skipped}` : ''}
                   {backfillState.errors.length > 0
                     ? `, ${backfillState.errors.length} failed`
                     : ''}

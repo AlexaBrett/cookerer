@@ -552,15 +552,18 @@ export function RecipeDetailPage() {
   const handleSaveMiseEnPlaceTasks = async (payload: GeneratedMiseEnPlacePayload) => {
     if (!id || !detail || payload.prep_tasks.length === 0) return;
     const targetRecipeId = id;
+    const hasStepsUpdate = Boolean(payload.steps && payload.steps.length > 0);
     const updatedData: RecipeData = {
       ...detail.active_version.data,
       prep_tasks: payload.prep_tasks,
-      ...(payload.steps && payload.steps.length > 0 ? { steps: payload.steps } : {}),
+      ...(hasStepsUpdate ? { steps: payload.steps! } : {}),
     };
     const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
       label: 'Mise en Place',
-      change_summary: 'Updated lettered Prep Bowls and step references',
+      change_summary: hasStepsUpdate
+        ? 'Updated lettered Prep Bowls and step references'
+        : 'Updated lettered Prep Bowls',
       data: updatedData,
       set_as_current: true,
     });
@@ -587,17 +590,24 @@ export function RecipeDetailPage() {
       const res = await api.generateMiseEnPlace(targetRecipeId, baseVersionId, controller.signal);
       if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
       if (res.prep_tasks.length > 0) {
-        const created = await api.createVersion(targetRecipeId, {
-          parent_version_id: baseVersionId,
-          label: 'Mise en Place',
-          change_summary: 'Updated lettered Prep Bowls and step references',
-          data: {
-            ...baseData,
-            prep_tasks: res.prep_tasks,
-            ...(res.steps && res.steps.length > 0 ? { steps: res.steps } : {}),
+        const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+        const created = await api.createVersion(
+          targetRecipeId,
+          {
+            parent_version_id: baseVersionId,
+            label: 'Mise en Place',
+            change_summary: hasStepsUpdate
+              ? 'Updated lettered Prep Bowls and step references'
+              : 'Updated lettered Prep Bowls',
+            data: {
+              ...baseData,
+              prep_tasks: res.prep_tasks,
+              ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+            },
+            set_as_current: true,
           },
-          set_as_current: true,
-        });
+          controller.signal
+        );
         if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
         chatAbortRef.current?.abort();
         setIsStreaming(false);

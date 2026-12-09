@@ -152,11 +152,13 @@ export const api = {
       change_summary?: string;
       data: RecipeData;
       set_as_current?: boolean;
-    }
+    },
+    signal?: AbortSignal
   ) =>
     request<VersionDetailOut>(`/recipes/${enc(recipeId)}/versions`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   activateVersion: (recipeId: string, versionId: string) =>

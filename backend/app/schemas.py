@@ -141,7 +141,7 @@ def get_bowl_letter_map(prep_tasks: list[PrepTaskItem]) -> dict[str, str]:
 
 def sanitize_step_bowl_refs(text: str, valid_letters: set[str]) -> str:
     """Normalize valid [Bowl a]/(bowl a) markers to '(Bowl A)' and remove invalid bowl refs."""
-    if not text:
+    if not text or not _STEP_BOWL_REF_RE.search(text):
         return text
 
     def _replace(match: re.Match[str]) -> str:
