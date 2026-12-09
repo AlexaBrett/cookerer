@@ -430,6 +430,7 @@ export function ImportRecipePage() {
             submitLabel="Save Recipe as v1"
             submitting={saving}
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
+            defaultSyncOtherMode={mode !== 'manual'}
             onSyncModes={async (draftData, sourceMode, signal) => {
               const res = await api.syncModes(
                 { data: draftData, source_mode: sourceMode },

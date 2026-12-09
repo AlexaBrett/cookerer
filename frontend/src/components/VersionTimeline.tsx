@@ -45,7 +45,11 @@ export function VersionTimeline({
           (stats.steps_added ?? 0) +
           (stats.steps_removed ?? 0) +
           (stats.steps_modified ?? 0) +
-          (stats.steps_reordered ?? 0);
+          (stats.steps_reordered ?? 0) +
+          (stats.cookbook_steps_added ?? 0) +
+          (stats.cookbook_steps_removed ?? 0) +
+          (stats.cookbook_steps_modified ?? 0) +
+          (stats.cookbook_steps_reordered ?? 0);
 
         return (
           <div

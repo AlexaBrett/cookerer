@@ -25,6 +25,7 @@ interface RecipeEditorProps {
   initialLabel?: string;
   initialChangeSummary?: string;
   defaultEditMode?: RecipeEditMode;
+  defaultSyncOtherMode?: boolean;
   onSyncModes?: (
     data: RecipeData,
     sourceMode: RecipeEditMode,
@@ -50,6 +51,7 @@ export function RecipeEditor({
   initialLabel = '',
   initialChangeSummary = '',
   defaultEditMode = 'mise_en_place',
+  defaultSyncOtherMode,
   onSyncModes,
   onSubmit,
   onCancel,
@@ -72,13 +74,14 @@ export function RecipeEditor({
     initialData.cookbook_steps && initialData.cookbook_steps.length > 0
   );
   const hadInitialMiseSteps = initialData.steps.length > 0;
+  const resolvedInitialMode: RecipeEditMode =
+    !hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : defaultEditMode;
 
-  const [editMode, setEditMode] = useState<RecipeEditMode>(defaultEditMode);
-  const [syncOtherMode, setSyncOtherMode] = useState(Boolean(onSyncModes));
+  const [editMode, setEditMode] = useState<RecipeEditMode>(resolvedInitialMode);
+  const [syncOtherMode, setSyncOtherMode] = useState(
+    Boolean(onSyncModes) && (defaultSyncOtherMode ?? true)
+  );
   const [syncingModes, setSyncingModes] = useState(false);
-  const [editedCookbook, setEditedCookbook] = useState(false);
-  const [editedMiseEnPlace, setEditedMiseEnPlace] = useState(false);
-  const [editedIngredients, setEditedIngredients] = useState(false);
 
   const [title, setTitle] = useState(initialData.title);
   const [description, setDescription] = useState(initialData.description);
@@ -115,14 +118,6 @@ export function RecipeEditor({
         _key: s.id || `cstep_init_${idx}`,
       }));
     }
-    if (initialData.steps.length > 0) {
-      return initialData.steps.map((s, idx) => ({
-        id: '',
-        text: stripStepBowlRefs(s.text),
-        timer_minutes: s.timer_minutes,
-        _key: `cstep_seed_${idx}`,
-      }));
-    }
     return [{ id: '', text: '', timer_minutes: null, _key: 'cstep_init_0' }];
   });
 
@@ -130,13 +125,68 @@ export function RecipeEditor({
   const [changeSummary, setChangeSummary] = useState(initialChangeSummary);
   const [error, setError] = useState<string | null>(null);
 
+  const serializeIngredients = (list: IngredientItem[]) =>
+    JSON.stringify(
+      list
+        .filter((i) => i.item.trim().length > 0)
+        .map((i) => [
+          i.item.trim(),
+          i.amount.trim(),
+          i.unit.trim(),
+          i.notes.trim(),
+          i.group.trim(),
+        ])
+    );
+  const serializePrep = (list: PrepTaskItem[]) =>
+    JSON.stringify(
+      list
+        .filter((p) => p.text.trim().length > 0)
+        .map((p) => [
+          p.text.trim(),
+          (p.bowl ?? '').trim().replace(/\s+/g, ' '),
+          (p.bowl ?? '').trim() ? p.bowl_color ?? '' : '',
+        ])
+    );
+  const serializeSteps = (list: StepItem[], stripBowls = false) =>
+    JSON.stringify(
+      list
+        .map((s) => ({
+          text: stripBowls ? stripStepBowlRefs(s.text).trim() : s.text.trim(),
+          timer: s.timer_minutes ?? null,
+        }))
+        .filter((s) => s.text.length > 0)
+    );
+
+  const initialSnapshots = useMemo(
+    () => ({
+      ingredients: serializeIngredients(initialData.ingredients),
+      prep: serializePrep(initialData.prep_tasks),
+      steps: serializeSteps(initialData.steps),
+      cookbook: serializeSteps(initialData.cookbook_steps ?? [], true),
+    }),
+    [initialData]
+  );
+
+  const ingredientsChanged = useMemo(
+    () => serializeIngredients(ingredients) !== initialSnapshots.ingredients,
+    [ingredients, initialSnapshots.ingredients]
+  );
+  const miseChanged = useMemo(
+    () =>
+      serializePrep(prepTasks) !== initialSnapshots.prep ||
+      serializeSteps(steps) !== initialSnapshots.steps,
+    [prepTasks, steps, initialSnapshots.prep, initialSnapshots.steps]
+  );
+  const cookbookChanged = useMemo(
+    () => serializeSteps(cookbookSteps, true) !== initialSnapshots.cookbook,
+    [cookbookSteps, initialSnapshots.cookbook]
+  );
+
   const updateIngredient = (key: string, patch: Partial<IngredientItem>) => {
-    setEditedIngredients(true);
     setIngredients((prev) => prev.map((ing) => (ing._key === key ? { ...ing, ...patch } : ing)));
   };
 
   const updatePrepTask = (key: string, patch: Partial<PrepTaskItem>) => {
-    setEditedMiseEnPlace(true);
     setPrepTasks((prev) => {
       const target = prev.find((p) => p._key === key);
       const nextBowlName = (patch.bowl !== undefined ? patch.bowl : target?.bowl ?? '')
@@ -199,20 +249,20 @@ export function RecipeEditor({
   }, [prepTasks]);
 
   const updateStep = (key: string, patch: Partial<StepItem>) => {
-    setEditedMiseEnPlace(true);
     setSteps((prev) => prev.map((s) => (s._key === key ? { ...s, ...patch } : s)));
   };
 
   const updateCookbookStep = (key: string, patch: Partial<StepItem>) => {
-    setEditedCookbook(true);
     setCookbookSteps((prev) => prev.map((s) => (s._key === key ? { ...s, ...patch } : s)));
   };
 
-  const editedBothModes = editedCookbook && editedMiseEnPlace;
+  const editedBothModes = cookbookChanged && miseChanged;
   const authoritativeMode: RecipeEditMode =
-    editedCookbook && !editedMiseEnPlace
+    cookbookChanged && !miseChanged
       ? 'cookbook'
-      : editedMiseEnPlace && !editedCookbook
+      : miseChanged && !cookbookChanged
+      ? 'mise_en_place'
+      : !hadInitialCookbookSteps && hadInitialMiseSteps
       ? 'mise_en_place'
       : editMode;
 
@@ -241,14 +291,15 @@ export function RecipeEditor({
     const cleanSteps: StepItem[] = steps
       .filter((s) => s.text.trim().length > 0)
       .map(({ _key: _ignored, ...rest }) => rest);
+    // Strip bowl refs BEFORE filtering so a step containing only "(Bowl A)" never submits empty text
     const cleanCookbookSteps: StepItem[] =
-      hadInitialCookbookSteps || editedCookbook || editMode === 'cookbook'
+      hadInitialCookbookSteps || cookbookChanged
         ? cookbookSteps
-            .filter((s) => s.text.trim().length > 0)
             .map(({ _key: _ignored, ...rest }) => ({
               ...rest,
-              text: stripStepBowlRefs(rest.text),
+              text: stripStepBowlRefs(rest.text).trim(),
             }))
+            .filter((s) => s.text.length > 0)
         : [];
 
     // Ensure non-empty fallback for `steps` when authoring purely in Cookbook mode without AI sync
@@ -257,7 +308,7 @@ export function RecipeEditor({
         ? cleanSteps
         : cleanCookbookSteps.map((s) => ({ ...s, id: '' }));
 
-    const recipeContentEdited = editedCookbook || editedMiseEnPlace || editedIngredients;
+    const modeContentChanged = cookbookChanged || miseChanged;
     const bothViewsPresent =
       hadInitialCookbookSteps &&
       hadInitialMiseSteps &&
@@ -267,7 +318,7 @@ export function RecipeEditor({
       Boolean(onSyncModes) &&
       syncOtherMode &&
       !editedBothModes &&
-      (recipeContentEdited || !bothViewsPresent) &&
+      (modeContentChanged || !bothViewsPresent) &&
       (authoritativeMode === 'cookbook'
         ? cleanCookbookSteps.length > 0
         : effectiveSteps.length > 0);
@@ -275,12 +326,14 @@ export function RecipeEditor({
     let modeSyncStale: ModeSyncStale = initialData.mode_sync_stale ?? '';
     if (editedBothModes) {
       modeSyncStale = '';
-    } else if (!shouldAutoSync && recipeContentEdited) {
+    } else if (!shouldAutoSync && modeContentChanged) {
       if (authoritativeMode === 'cookbook') {
         modeSyncStale = cleanSteps.length > 0 || cleanPrep.length > 0 ? 'mise_en_place' : '';
       } else {
         modeSyncStale = cleanCookbookSteps.length > 0 ? 'cookbook' : '';
       }
+    } else if (!shouldAutoSync && ingredientsChanged && bothViewsPresent) {
+      modeSyncStale = authoritativeMode === 'cookbook' ? 'mise_en_place' : 'cookbook';
     }
 
     let finalData: RecipeData = {
@@ -493,13 +546,12 @@ export function RecipeEditor({
           <h3 className="font-display text-lg font-semibold text-[#1F1B18]">Ingredients</h3>
           <button
             type="button"
-            onClick={() => {
-              setEditedIngredients(true);
+            onClick={() =>
               setIngredients((prev) => [
                 ...prev,
                 { id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: nextKey('ing') },
-              ]);
-            }}
+              ])
+            }
             className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
           >
             <Plus className="h-3.5 w-3.5" /> Add Ingredient
@@ -554,10 +606,7 @@ export function RecipeEditor({
               />
               <button
                 type="button"
-                onClick={() => {
-                  setEditedIngredients(true);
-                  setIngredients((prev) => prev.filter((i) => i._key !== ing._key));
-                }}
+                onClick={() => setIngredients((prev) => prev.filter((i) => i._key !== ing._key))}
                 className="col-span-2 flex items-center justify-center rounded-lg text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 sm:col-span-1"
                 title="Remove ingredient"
                 aria-label={`Remove ${ing.item || 'ingredient'}`}
@@ -609,19 +658,24 @@ export function RecipeEditor({
 
         {editMode === 'cookbook' ? (
           <div className="space-y-2.5">
+            {!hadInitialCookbookSteps && hadInitialMiseSteps && !cookbookChanged && (
+              <p className="rounded-xl border border-[#3D6B56]/25 bg-[#EFF5F2]/70 px-3 py-2 text-xs text-[#2E5443]">
+                No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to
+                generate them from your existing Prepare &amp; Bowls steps, or write your own below.
+              </p>
+            )}
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-semibold text-[#1F1B18]">
                 Cookbook Method
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setEditedCookbook(true);
+                onClick={() =>
                   setCookbookSteps((prev) => [
                     ...prev,
                     { id: '', text: '', timer_minutes: null, _key: nextKey('cstep') },
-                  ]);
-                }}
+                  ])
+                }
                 className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Step
@@ -667,10 +721,9 @@ export function RecipeEditor({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditedCookbook(true);
-                      setCookbookSteps((prev) => prev.filter((s) => s._key !== step._key));
-                    }}
+                    onClick={() =>
+                      setCookbookSteps((prev) => prev.filter((s) => s._key !== step._key))
+                    }
                     className="mt-1 rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
                     title="Remove step"
                     aria-label={`Remove cookbook step ${idx + 1}`}
@@ -696,8 +749,7 @@ export function RecipeEditor({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditedMiseEnPlace(true);
+                  onClick={() =>
                     setPrepTasks((prev) => [
                       ...prev,
                       {
@@ -708,8 +760,8 @@ export function RecipeEditor({
                         bowl_color: '',
                         _key: nextKey('prep'),
                       },
-                    ]);
-                  }}
+                    ])
+                  }
                   className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1 text-xs font-medium text-[#2E5443] hover:bg-[#E2EDE8]"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Prep Task
@@ -760,10 +812,9 @@ export function RecipeEditor({
                           />
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditedMiseEnPlace(true);
-                              setPrepTasks((prev) => prev.filter((p) => p._key !== task._key));
-                            }}
+                            onClick={() =>
+                              setPrepTasks((prev) => prev.filter((p) => p._key !== task._key))
+                            }
                             className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
                             title="Remove prep task"
                             aria-label={`Remove prep task ${idx + 1}`}
@@ -837,13 +888,12 @@ export function RecipeEditor({
                 <h3 className="font-display text-lg font-semibold text-[#1F1B18]">Method Steps</h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditedMiseEnPlace(true);
+                  onClick={() =>
                     setSteps((prev) => [
                       ...prev,
                       { id: '', text: '', timer_minutes: null, _key: nextKey('step') },
-                    ]);
-                  }}
+                    ])
+                  }
                   className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3]"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Step
@@ -889,10 +939,7 @@ export function RecipeEditor({
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditedMiseEnPlace(true);
-                        setSteps((prev) => prev.filter((s) => s._key !== step._key));
-                      }}
+                      onClick={() => setSteps((prev) => prev.filter((s) => s._key !== step._key))}
                       className="mt-1 rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
                       title="Remove step"
                       aria-label={`Remove step ${idx + 1}`}

@@ -147,9 +147,40 @@ async def test_verify_and_reconcile_modes_fixes_skipped_marinade_and_respects_au
     kept, verified2, _ = await mode_parity.verify_and_reconcile_modes(
         cfg, candidate, authoritative="cookbook"
     )
-    assert verified2 is True
+    assert verified2 is False
     assert len(kept.cookbook_steps) == 1
     assert kept.cookbook_steps[0].text == "Brown the chicken in ghee."
+
+    # Audit returning corrected_prep_tasks without id/ingredient_ids restores existing metadata
+    async def fake_audit_prep_fix(config, messages, response_model, temperature=0.1):
+        return response_model(
+            matches=False,
+            discrepancies=["Prep bowl needed salt."],
+            corrected_prep_tasks=[
+                PrepTaskItem(
+                    id="",
+                    text="Toss chicken with yoghurt and refrigerate 1 hour",
+                    bowl="Chicken Marinade",
+                    ingredient_ids=[],
+                )
+            ],
+        )
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_prep_fix)
+    cand_with_ing = candidate.model_copy(
+        update={
+            "prep_tasks": [
+                candidate.prep_tasks[0].model_copy(update={"ingredient_ids": ["ing_1"]})
+            ]
+        }
+    )
+    restored, verified_prep, _ = await mode_parity.verify_and_reconcile_modes(
+        cfg, cand_with_ing, authoritative="both"
+    )
+    assert verified_prep is True
+    assert restored.prep_tasks[0].id == "prep_1"
+    assert restored.prep_tasks[0].ingredient_ids == ["ing_1"]
+    assert restored.prep_tasks[0].bowl_color == "terracotta"
 
     # Fail-safe fallback when parity LLM call errors
     async def fake_audit_error(config, messages, response_model, temperature=0.1):
@@ -169,8 +200,9 @@ def test_sync_modes_endpoint_both_directions(client: TestClient, monkeypatch):
         name = response_model.__name__
         calls.append(name)
         if name == "_SyncToMiseEnPlaceEnvelope":
-            # Ensure stale Mise en Place steps were stripped from prompt input
+            # Ensure stale Mise en Place steps and noisy empty "## Steps" header were omitted
             assert "(Bowl Z)" not in messages[1]["content"]
+            assert "## Steps" not in messages[1]["content"]
             return response_model(
                 prep_tasks=[
                     PrepTaskItem(
@@ -246,3 +278,14 @@ def test_sync_modes_endpoint_both_directions(client: TestClient, monkeypatch):
     assert len(body2["data"]["cookbook_steps"]) == 2
     assert "(Bowl A)" not in body2["data"]["cookbook_steps"][0]["text"]
     assert calls == ["_SyncToCookbookEnvelope", "_ParityAuditEnvelope"]
+
+    # 3) Empty LLM output must return 502 instead of silently clearing mode_sync_stale
+    async def fake_empty_sync(base_url, model, messages, response_model, temperature=0.2):
+        return response_model()
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_empty_sync)
+    r3 = client.post(
+        "/api/recipes/sync-modes",
+        json={"source_mode": "mise_en_place", "data": {**body1["data"], "mode_sync_stale": "cookbook"}},
+    )
+    assert r3.status_code == 502

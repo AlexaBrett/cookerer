@@ -505,7 +505,9 @@ export function CookModeView({
         prep_tasks: localPrepTasks,
         steps: localSteps !== data.steps ? localSteps : null,
         cookbook_steps:
-          localCookbookSteps !== (data.cookbook_steps ?? []) ? localCookbookSteps : null,
+          localCookbookSteps.length > 0 && localCookbookSteps !== data.cookbook_steps
+            ? localCookbookSteps
+            : null,
       });
       setPrepUnsaved(false);
     } catch (err) {
@@ -634,8 +636,8 @@ export function CookModeView({
             onClick={() => onToggleMiseEnPlace(!miseEnPlaceEnabled)}
             title={
               miseEnPlaceEnabled
-                ? 'Switch to Prep-as-You-Go mode (prep inline during safe cooking gaps)'
-                : 'Switch back to Mise en Place mode (prep everything before cooking)'
+                ? 'Switch to Cookbook Mode (flowing cookbook-style steps without prep bowls)'
+                : 'Switch back to Mise en Place mode (prep everything in bowls before cooking)'
             }
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               miseEnPlaceEnabled

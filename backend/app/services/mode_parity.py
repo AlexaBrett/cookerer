@@ -66,7 +66,10 @@ AUDIT CHECKLIST:
 4. **Cookbook Prose quality & realistic pacing in View B:**
    - View B reads like a well-edited cookbook (natural prose, ZERO `(Bowl A)` or bowl-letter jargon).
    - Active prep is woven in sensibly: long prep (marinating, soaking, heavy chopping before a quick sear) happens BEFORE heating the pan; light prep (mincing garlic, measuring cream, chopping garnish) may be woven into an earlier passive timed step ("While the onions soften for 15 minutes, mince the garlic and grate the ginger"), NEVER cramming heavy prep into a short or actively stirred step.
-5. **Respect the Authoritative Mode instruction:**
+5. **Preserve existing metadata when returning corrections:**
+   - When returning `corrected_prep_tasks`, preserve each kept task's `id`, `ingredient_ids`, `bowl`, `bowl_color`, `estimated_minutes`, `jit_placement`, and `jit_step_id`.
+   - When returning `corrected_steps` or `corrected_cookbook_steps`, preserve existing `id` and `timer_minutes` values wherever steps correspond.
+6. **Respect the Authoritative Mode instruction:**
    - If `AUTHORITATIVE = both`: fix whichever view(s) have gaps or contradict the original source.
    - If `AUTHORITATIVE = cookbook`: View B (`cookbook_steps`) is the user's edited source of truth; ONLY correct View A (`corrected_prep_tasks` / `corrected_steps`) to match View B, and leave `corrected_cookbook_steps` null.
    - If `AUTHORITATIVE = mise_en_place`: View A (`prep_tasks` + `steps`) is the user's edited source of truth; ONLY correct View B (`corrected_cookbook_steps`) to match View A, and leave `corrected_prep_tasks` / `corrected_steps` null.
@@ -109,15 +112,71 @@ def _sanitize_mise_steps(steps: list[StepItem], prep_tasks: list[PrepTaskItem]) 
 
 
 def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
-    """Preserve existing step IDs when step counts match and updated items lack valid existing IDs."""
+    """Preserve existing step IDs when step counts match without introducing duplicates."""
     existing_ids = {s.id for s in existing if s.id}
+    used_ids: set[str] = set()
     if len(existing) == len(updated):
+        # Reserve explicit valid existing IDs first so positional fallback never duplicates them
+        explicit: list[str | None] = []
+        for cand in updated:
+            cid = cand.id.strip()
+            if cid in existing_ids and cid not in used_ids:
+                explicit.append(cid)
+                used_ids.add(cid)
+            else:
+                explicit.append(None)
         out: list[StepItem] = []
-        for orig, cand in zip(existing, updated):
-            keep_id = cand.id if cand.id in existing_ids else orig.id
+        for orig, cand, reserved in zip(existing, updated, explicit):
+            if reserved is not None:
+                keep_id = reserved
+            elif orig.id and orig.id not in used_ids:
+                keep_id = orig.id
+                used_ids.add(keep_id)
+            else:
+                keep_id = ""
             out.append(cand.model_copy(update={"id": keep_id}))
         return out
     return updated
+
+
+def _preserve_prep_task_metadata(
+    existing: list[PrepTaskItem], updated: list[PrepTaskItem]
+) -> list[PrepTaskItem]:
+    """Restore stable prep_* IDs and ingredient_ids if an audit rewrite omits them."""
+    if not existing:
+        return updated
+    by_id = {p.id: p for p in existing if p.id}
+    by_key: dict[tuple[str, str], PrepTaskItem] = {}
+    for p in existing:
+        key = (p.text.strip().lower(), p.bowl.strip().lower())
+        if key not in by_key:
+            by_key[key] = p
+
+    used_ids: set[str] = set()
+    out: list[PrepTaskItem] = []
+    for cand in updated:
+        matched = by_id.get(cand.id.strip()) if cand.id.strip() else None
+        if matched is None:
+            matched = by_key.get((cand.text.strip().lower(), cand.bowl.strip().lower()))
+        if matched is not None:
+            patch: dict[str, object] = {}
+            if (not cand.id.strip()) and matched.id and matched.id not in used_ids:
+                patch["id"] = matched.id
+            if not cand.ingredient_ids and matched.ingredient_ids:
+                patch["ingredient_ids"] = list(matched.ingredient_ids)
+            if not cand.bowl_color and cand.bowl and matched.bowl_color:
+                patch["bowl_color"] = matched.bowl_color
+            if cand.estimated_minutes is None and matched.estimated_minutes is not None:
+                patch["estimated_minutes"] = matched.estimated_minutes
+            merged = cand.model_copy(update=patch) if patch else cand
+            if merged.id:
+                used_ids.add(merged.id)
+            out.append(merged)
+        else:
+            if cand.id:
+                used_ids.add(cand.id)
+            out.append(cand)
+    return out
 
 
 async def verify_and_reconcile_modes(
@@ -170,7 +229,9 @@ async def verify_and_reconcile_modes(
     updates: dict[str, object] = {}
     if authoritative in ("both", "cookbook"):
         if audit.corrected_prep_tasks:
-            updates["prep_tasks"] = audit.corrected_prep_tasks
+            updates["prep_tasks"] = _preserve_prep_task_metadata(
+                normalized.prep_tasks, audit.corrected_prep_tasks
+            )
         if audit.corrected_steps:
             updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)
     if authoritative in ("both", "mise_en_place"):
@@ -180,7 +241,7 @@ async def verify_and_reconcile_modes(
             )
 
     if not updates:
-        return normalized, True, audit.discrepancies
+        return normalized, False, audit.discrepancies
 
     merged = normalized.model_copy(update=updates)
     if merged.steps:
@@ -213,11 +274,9 @@ async def sync_recipe_modes(
             response_model=_SyncToCookbookEnvelope,
             temperature=0.2,
         )
-        next_cookbook = (
-            _preserve_step_ids(base.cookbook_steps, env.cookbook_steps)
-            if env.cookbook_steps
-            else base.cookbook_steps
-        )
+        if not env.cookbook_steps:
+            raise llm_client.LLMError("AI did not return any Cookbook Prose steps to sync.")
+        next_cookbook = _preserve_step_ids(base.cookbook_steps, env.cookbook_steps)
         candidate = base.model_copy(
             update={
                 "cookbook_steps": next_cookbook,
@@ -245,9 +304,11 @@ async def sync_recipe_modes(
         response_model=_SyncToMiseEnPlaceEnvelope,
         temperature=0.2,
     )
-    next_prep = env.prep_tasks if env.prep_tasks else base.prep_tasks
+    if not env.steps:
+        raise llm_client.LLMError("AI did not return any cooking steps to sync.")
+    next_prep = env.prep_tasks
     candidate_steps = _sanitize_mise_steps(
-        _preserve_step_ids(base.steps, env.steps) if env.steps else base.steps,
+        _preserve_step_ids(base.steps, env.steps),
         next_prep,
     )
     candidate = base.model_copy(

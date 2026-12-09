@@ -608,6 +608,8 @@ export function RecipeDetailPage() {
   const handleGenerateAndSaveMiseEnPlace = async () => {
     if (!id || !detail) return;
     prepAbortRef.current?.abort();
+    syncAbortRef.current?.abort();
+    setSyncingModes(false);
     const controller = new AbortController();
     prepAbortRef.current = controller;
 
@@ -667,6 +669,8 @@ export function RecipeDetailPage() {
   const handleSyncStaleMode = async (sourceMode: 'cookbook' | 'mise_en_place') => {
     if (!id || !detail) return;
     syncAbortRef.current?.abort();
+    prepAbortRef.current?.abort();
+    setGeneratingPrep(false);
     const controller = new AbortController();
     syncAbortRef.current = controller;
 
@@ -1306,7 +1310,7 @@ export function RecipeDetailPage() {
                   <button
                     type="button"
                     onClick={handleGenerateAndSaveMiseEnPlace}
-                    disabled={generatingPrep}
+                    disabled={generatingPrep || syncingModes}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#EFF5F2] disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -1335,7 +1339,7 @@ export function RecipeDetailPage() {
                   <button
                     type="button"
                     onClick={() => handleSyncStaleMode('cookbook')}
-                    disabled={syncingModes}
+                    disabled={syncingModes || generatingPrep}
                     className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -1422,7 +1426,7 @@ export function RecipeDetailPage() {
                 <button
                   type="button"
                   onClick={handleGenerateAndSaveMiseEnPlace}
-                  disabled={generatingPrep}
+                  disabled={generatingPrep || syncingModes}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#EFF5F2] disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
@@ -1443,7 +1447,7 @@ export function RecipeDetailPage() {
                 <button
                   type="button"
                   onClick={() => handleSyncStaleMode('mise_en_place')}
-                  disabled={syncingModes}
+                  disabled={syncingModes || generatingPrep}
                   className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />

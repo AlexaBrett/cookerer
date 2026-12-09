@@ -314,13 +314,14 @@ async def generate_mise_en_place(
     # Ensure existing steps have IDs, merge annotated step texts first so ensure_item_ids
     # can enforce strict bowl-usage step ordering on the updated (Bowl A) markers.
     base_with_ids = ensure_item_ids(data)
-    valid_letters = set(get_bowl_letter_map(envelope.prep_tasks).values())
+    effective_prep = envelope.prep_tasks if envelope.prep_tasks else base_with_ids.prep_tasks
+    valid_letters = set(get_bowl_letter_map(effective_prep).values())
     merged_steps = _merge_bowl_annotated_steps(base_with_ids.steps, envelope.steps, valid_letters)
     has_cookbook_steps = bool(envelope.cookbook_steps)
     candidate = ensure_item_ids(
         base_with_ids.model_copy(
             update={
-                "prep_tasks": envelope.prep_tasks,
+                "prep_tasks": effective_prep,
                 "steps": merged_steps if merged_steps is not None else base_with_ids.steps,
                 "cookbook_steps": (
                     envelope.cookbook_steps if has_cookbook_steps else base_with_ids.cookbook_steps
