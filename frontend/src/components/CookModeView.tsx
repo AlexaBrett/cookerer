@@ -182,6 +182,7 @@ export function CookModeView({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.repeat) return;
         if (
           hasRunningTimerRef.current &&
           !window.confirm('You have an active cooking timer running. Exit Cook Mode?')

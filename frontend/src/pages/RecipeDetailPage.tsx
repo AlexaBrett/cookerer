@@ -60,7 +60,10 @@ function getCookHistoryState(raw: unknown): CookHistoryState {
   const obj = raw as Record<string, unknown>;
   return {
     cookOrigin: obj.cookOrigin === 'recipe' || obj.cookOrigin === 'direct' ? obj.cookOrigin : undefined,
-    cookDepth: typeof obj.cookDepth === 'number' ? obj.cookDepth : undefined,
+    cookDepth:
+      typeof obj.cookDepth === 'number' && Number.isInteger(obj.cookDepth) && obj.cookDepth >= 0
+        ? obj.cookDepth
+        : undefined,
     pushedFromPrep: typeof obj.pushedFromPrep === 'boolean' ? obj.pushedFromPrep : undefined,
   };
 }
@@ -175,16 +178,23 @@ export function RecipeDetailPage() {
     [location.pathname, location.search, location.hash]
   );
 
+  const pendingCookNavKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    pendingCookNavKeyRef.current = null;
+  }, [location.key]);
+
   const handleOpenCookMode = useCallback(() => {
-    if (cookModeOpen) return;
+    if (cookModeOpen || pendingCookNavKeyRef.current === location.key) return;
+    pendingCookNavKeyRef.current = location.key;
     navigate(buildModeUrl('prep'), {
       state: { cookOrigin: 'recipe', cookDepth: 1 } satisfies CookHistoryState,
     });
-  }, [cookModeOpen, navigate, buildModeUrl]);
+  }, [cookModeOpen, location.key, navigate, buildModeUrl]);
 
   const handleChangeCookStage = useCallback(
     (nextStage: CookStage) => {
-      if (nextStage === cookStage) return;
+      if (nextStage === cookStage || pendingCookNavKeyRef.current === location.key) return;
+      pendingCookNavKeyRef.current = location.key;
       if (nextStage === 'cook') {
         const nextOrigin = cookHistory.cookOrigin ?? 'direct';
         const nextDepth = (cookHistory.cookDepth ?? 0) + 1;
@@ -211,10 +221,12 @@ export function RecipeDetailPage() {
         });
       }
     },
-    [cookStage, cookHistory, navigate, buildModeUrl]
+    [cookStage, cookHistory, location.key, navigate, buildModeUrl]
   );
 
   const handleCloseCookMode = useCallback(() => {
+    if (pendingCookNavKeyRef.current === location.key) return;
+    pendingCookNavKeyRef.current = location.key;
     prepAbortRef.current?.abort();
     setGeneratingPrep(false);
     if (cookHistory.cookOrigin === 'recipe' && cookHistory.cookDepth && cookHistory.cookDepth > 0) {
@@ -222,7 +234,7 @@ export function RecipeDetailPage() {
     } else {
       navigate(buildModeUrl(null), { replace: true });
     }
-  }, [cookHistory, navigate, buildModeUrl]);
+  }, [cookHistory, location.key, navigate, buildModeUrl]);
 
   // Also abort any in-flight prep generation when Cook Mode closes via browser Back
   const prevCookModeOpenRef = useRef(cookModeOpen);
