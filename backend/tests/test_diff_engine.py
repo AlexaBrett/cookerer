@@ -314,9 +314,19 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     assert p_alias.bowl_color == "amber"
 
     p_unknown = PrepTaskItem.model_validate(
-        {"id": "prep_2", "text": "Slice garlic", "bowl": "Aromatics", "bowl_color": "neon-chartreuse"}
+        {"id": "prep_2", "text": "Slice garlic", "bowl": "Garlic & Ginger", "bowl_color": "neon-chartreuse"}
     )
     assert p_unknown.bowl_color == ""
+
+    p_teal = PrepTaskItem.model_validate(
+        {"id": "prep_t", "text": "Measure coconut cream", "bowl": "Coconut Cream", "bowl_color": "cyan"}
+    )
+    assert p_teal.bowl_color == "teal"
+
+    p_indigo = PrepTaskItem.model_validate(
+        {"id": "prep_i", "text": "Crush cardamom", "bowl": "Whole Spices", "bowl_color": "navy"}
+    )
+    assert p_indigo.bowl_color == "indigo"
 
     # Orphan bowl_color is cleared when bowl is empty or non-scalar
     p_orphan = PrepTaskItem.model_validate(

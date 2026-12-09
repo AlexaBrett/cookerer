@@ -51,7 +51,9 @@ class IngredientItem(BaseModel):
         return str(v).strip()
 
 
-PrepBowlColor = Literal["", "terracotta", "amber", "sage", "sky", "plum", "rose"]
+PrepBowlColor = Literal[
+    "", "terracotta", "amber", "sage", "teal", "sky", "indigo", "plum", "rose"
+]
 
 _BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
     "terracotta": "terracotta",
@@ -67,16 +69,20 @@ _BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
     "green": "sage",
     "olive": "sage",
     "emerald": "sage",
-    "teal": "sage",
-    "mint": "sage",
+    "teal": "teal",
+    "cyan": "teal",
+    "turquoise": "teal",
+    "mint": "teal",
     "sky": "sky",
     "blue": "sky",
-    "cyan": "sky",
+    "azure": "sky",
     "slate": "sky",
+    "indigo": "indigo",
+    "navy": "indigo",
+    "cobalt": "indigo",
     "plum": "plum",
     "purple": "plum",
     "violet": "plum",
-    "indigo": "plum",
     "lavender": "plum",
     "rose": "rose",
     "pink": "rose",
@@ -118,13 +124,35 @@ def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
 
 class PrepTaskItem(BaseModel):
     id: str = ""
-    text: str = Field(..., min_length=1)
+    text: str = Field(
+        ...,
+        min_length=1,
+        description="Single concise prep action/item going into this bowl (no redundant 'place in a bowl' prose).",
+    )
     ingredient_ids: list[str] = Field(default_factory=list)
-    bowl: str = Field(default="", max_length=60)
-    bowl_color: PrepBowlColor = ""
-    estimated_minutes: int | None = Field(default=None, ge=1, le=240)
-    jit_placement: PrepJitPlacement = ""
-    jit_step_id: str = ""
+    bowl: str = Field(
+        default="",
+        max_length=60,
+        description="Concrete name of ONE physical bowl/container whose contents enter the pan together (e.g. 'Onion & Carrot', 'Garlic & Ginger', 'Whole Spices').",
+    )
+    bowl_color: PrepBowlColor = Field(
+        default="",
+        description="Consistent color token for this physical bowl: terracotta, amber, sage, teal, sky, indigo, plum, or rose.",
+    )
+    estimated_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=240,
+        description="Realistic integer minutes to complete this single prep task.",
+    )
+    jit_placement: PrepJitPlacement = Field(
+        default="",
+        description="'upfront' (must be done before heat) or 'during_step' (fits safely inside an earlier passive timed step).",
+    )
+    jit_step_id: str = Field(
+        default="",
+        description="Step ID (or 1-based step number during initial parse) of the earlier passive timed step when jit_placement is 'during_step'.",
+    )
 
     @field_validator("id", "text", mode="before")
     @classmethod

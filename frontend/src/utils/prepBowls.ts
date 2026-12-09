@@ -19,7 +19,9 @@ export const BOWL_COLOR_ORDER: ActiveBowlColor[] = [
   'terracotta',
   'amber',
   'sage',
+  'teal',
   'sky',
+  'indigo',
   'plum',
   'rose',
 ];
@@ -61,6 +63,18 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
     checkBorder: 'border-[#3D6B56]/50',
     checkFill: 'border-[#3D6B56] bg-[#3D6B56]',
   },
+  teal: {
+    id: 'teal',
+    label: 'Teal',
+    swatch: 'bg-teal-600',
+    dot: 'bg-teal-600',
+    cardBorder: 'border-teal-300/70',
+    headerBg: 'bg-teal-50',
+    headerText: 'text-teal-900',
+    pill: 'border-teal-300/70 bg-teal-50 text-teal-900',
+    checkBorder: 'border-teal-400',
+    checkFill: 'border-teal-600 bg-teal-600',
+  },
   sky: {
     id: 'sky',
     label: 'Sky',
@@ -72,6 +86,18 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
     pill: 'border-sky-300/70 bg-sky-50 text-sky-900',
     checkBorder: 'border-sky-400',
     checkFill: 'border-sky-600 bg-sky-600',
+  },
+  indigo: {
+    id: 'indigo',
+    label: 'Indigo',
+    swatch: 'bg-indigo-600',
+    dot: 'bg-indigo-600',
+    cardBorder: 'border-indigo-300/70',
+    headerBg: 'bg-indigo-50',
+    headerText: 'text-indigo-900',
+    pill: 'border-indigo-300/70 bg-indigo-50 text-indigo-900',
+    checkBorder: 'border-indigo-400',
+    checkFill: 'border-indigo-600 bg-indigo-600',
   },
   plum: {
     id: 'plum',
@@ -100,18 +126,19 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
 };
 
 export const SUGGESTED_BOWL_NAMES = [
+  'Marinade Bowl',
   'Whole Spices',
-  'Aromatics',
-  'Spice Mix',
-  'Protein & Marinade',
-  'Sauce & Liquids',
-  'Finishing & Garnish',
-  'Equipment & Heat',
+  'Onion & Carrot',
+  'Garlic & Ginger',
+  'Ground Spices',
+  'Sauce Jug',
+  'Garnish',
 ];
 
 export interface PrepBowlGroup {
   key: string;
   name: string;
+  bowlNumber: number | null;
   color: ActiveBowlColor;
   theme: BowlColorTheme;
   tasks: PrepTaskItem[];
@@ -119,6 +146,7 @@ export interface PrepBowlGroup {
 
 export interface IngredientBowlBadge {
   name: string;
+  bowlNumber: number | null;
   color: ActiveBowlColor;
   theme: BowlColorTheme;
 }
@@ -149,12 +177,15 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   ingredientBowls: Map<string, IngredientBowlBadge[]>;
 } {
   const hasBowls = tasks.some((t) => Boolean(t.bowl?.trim()));
-  const groupMap = new Map<string, { name: string; explicitColor: ActiveBowlColor | ''; tasks: PrepTaskItem[] }>();
+  const groupMap = new Map<
+    string,
+    { name: string; isExplicitBowl: boolean; explicitColor: ActiveBowlColor | ''; tasks: PrepTaskItem[] }
+  >();
 
   for (const task of tasks) {
     const rawBowl = (task.bowl ?? '').trim().replace(/\s+/g, ' ');
     const displayName = rawBowl || (hasBowls ? 'General Prep' : '');
-    const key = displayName.toLowerCase();
+    const key = rawBowl ? `bowl:${rawBowl.toLowerCase()}` : '__ungrouped__';
     const explicit = rawBowl && isActiveBowlColor(task.bowl_color) ? task.bowl_color : '';
 
     const existing = groupMap.get(key);
@@ -166,6 +197,7 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
     } else {
       groupMap.set(key, {
         name: displayName,
+        isExplicitBowl: Boolean(rawBowl),
         explicitColor: explicit,
         tasks: [task],
       });
@@ -192,11 +224,14 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   };
 
   const groups: PrepBowlGroup[] = [];
+  let bowlSeq = 0;
   for (const [key, entry] of groupMap.entries()) {
     const color = entry.explicitColor || pickNextColor();
+    const bowlNumber = entry.isExplicitBowl ? ++bowlSeq : null;
     groups.push({
-      key: key || '__ungrouped__',
+      key,
       name: entry.name,
+      bowlNumber,
       color,
       theme: BOWL_THEMES[color],
       tasks: entry.tasks,
@@ -211,7 +246,12 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
         for (const ingId of task.ingredient_ids) {
           const list = ingredientBowls.get(ingId) ?? [];
           if (!list.some((b) => b.name.toLowerCase() === grp.name.toLowerCase())) {
-            list.push({ name: grp.name, color: grp.color, theme: grp.theme });
+            list.push({
+              name: grp.name,
+              bowlNumber: grp.bowlNumber,
+              color: grp.color,
+              theme: grp.theme,
+            });
             ingredientBowls.set(ingId, list);
           }
         }
@@ -261,6 +301,7 @@ export function buildPrepAsYouGoPlan(
         if (t.bowl?.trim()) {
           bowlBadgeByTaskId.set(t.id, {
             name: grp.name,
+            bowlNumber: grp.bowlNumber,
             color: grp.color,
             theme: grp.theme,
           });

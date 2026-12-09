@@ -7,7 +7,16 @@ export interface IngredientItem {
   group: string;
 }
 
-export type PrepBowlColor = '' | 'terracotta' | 'amber' | 'sage' | 'sky' | 'plum' | 'rose';
+export type PrepBowlColor =
+  | ''
+  | 'terracotta'
+  | 'amber'
+  | 'sage'
+  | 'teal'
+  | 'sky'
+  | 'indigo'
+  | 'plum'
+  | 'rose';
 export type PrepJitPlacement = '' | 'upfront' | 'during_step';
 
 export interface PrepTaskItem {
