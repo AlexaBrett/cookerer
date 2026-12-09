@@ -1,0 +1,214 @@
+import type { PrepBowlColor, PrepTaskItem } from '../types/recipe';
+
+export type ActiveBowlColor = Exclude<PrepBowlColor, ''>;
+
+export interface BowlColorTheme {
+  id: ActiveBowlColor;
+  label: string;
+  swatch: string;
+  dot: string;
+  cardBorder: string;
+  headerBg: string;
+  headerText: string;
+  pill: string;
+  checkBorder: string;
+  checkFill: string;
+}
+
+export const BOWL_COLOR_ORDER: ActiveBowlColor[] = [
+  'terracotta',
+  'amber',
+  'sage',
+  'sky',
+  'plum',
+  'rose',
+];
+
+export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
+  terracotta: {
+    id: 'terracotta',
+    label: 'Terracotta',
+    swatch: 'bg-[#C8553D]',
+    dot: 'bg-[#C8553D]',
+    cardBorder: 'border-[#C8553D]/30',
+    headerBg: 'bg-[#FDF1EE]',
+    headerText: 'text-[#8F3523]',
+    pill: 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#8F3523]',
+    checkBorder: 'border-[#C8553D]/50',
+    checkFill: 'border-[#C8553D] bg-[#C8553D]',
+  },
+  amber: {
+    id: 'amber',
+    label: 'Amber',
+    swatch: 'bg-amber-500',
+    dot: 'bg-amber-500',
+    cardBorder: 'border-amber-300/70',
+    headerBg: 'bg-amber-50',
+    headerText: 'text-amber-900',
+    pill: 'border-amber-300/70 bg-amber-50 text-amber-900',
+    checkBorder: 'border-amber-400',
+    checkFill: 'border-amber-600 bg-amber-600',
+  },
+  sage: {
+    id: 'sage',
+    label: 'Sage',
+    swatch: 'bg-[#3D6B56]',
+    dot: 'bg-[#3D6B56]',
+    cardBorder: 'border-[#3D6B56]/30',
+    headerBg: 'bg-[#EFF5F2]',
+    headerText: 'text-[#25493A]',
+    pill: 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#25493A]',
+    checkBorder: 'border-[#3D6B56]/50',
+    checkFill: 'border-[#3D6B56] bg-[#3D6B56]',
+  },
+  sky: {
+    id: 'sky',
+    label: 'Sky',
+    swatch: 'bg-sky-600',
+    dot: 'bg-sky-600',
+    cardBorder: 'border-sky-300/70',
+    headerBg: 'bg-sky-50',
+    headerText: 'text-sky-900',
+    pill: 'border-sky-300/70 bg-sky-50 text-sky-900',
+    checkBorder: 'border-sky-400',
+    checkFill: 'border-sky-600 bg-sky-600',
+  },
+  plum: {
+    id: 'plum',
+    label: 'Plum',
+    swatch: 'bg-purple-600',
+    dot: 'bg-purple-600',
+    cardBorder: 'border-purple-300/70',
+    headerBg: 'bg-purple-50',
+    headerText: 'text-purple-900',
+    pill: 'border-purple-300/70 bg-purple-50 text-purple-900',
+    checkBorder: 'border-purple-400',
+    checkFill: 'border-purple-600 bg-purple-600',
+  },
+  rose: {
+    id: 'rose',
+    label: 'Rose',
+    swatch: 'bg-rose-500',
+    dot: 'bg-rose-500',
+    cardBorder: 'border-rose-300/70',
+    headerBg: 'bg-rose-50',
+    headerText: 'text-rose-900',
+    pill: 'border-rose-300/70 bg-rose-50 text-rose-900',
+    checkBorder: 'border-rose-400',
+    checkFill: 'border-rose-600 bg-rose-600',
+  },
+};
+
+export const SUGGESTED_BOWL_NAMES = [
+  'Whole Spices',
+  'Aromatics',
+  'Spice Mix',
+  'Protein & Marinade',
+  'Sauce & Liquids',
+  'Finishing & Garnish',
+  'Equipment & Heat',
+];
+
+export interface PrepBowlGroup {
+  key: string;
+  name: string;
+  color: ActiveBowlColor;
+  theme: BowlColorTheme;
+  tasks: PrepTaskItem[];
+}
+
+export interface IngredientBowlBadge {
+  name: string;
+  color: ActiveBowlColor;
+  theme: BowlColorTheme;
+}
+
+export function isActiveBowlColor(val: string | undefined): val is ActiveBowlColor {
+  return Boolean(val && val in BOWL_THEMES);
+}
+
+export function getBowlTheme(color: PrepBowlColor | undefined, fallbackIdx = 0): BowlColorTheme {
+  if (isActiveBowlColor(color)) {
+    return BOWL_THEMES[color];
+  }
+  return BOWL_THEMES[BOWL_COLOR_ORDER[Math.abs(fallbackIdx) % BOWL_COLOR_ORDER.length]];
+}
+
+export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
+  hasBowls: boolean;
+  groups: PrepBowlGroup[];
+  ingredientBowls: Map<string, IngredientBowlBadge[]>;
+} {
+  const hasBowls = tasks.some((t) => Boolean(t.bowl?.trim()));
+  const groupMap = new Map<string, { name: string; explicitColor: ActiveBowlColor | ''; tasks: PrepTaskItem[] }>();
+
+  for (const task of tasks) {
+    const rawBowl = task.bowl?.trim() || '';
+    const displayName = rawBowl || (hasBowls ? 'General Prep' : '');
+    const key = displayName.toLowerCase();
+    const explicit = isActiveBowlColor(task.bowl_color) ? task.bowl_color : '';
+
+    const existing = groupMap.get(key);
+    if (existing) {
+      existing.tasks.push(task);
+      if (!existing.explicitColor && explicit) {
+        existing.explicitColor = explicit;
+      }
+    } else {
+      groupMap.set(key, {
+        name: displayName,
+        explicitColor: explicit,
+        tasks: [task],
+      });
+    }
+  }
+
+  // Assign distinct colors deterministically for any bowl missing an explicit color
+  const usedColors = new Set<ActiveBowlColor>();
+  for (const entry of groupMap.values()) {
+    if (entry.explicitColor) usedColors.add(entry.explicitColor);
+  }
+
+  let fallbackCursor = 0;
+  const pickNextColor = (): ActiveBowlColor => {
+    for (const candidate of BOWL_COLOR_ORDER) {
+      if (!usedColors.has(candidate)) {
+        usedColors.add(candidate);
+        return candidate;
+      }
+    }
+    const chosen = BOWL_COLOR_ORDER[fallbackCursor % BOWL_COLOR_ORDER.length];
+    fallbackCursor += 1;
+    return chosen;
+  };
+
+  const groups: PrepBowlGroup[] = [];
+  for (const [key, entry] of groupMap.entries()) {
+    const color = entry.explicitColor || pickNextColor();
+    groups.push({
+      key: key || '__ungrouped__',
+      name: entry.name,
+      color,
+      theme: BOWL_THEMES[color],
+      tasks: entry.tasks,
+    });
+  }
+
+  const ingredientBowls = new Map<string, IngredientBowlBadge[]>();
+  if (hasBowls) {
+    for (const grp of groups) {
+      if (!grp.name) continue;
+      for (const task of grp.tasks) {
+        for (const ingId of task.ingredient_ids) {
+          const list = ingredientBowls.get(ingId) ?? [];
+          if (!list.some((b) => b.name.toLowerCase() === grp.name.toLowerCase())) {
+            list.push({ name: grp.name, color: grp.color, theme: grp.theme });
+            ingredientBowls.set(ingId, list);
+          }
+        }
+      }
+    }
+  }
+
+  return { hasBowls, groups, ingredientBowls };
+}

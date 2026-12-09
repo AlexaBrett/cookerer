@@ -7,10 +7,14 @@ export interface IngredientItem {
   group: string;
 }
 
+export type PrepBowlColor = '' | 'terracotta' | 'amber' | 'sage' | 'sky' | 'plum' | 'rose';
+
 export interface PrepTaskItem {
   id: string;
   text: string;
   ingredient_ids: string[];
+  bowl?: string;
+  bowl_color?: PrepBowlColor;
 }
 
 export interface StepItem {
@@ -67,6 +71,7 @@ export interface PrepTaskModification {
   after: PrepTaskItem;
   tokens: TextDiffToken[];
   ingredient_ids_changed?: { added: string[]; removed: string[] } | null;
+  bowl_changed?: { before: string; after: string } | null;
 }
 
 export interface PrepTaskDiff {

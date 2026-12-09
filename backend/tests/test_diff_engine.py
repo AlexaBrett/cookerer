@@ -299,3 +299,48 @@ def test_ensure_item_ids_preserves_existing_deduplicates_and_prunes_refs():
     assert out.prep_tasks[0].id.startswith("prep_")
     assert out.prep_tasks[0].ingredient_ids == ["ing_keep"]
     assert out.steps[0].id.startswith("step_")
+
+
+def test_prep_task_bowls_coercion_diff_and_context_markdown():
+    from app.services.context_builder import format_recipe_markdown
+
+    # Coerce color synonyms, unknown colors, and truncate >60-char bowl labels cleanly
+    p_alias = PrepTaskItem.model_validate(
+        {"id": "prep_1", "text": "Grind garam masala", "bowl": " " + ("Spice Bowl " * 8), "bowl_color": "GOLD"}
+    )
+    assert len(p_alias.bowl) <= 60
+    assert p_alias.bowl_color == "amber"
+
+    p_unknown = PrepTaskItem.model_validate(
+        {"id": "prep_2", "text": "Slice garlic", "bowl": "Aromatics", "bowl_color": "neon-chartreuse"}
+    )
+    assert p_unknown.bowl_color == ""
+
+    before = RecipeData(
+        title="Chicken Curry",
+        prep_tasks=[
+            PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="amber"),
+        ],
+    )
+    after = RecipeData(
+        title="Chicken Curry",
+        prep_tasks=[
+            PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Finishing Bowl", bowl_color="sage"),
+            PrepTaskItem(id="prep_b", text="Chop cilantro", bowl="Garnish", bowl_color="sage"),
+        ],
+    )
+    diff = compute_recipe_diff(before, after)
+    assert len(diff.prep_tasks.modified) == 1
+    assert diff.prep_tasks.modified[0].bowl_changed == {
+        "before": "Spice Mix",
+        "after": "Finishing Bowl",
+    }
+    assert len(diff.prep_tasks.added) == 1
+
+    diff_txt = format_diff_for_llm(diff, "v1", "v2")
+    assert "bowl: Spice Mix -> Finishing Bowl" in diff_txt
+    assert "[Garnish] Chop cilantro" in diff_txt
+
+    md = format_recipe_markdown(after, 2, "Bowl polish")
+    assert "(Bowl: Finishing Bowl)" in md
+    assert "(Bowl: Garnish)" in md

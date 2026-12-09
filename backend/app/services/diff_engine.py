@@ -243,7 +243,12 @@ def _diff_prep_tasks(
             if before_refs != after_refs
             else None
         )
-        if b_item.text != a_item.text or refs_changed is not None:
+        bowl_changed = (
+            {"before": b_item.bowl, "after": a_item.bowl}
+            if b_item.bowl != a_item.bowl
+            else None
+        )
+        if b_item.text != a_item.text or refs_changed is not None or bowl_changed is not None:
             modified.append(
                 PrepTaskModification(
                     id=a_item.id or b_item.id,
@@ -251,6 +256,7 @@ def _diff_prep_tasks(
                     after=a_item,
                     tokens=compute_word_diff_tokens(b_item.text, a_item.text),
                     ingredient_ids_changed=refs_changed,
+                    bowl_changed=bowl_changed,
                 )
             )
 
@@ -408,22 +414,29 @@ def format_diff_for_llm(
         lines.append("  ~ Ingredients reordered")
 
     for p in diff.prep_tasks.added:
-        lines.append(f"  + Prep task added: {p.text}")
+        bowl_prefix = f"[{p.bowl}] " if p.bowl else ""
+        lines.append(f"  + Prep task added: {bowl_prefix}{p.text}")
     for p in diff.prep_tasks.removed:
-        lines.append(f"  - Prep task removed: {p.text}")
+        bowl_prefix = f"[{p.bowl}] " if p.bowl else ""
+        lines.append(f"  - Prep task removed: {bowl_prefix}{p.text}")
     for mod in diff.prep_tasks.modified:
-        link_suffix = ""
-        if mod.ingredient_ids_changed:
-            link_suffix = (
-                f" [links: +{mod.ingredient_ids_changed.get('added', [])}"
-                f" -{mod.ingredient_ids_changed.get('removed', [])}]"
+        extras: list[str] = []
+        if mod.bowl_changed:
+            extras.append(
+                f"bowl: {mod.bowl_changed.get('before') or '(none)'} -> {mod.bowl_changed.get('after') or '(none)'}"
             )
+        if mod.ingredient_ids_changed:
+            extras.append(
+                f"links: +{mod.ingredient_ids_changed.get('added', [])}"
+                f" -{mod.ingredient_ids_changed.get('removed', [])}"
+            )
+        extra_suffix = f" [{'; '.join(extras)}]" if extras else ""
         if mod.before.text != mod.after.text:
             lines.append(
-                f'  ~ Prep task modified{link_suffix}: "{mod.before.text}" -> "{mod.after.text}"'
+                f'  ~ Prep task modified{extra_suffix}: "{mod.before.text}" -> "{mod.after.text}"'
             )
-        elif link_suffix:
-            lines.append(f'  ~ Prep task links updated ("{mod.after.text}"){link_suffix}')
+        elif extra_suffix:
+            lines.append(f'  ~ Prep task updated ("{mod.after.text}"){extra_suffix}')
     if diff.prep_tasks.reordered:
         lines.append("  ~ Prep tasks reordered")
 

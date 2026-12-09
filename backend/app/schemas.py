@@ -49,15 +49,66 @@ class IngredientItem(BaseModel):
         return str(v).strip()
 
 
+PrepBowlColor = Literal["", "terracotta", "amber", "sage", "sky", "plum", "rose"]
+
+_BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
+    "terracotta": "terracotta",
+    "red": "terracotta",
+    "orange": "terracotta",
+    "coral": "terracotta",
+    "rust": "terracotta",
+    "amber": "amber",
+    "yellow": "amber",
+    "gold": "amber",
+    "ochre": "amber",
+    "sage": "sage",
+    "green": "sage",
+    "olive": "sage",
+    "emerald": "sage",
+    "teal": "sage",
+    "mint": "sage",
+    "sky": "sky",
+    "blue": "sky",
+    "cyan": "sky",
+    "slate": "sky",
+    "plum": "plum",
+    "purple": "plum",
+    "violet": "plum",
+    "indigo": "plum",
+    "lavender": "plum",
+    "rose": "rose",
+    "pink": "rose",
+    "berry": "rose",
+    "magenta": "rose",
+}
+
+
 class PrepTaskItem(BaseModel):
     id: str = ""
     text: str = Field(..., min_length=1)
     ingredient_ids: list[str] = Field(default_factory=list)
+    bowl: str = Field(default="", max_length=60)
+    bowl_color: PrepBowlColor = ""
 
     @field_validator("id", "text", mode="before")
     @classmethod
     def _strip_text(cls, v: Any) -> str:
         return "" if v is None else str(v).strip()
+
+    @field_validator("bowl", mode="before")
+    @classmethod
+    def _clean_bowl(cls, v: Any) -> str:
+        if v is None:
+            return ""
+        return str(v).strip()[:60].strip()
+
+    @field_validator("bowl_color", mode="before")
+    @classmethod
+    def _coerce_bowl_color(cls, v: Any) -> PrepBowlColor:
+        if v is None:
+            return ""
+        cleaned = str(v).strip().lower()
+        return _BOWL_COLOR_ALIASES.get(cleaned, "")
 
     @field_validator("ingredient_ids", mode="before")
     @classmethod
@@ -217,6 +268,7 @@ class PrepTaskModification(BaseModel):
     after: PrepTaskItem
     tokens: list[TextDiffToken] = Field(default_factory=list)
     ingredient_ids_changed: dict[str, list[str]] | None = None
+    bowl_changed: dict[str, str] | None = None
 
 
 class PrepTaskDiff(BaseModel):

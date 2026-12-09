@@ -1,6 +1,18 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import type {
+  IngredientItem,
+  PrepBowlColor,
+  PrepTaskItem,
+  RecipeData,
+  StepItem,
+} from '../types/recipe';
+import {
+  BOWL_COLOR_ORDER,
+  BOWL_THEMES,
+  SUGGESTED_BOWL_NAMES,
+  getBowlTheme,
+} from '../utils/prepBowls';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
@@ -50,7 +62,12 @@ export function RecipeEditor({
       : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: 'ing_init_0' }]
   );
   const [prepTasks, setPrepTasks] = useState<KeyedPrep[]>(() =>
-    initialData.prep_tasks.map((p, idx) => ({ ...p, _key: p.id || `prep_init_${idx}` }))
+    initialData.prep_tasks.map((p, idx) => ({
+      ...p,
+      bowl: p.bowl ?? '',
+      bowl_color: p.bowl_color ?? '',
+      _key: p.id || `prep_init_${idx}`,
+    }))
   );
   const [steps, setSteps] = useState<KeyedStep[]>(() =>
     initialData.steps.length > 0
@@ -66,9 +83,58 @@ export function RecipeEditor({
     setIngredients((prev) => prev.map((ing) => (ing._key === key ? { ...ing, ...patch } : ing)));
   };
 
-  const updatePrepTask = (key: string, text: string) => {
-    setPrepTasks((prev) => prev.map((p) => (p._key === key ? { ...p, text } : p)));
+  const updatePrepTask = (key: string, patch: Partial<PrepTaskItem>) => {
+    setPrepTasks((prev) => {
+      const target = prev.find((p) => p._key === key);
+      const nextBowlName = (patch.bowl !== undefined ? patch.bowl : target?.bowl ?? '').trim();
+      return prev.map((p) => {
+        if (p._key === key) {
+          const merged = { ...p, ...patch };
+          // Auto-inherit existing bowl color when typing an already-colored bowl name
+          if (patch.bowl !== undefined && !merged.bowl_color && nextBowlName) {
+            const match = prev.find(
+              (other) =>
+                other._key !== key &&
+                other.bowl?.trim().toLowerCase() === nextBowlName.toLowerCase() &&
+                other.bowl_color
+            );
+            if (match?.bowl_color) {
+              merged.bowl_color = match.bowl_color;
+            }
+          }
+          return merged;
+        }
+        // Keep bowl color unified across all tasks in the same bowl
+        if (
+          patch.bowl_color !== undefined &&
+          nextBowlName &&
+          p.bowl?.trim().toLowerCase() === nextBowlName.toLowerCase()
+        ) {
+          return { ...p, bowl_color: patch.bowl_color };
+        }
+        return p;
+      });
+    });
   };
+
+  const bowlNameSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const p of prepTasks) {
+      const b = p.bowl?.trim();
+      if (b && !seen.has(b.toLowerCase())) {
+        seen.add(b.toLowerCase());
+        list.push(b);
+      }
+    }
+    for (const preset of SUGGESTED_BOWL_NAMES) {
+      if (!seen.has(preset.toLowerCase())) {
+        seen.add(preset.toLowerCase());
+        list.push(preset);
+      }
+    }
+    return list;
+  }, [prepTasks]);
 
   const updateStep = (key: string, patch: Partial<StepItem>) => {
     setSteps((prev) => prev.map((s) => (s._key === key ? { ...s, ...patch } : s)));
@@ -362,7 +428,7 @@ export function RecipeEditor({
             onClick={() =>
               setPrepTasks((prev) => [
                 ...prev,
-                { id: '', text: '', ingredient_ids: [], _key: nextKey('prep') },
+                { id: '', text: '', ingredient_ids: [], bowl: '', bowl_color: '', _key: nextKey('prep') },
               ])
             }
             className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1 text-xs font-medium text-[#2E5443] hover:bg-[#E2EDE8]"
@@ -371,40 +437,106 @@ export function RecipeEditor({
           </button>
         </div>
 
+        <datalist id="cookerer-prep-bowl-suggestions">
+          {bowlNameSuggestions.map((b) => (
+            <option key={b} value={b} />
+          ))}
+        </datalist>
+
         {prepTasks.length === 0 ? (
           <p className="rounded-xl border border-dashed border-[#E5DDD2] px-4 py-3 text-xs text-[#6B6056]">
-            No explicit prep tasks yet — you can add them here or generate them with AI inside the
-            recipe.
+            No explicit prep tasks yet — you can add them here or generate color-coded prep bowls
+            with AI inside the recipe.
           </p>
         ) : (
-          <div className="space-y-2">
-            {prepTasks.map((task, idx) => (
-              <div
-                key={task._key}
-                className="flex items-center gap-2 rounded-xl border border-[#E5DDD2] bg-white p-2.5"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#EFF5F2] font-mono text-xs text-[#3D6B56]">
-                  {idx + 1}
-                </span>
-                <input
-                  type="text"
-                  aria-label={`Prep task ${idx + 1}`}
-                  value={task.text}
-                  onChange={(e) => updatePrepTask(task._key, e.target.value)}
-                  placeholder="e.g. Finely mince 4 cloves of garlic and whisk sauce in a small bowl"
-                  className="flex-1 rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#3D6B56] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setPrepTasks((prev) => prev.filter((p) => p._key !== task._key))}
-                  className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
-                  title="Remove prep task"
-                  aria-label={`Remove prep task ${idx + 1}`}
+          <div className="space-y-2.5">
+            {prepTasks.map((task, idx) => {
+              const hasBowl = Boolean(task.bowl?.trim());
+              const activeTheme = task.bowl_color ? getBowlTheme(task.bowl_color) : null;
+              return (
+                <div
+                  key={task._key}
+                  className={`space-y-2 rounded-xl border bg-white p-3 ${
+                    activeTheme ? activeTheme.cardBorder : 'border-[#E5DDD2]'
+                  }`}
                 >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs ${
+                        activeTheme
+                          ? `${activeTheme.headerBg} ${activeTheme.headerText}`
+                          : 'bg-[#EFF5F2] text-[#3D6B56]'
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      aria-label={`Prep task ${idx + 1}`}
+                      value={task.text}
+                      onChange={(e) => updatePrepTask(task._key, { text: e.target.value })}
+                      placeholder="e.g. Finely mince 4 cloves of garlic and measure spices"
+                      className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#3D6B56] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPrepTasks((prev) => prev.filter((p) => p._key !== task._key))}
+                      className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+                      title="Remove prep task"
+                      aria-label={`Remove prep task ${idx + 1}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pl-8">
+                    <input
+                      type="text"
+                      list="cookerer-prep-bowl-suggestions"
+                      maxLength={60}
+                      aria-label={`Prep bowl for task ${idx + 1}`}
+                      value={task.bowl ?? ''}
+                      onChange={(e) => updatePrepTask(task._key, { bowl: e.target.value })}
+                      placeholder="Prep bowl (e.g. Spice Mix, Aromatics...)"
+                      className="min-w-[160px] flex-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 text-xs focus:border-[#3D6B56] focus:bg-white focus:outline-none sm:max-w-xs"
+                    />
+                    <div
+                      role="group"
+                      aria-label={`Bowl color for prep task ${idx + 1}`}
+                      className="flex items-center gap-1"
+                    >
+                      {BOWL_COLOR_ORDER.map((colorId) => {
+                        const swatchTheme = BOWL_THEMES[colorId];
+                        const selected = task.bowl_color === colorId;
+                        return (
+                          <button
+                            key={colorId}
+                            type="button"
+                            aria-label={`${swatchTheme.label} bowl color`}
+                            aria-pressed={selected}
+                            title={swatchTheme.label}
+                            onClick={() =>
+                              updatePrepTask(task._key, {
+                                bowl_color: (selected ? '' : colorId) as PrepBowlColor,
+                              })
+                            }
+                            className={`flex h-5 w-5 items-center justify-center rounded-full transition ${
+                              selected
+                                ? 'ring-2 ring-[#1F1B18] ring-offset-1'
+                                : hasBowl
+                                ? 'opacity-70 hover:opacity-100'
+                                : 'opacity-45 hover:opacity-90'
+                            }`}
+                          >
+                            <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

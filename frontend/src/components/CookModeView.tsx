@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
+import { groupPrepTasksByBowl } from '../utils/prepBowls';
 
 interface CookModeViewProps {
   recipeTitle: string;
@@ -318,9 +319,14 @@ export function CookModeView({
     if (shouldChime) playGentleChime();
   }, [timers]);
 
-  const effectivePrepTasks: { id: string; text: string; derived: boolean }[] = useMemo(() => {
+  const effectivePrepTasks: (PrepTaskItem & { derived: boolean })[] = useMemo(() => {
     if (localPrepTasks.length > 0) {
-      return localPrepTasks.map((p) => ({ id: p.id, text: p.text, derived: false }));
+      return localPrepTasks.map((p) => ({
+        ...p,
+        bowl: p.bowl ?? '',
+        bowl_color: p.bowl_color ?? '',
+        derived: false,
+      }));
     }
     return data.ingredients
       .filter((ing) => ing.notes.trim().length > 0)
@@ -329,10 +335,29 @@ export function CookModeView({
         return {
           id: `derived-${ing.id}`,
           text: `${ing.notes.charAt(0).toUpperCase() + ing.notes.slice(1)}: ${qty ? `${qty} ` : ''}${ing.item}`,
+          ingredient_ids: [ing.id],
+          bowl: '',
+          bowl_color: '' as const,
           derived: true,
         };
       });
   }, [localPrepTasks, data.ingredients]);
+
+  const {
+    hasBowls,
+    groups: prepBowlGroups,
+    ingredientBowls,
+  } = useMemo(() => groupPrepTasksByBowl(effectivePrepTasks), [effectivePrepTasks]);
+
+  const toggleBowlTasks = (taskIds: string[], checked: boolean) => {
+    setCheckedPrep((prev) => {
+      const next = { ...prev };
+      for (const tid of taskIds) {
+        next[tid] = checked;
+      }
+      return next;
+    });
+  };
 
   const groupedIngredients = useMemo(() => {
     const map = new Map<string, IngredientItem[]>();
@@ -592,9 +617,88 @@ export function CookModeView({
                 {effectivePrepTasks.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-[#E5DDD2] p-4 text-sm text-[#6B6056]">
                     No separate prep tasks listed. Check off your ingredients on the right, or click{' '}
-                    <strong>Generate with AI</strong> to build a chopping &amp; preheating
-                    checklist.
+                    <strong>Generate with AI</strong> to build a color-coded prep bowl checklist.
                   </p>
+                ) : hasBowls ? (
+                  <div className="space-y-3">
+                    {prepBowlGroups.map((grp) => {
+                      const doneInBowl = grp.tasks.filter((t) => checkedPrep[t.id]).length;
+                      const allDone = doneInBowl === grp.tasks.length && grp.tasks.length > 0;
+                      return (
+                        <div
+                          key={grp.key}
+                          className={`overflow-hidden rounded-xl border bg-white ${grp.theme.cardBorder}`}
+                        >
+                          <div
+                            className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 ${grp.theme.headerBg}`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                              <h5 className={`truncate text-sm font-semibold ${grp.theme.headerText}`}>
+                                {grp.name}
+                              </h5>
+                              <span
+                                className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[11px] font-semibold ${grp.theme.headerText}`}
+                              >
+                                {doneInBowl}/{grp.tasks.length}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleBowlTasks(
+                                  grp.tasks.map((t) => t.id),
+                                  !allDone
+                                )
+                              }
+                              className={`rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-semibold transition hover:bg-white ${grp.theme.headerText}`}
+                            >
+                              {allDone ? 'Uncheck bowl' : 'Check bowl'}
+                            </button>
+                          </div>
+                          <ul className="divide-y divide-[#F2ECE3]">
+                            {grp.tasks.map((task) => {
+                              const done = !!checkedPrep[task.id];
+                              return (
+                                <li key={task.id}>
+                                  <button
+                                    type="button"
+                                    aria-pressed={done}
+                                    onClick={() =>
+                                      setCheckedPrep((prev) => ({
+                                        ...prev,
+                                        [task.id]: !prev[task.id],
+                                      }))
+                                    }
+                                    className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition ${
+                                      done
+                                        ? 'bg-[#FAF7F2]/70 text-[#6B6056]'
+                                        : 'bg-white text-[#1F1B18] hover:bg-[#FAF7F2]/50'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                        done
+                                          ? `${grp.theme.checkFill} text-white`
+                                          : `${grp.theme.checkBorder} bg-white`
+                                      }`}
+                                    >
+                                      {done && <Check className="h-3.5 w-3.5" />}
+                                    </span>
+                                    <span
+                                      className={`text-base leading-snug ${done ? 'line-through' : ''}`}
+                                    >
+                                      {task.text}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : (
                   <ul className="space-y-2">
                     {effectivePrepTasks.map((task) => {
@@ -649,6 +753,7 @@ export function CookModeView({
                       {items.map((ing) => {
                         const done = !!checkedIngredients[ing.id];
                         const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                        const bowls = ingredientBowls.get(ing.id) ?? [];
                         return (
                           <li key={ing.id}>
                             <button
@@ -660,14 +765,14 @@ export function CookModeView({
                                   [ing.id]: !prev[ing.id],
                                 }))
                               }
-                              className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                              className={`flex w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                                 done
                                   ? 'border-[#3D6B56]/30 bg-[#EFF5F2]/60 text-[#6B6056]'
                                   : 'border-[#E5DDD2] bg-[#FAF7F2]/50 text-[#1F1B18] hover:border-[#3D6B56]/50'
                               }`}
                             >
                               <span
-                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
                                   done
                                     ? 'border-[#3D6B56] bg-[#3D6B56] text-white'
                                     : 'border-[#C8BEB0] bg-white'
@@ -675,11 +780,26 @@ export function CookModeView({
                               >
                                 {done && <Check className="h-3.5 w-3.5" />}
                               </span>
-                              <span className={`text-base ${done ? 'line-through' : ''}`}>
-                                {qty && <strong className="font-semibold">{qty} </strong>}
-                                {ing.item}
-                                {ing.notes && (
-                                  <span className="text-sm text-[#6B6056]"> — {ing.notes}</span>
+                              <span className="min-w-0 flex-1 space-y-1">
+                                <span className={`block text-base ${done ? 'line-through' : ''}`}>
+                                  {qty && <strong className="font-semibold">{qty} </strong>}
+                                  {ing.item}
+                                  {ing.notes && (
+                                    <span className="text-sm text-[#6B6056]"> — {ing.notes}</span>
+                                  )}
+                                </span>
+                                {bowls.length > 0 && (
+                                  <span className="flex flex-wrap gap-1">
+                                    {bowls.map((b) => (
+                                      <span
+                                        key={b.name}
+                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
+                                      >
+                                        <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                                        {b.name}
+                                      </span>
+                                    ))}
+                                  </span>
                                 )}
                               </span>
                             </button>
@@ -722,10 +842,22 @@ export function CookModeView({
                 <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
                   {data.ingredients.map((ing) => {
                     const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                    const bowls = ingredientBowls.get(ing.id) ?? [];
                     return (
-                      <li key={ing.id} className="text-[#1F1B18]">
-                        <span className="font-semibold">{qty}</span> {ing.item}
-                        {ing.notes ? <span className="text-[#6B6056]"> ({ing.notes})</span> : null}
+                      <li key={ing.id} className="flex flex-wrap items-center gap-1.5 text-[#1F1B18]">
+                        <span>
+                          <span className="font-semibold">{qty}</span> {ing.item}
+                          {ing.notes ? <span className="text-[#6B6056]"> ({ing.notes})</span> : null}
+                        </span>
+                        {bowls.map((b) => (
+                          <span
+                            key={b.name}
+                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                            {b.name}
+                          </span>
+                        ))}
                       </li>
                     );
                   })}

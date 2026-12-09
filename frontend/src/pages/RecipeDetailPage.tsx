@@ -34,6 +34,7 @@ import type {
   RecipeData,
   RecipeDetailOut,
 } from '../types/recipe';
+import { groupPrepTasksByBowl } from '../utils/prepBowls';
 
 function getSafeExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -541,6 +542,11 @@ export function RecipeDetailPage() {
     return Array.from(map.entries());
   }, [activeVer]);
 
+  const prepBowlData = useMemo(
+    () => groupPrepTasksByBowl(activeVer?.data.prep_tasks ?? []),
+    [activeVer]
+  );
+
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
   if (loading) {
@@ -873,14 +879,28 @@ export function RecipeDetailPage() {
                 <ul className="divide-y divide-[#F2ECE3]">
                   {items.map((ing) => {
                     const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
+                    const bowls = prepBowlData.ingredientBowls.get(ing.id) ?? [];
                     return (
                       <li
                         key={ing.id}
-                        className="flex items-baseline justify-between gap-3 py-2 text-sm"
+                        className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm"
                       >
-                        <span>
-                          {qty && <strong className="font-semibold text-[#1F1B18]">{qty} </strong>}
-                          <span className="text-[#1F1B18]">{ing.item}</span>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {qty && (
+                              <strong className="font-semibold text-[#1F1B18]">{qty} </strong>
+                            )}
+                            <span className="text-[#1F1B18]">{ing.item}</span>
+                          </span>
+                          {bowls.map((b) => (
+                            <span
+                              key={b.name}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
+                              {b.name}
+                            </span>
+                          ))}
                         </span>
                         {ing.notes && (
                           <span className="text-right text-xs italic text-[#6B6056]">
@@ -933,6 +953,41 @@ export function RecipeDetailPage() {
                 No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
                 <strong>Cook &amp; Mise en Place</strong> to prep from ingredient notes.
               </p>
+            ) : prepBowlData.hasBowls ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {prepBowlData.groups.map((grp) => (
+                  <div
+                    key={grp.key}
+                    className={`overflow-hidden rounded-xl border bg-white ${grp.theme.cardBorder}`}
+                  >
+                    <div
+                      className={`flex items-center justify-between gap-2 px-3 py-2 ${grp.theme.headerBg}`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
+                        <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
+                          {grp.name}
+                        </h3>
+                      </div>
+                      <span
+                        className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[10px] font-semibold ${grp.theme.headerText}`}
+                      >
+                        {grp.tasks.length}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 p-3 text-sm text-[#1F1B18]">
+                      {grp.tasks.map((task) => (
+                        <li key={task.id} className="flex items-start gap-2">
+                          <span
+                            className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`}
+                          />
+                          <span className="leading-snug">{task.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             ) : (
               <ol className="space-y-1.5 text-sm text-[#1F1B18]">
                 {data.prep_tasks.map((task, idx) => (
