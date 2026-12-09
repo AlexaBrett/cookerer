@@ -706,7 +706,7 @@ export function CookModeView({
                         {savingPrep ? 'Saving...' : 'Save to recipe'}
                       </button>
                     )}
-                    {onGenerateMiseEnPlace && (
+                    {onGenerateMiseEnPlace && localPrepTasks.length === 0 && (
                       <button
                         type="button"
                         onClick={handleGeneratePrep}
@@ -714,11 +714,7 @@ export function CookModeView({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D6B56]/30 bg-[#EFF5F2] px-2.5 py-1.5 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        {generatingPrep
-                          ? 'Organizing prep...'
-                          : localPrepTasks.length > 0
-                          ? 'Refresh with AI'
-                          : 'Generate with AI'}
+                        {generatingPrep ? 'Organizing prep...' : 'Generate with AI'}
                       </button>
                     )}
                   </div>
@@ -920,7 +916,9 @@ export function CookModeView({
                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                                       >
                                         <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                                        {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
+                                        {miseEnPlaceEnabled && b.bowlLetter != null
+                              ? `${b.bowlLetter} · ${b.name}`
+                              : b.name}
                                       </span>
                                     ))}
                                   </span>
@@ -979,7 +977,9 @@ export function CookModeView({
                             className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
                           >
                             <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
-                            {b.bowlLetter != null ? `${b.bowlLetter} · ${b.name}` : b.name}
+                            {miseEnPlaceEnabled && b.bowlLetter != null
+                              ? `${b.bowlLetter} · ${b.name}`
+                              : b.name}
                           </span>
                         ))}
                       </li>
@@ -1024,7 +1024,7 @@ export function CookModeView({
                         {savingPrep ? 'Saving...' : 'Save to recipe'}
                       </button>
                     )}
-                    {onGenerateMiseEnPlace && (
+                    {onGenerateMiseEnPlace && !prepAsYouGoPlan.hasSchedule && (
                       <button
                         type="button"
                         onClick={handleGeneratePrep}
@@ -1032,11 +1032,7 @@ export function CookModeView({
                         className="inline-flex items-center gap-1 rounded-lg border border-[#3D6B56]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2E5443] hover:bg-[#E1EDE7] disabled:opacity-50"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        {generatingPrep
-                          ? 'Planning...'
-                          : prepAsYouGoPlan.hasSchedule
-                          ? 'Re-plan with AI'
-                          : 'Plan Prep-as-You-Go with AI'}
+                        {generatingPrep ? 'Planning...' : 'Plan Prep-as-You-Go with AI'}
                       </button>
                     )}
                     {prepAsYouGoPlan.upfrontTasks.length > 0 && (
