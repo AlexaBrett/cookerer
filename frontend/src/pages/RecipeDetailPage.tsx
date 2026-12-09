@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bot,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ChatPanel } from '../components/ChatPanel';
-import { CookModeView } from '../components/CookModeView';
+import { CookModeView, type CookStage } from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
 import { RecipeEditor } from '../components/RecipeEditor';
@@ -49,9 +49,26 @@ function getSafeExternalUrl(raw: string | null | undefined): string | null {
   return null;
 }
 
+interface CookHistoryState {
+  cookOrigin?: 'recipe' | 'direct';
+  cookDepth?: number;
+  pushedFromPrep?: boolean;
+}
+
+function getCookHistoryState(raw: unknown): CookHistoryState {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  return {
+    cookOrigin: obj.cookOrigin === 'recipe' || obj.cookOrigin === 'direct' ? obj.cookOrigin : undefined,
+    cookDepth: typeof obj.cookDepth === 'number' ? obj.cookDepth : undefined,
+    pushedFromPrep: typeof obj.pushedFromPrep === 'boolean' ? obj.pushedFromPrep : undefined,
+  };
+}
+
 export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [detail, setDetail] = useState<RecipeDetailOut | null>(null);
   const [viewedVersionId, setViewedVersionId] = useState<string | undefined>(undefined);
@@ -61,7 +78,13 @@ export function RecipeDetailPage() {
   const [rightTab, setRightTab] = useState<'chat' | 'notes' | 'history'>('chat');
   const [showInlineDiff, setShowInlineDiff] = useState(false);
   const [showRawSource, setShowRawSource] = useState(false);
-  const [cookModeOpen, setCookModeOpen] = useState(false);
+
+  const cookStage: CookStage | null = useMemo(() => {
+    const mode = new URLSearchParams(location.search).get('mode');
+    return mode === 'prep' || mode === 'cook' ? mode : null;
+  }, [location.search]);
+  const cookModeOpen = cookStage !== null;
+  const cookHistory = useMemo(() => getCookHistoryState(location.state), [location.state]);
 
   // Version editing & AI drafting state
   const [editingNewVersion, setEditingNewVersion] = useState(false);
@@ -138,11 +161,78 @@ export function RecipeDetailPage() {
     [id]
   );
 
+  const buildModeUrl = useCallback(
+    (mode: CookStage | null) => {
+      const params = new URLSearchParams(location.search);
+      if (mode) {
+        params.set('mode', mode);
+      } else {
+        params.delete('mode');
+      }
+      const search = params.toString();
+      return `${location.pathname}${search ? `?${search}` : ''}${location.hash}`;
+    },
+    [location.pathname, location.search, location.hash]
+  );
+
+  const handleOpenCookMode = useCallback(() => {
+    if (cookModeOpen) return;
+    navigate(buildModeUrl('prep'), {
+      state: { cookOrigin: 'recipe', cookDepth: 1 } satisfies CookHistoryState,
+    });
+  }, [cookModeOpen, navigate, buildModeUrl]);
+
+  const handleChangeCookStage = useCallback(
+    (nextStage: CookStage) => {
+      if (nextStage === cookStage) return;
+      if (nextStage === 'cook') {
+        const nextOrigin = cookHistory.cookOrigin ?? 'direct';
+        const nextDepth = (cookHistory.cookDepth ?? 0) + 1;
+        navigate(buildModeUrl('cook'), {
+          state: {
+            cookOrigin: nextOrigin,
+            cookDepth: nextDepth,
+            pushedFromPrep: true,
+          } satisfies CookHistoryState,
+        });
+        return;
+      }
+      // Returning to Mise en Place from Cook: pop the pushed cook entry when present
+      // so pressing Back from Mise en Place goes cleanly to the recipe.
+      if (cookHistory.pushedFromPrep) {
+        navigate(-1);
+      } else {
+        navigate(buildModeUrl('prep'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+          } satisfies CookHistoryState,
+        });
+      }
+    },
+    [cookStage, cookHistory, navigate, buildModeUrl]
+  );
+
   const handleCloseCookMode = useCallback(() => {
     prepAbortRef.current?.abort();
     setGeneratingPrep(false);
-    setCookModeOpen(false);
-  }, []);
+    if (cookHistory.cookOrigin === 'recipe' && cookHistory.cookDepth && cookHistory.cookDepth > 0) {
+      navigate(-cookHistory.cookDepth);
+    } else {
+      navigate(buildModeUrl(null), { replace: true });
+    }
+  }, [cookHistory, navigate, buildModeUrl]);
+
+  // Also abort any in-flight prep generation when Cook Mode closes via browser Back
+  const prevCookModeOpenRef = useRef(cookModeOpen);
+  useEffect(() => {
+    if (prevCookModeOpenRef.current && !cookModeOpen) {
+      prepAbortRef.current?.abort();
+      setGeneratingPrep(false);
+    }
+    prevCookModeOpenRef.current = cookModeOpen;
+  }, [cookModeOpen]);
 
   // Reset transient state & abort any in-flight requests when switching recipes or unmounting
   useEffect(() => {
@@ -161,7 +251,6 @@ export function RecipeDetailPage() {
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
-    setCookModeOpen(false);
     setShowInlineDiff(false);
     setShowRawSource(false);
     setChatMessages([]);
@@ -577,11 +666,13 @@ export function RecipeDetailPage() {
   return (
     <div className="space-y-6">
       {/* Full-screen Cook & Mise en Place Mode */}
-      {cookModeOpen && (
+      {cookStage && (
         <CookModeView
           recipeTitle={data.title}
           versionNumber={activeVer.version_number}
           data={data}
+          stage={cookStage}
+          onStageChange={handleChangeCookStage}
           generatingPrep={generatingPrep}
           onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
@@ -624,7 +715,7 @@ export function RecipeDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCookModeOpen(true)}
+            onClick={handleOpenCookMode}
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
             <ChefHat className="h-4 w-4" /> Cook &amp; Mise en Place
@@ -940,7 +1031,7 @@ export function RecipeDetailPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCookModeOpen(true)}
+                  onClick={handleOpenCookMode}
                   className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                 >
                   Start Prep Mode

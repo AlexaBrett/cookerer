@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   ChefHat,
@@ -17,10 +18,14 @@ import {
 import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
 import { groupPrepTasksByBowl } from '../utils/prepBowls';
 
+export type CookStage = 'prep' | 'cook';
+
 interface CookModeViewProps {
   recipeTitle: string;
   versionNumber: number;
   data: RecipeData;
+  stage: CookStage;
+  onStageChange: (nextStage: CookStage) => void;
   generatingPrep?: boolean;
   onGenerateMiseEnPlace?: () => Promise<PrepTaskItem[] | null>;
   onSaveMiseEnPlace?: (tasks: PrepTaskItem[]) => Promise<void>;
@@ -50,13 +55,13 @@ export function CookModeView({
   recipeTitle,
   versionNumber,
   data,
+  stage,
+  onStageChange,
   generatingPrep = false,
   onGenerateMiseEnPlace,
   onSaveMiseEnPlace,
   onClose,
 }: CookModeViewProps) {
-  // Default into Mise en Place so all prep is completed before turning on the heat
-  const [stage, setStage] = useState<'prep' | 'cook'>('prep');
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
@@ -147,6 +152,8 @@ export function CookModeView({
 
   const hasRunningTimerRef = useRef(false);
   hasRunningTimerRef.current = hasRunningTimer;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const requestClose = () => {
     if (
@@ -155,7 +162,15 @@ export function CookModeView({
     ) {
       return;
     }
-    onClose();
+    onCloseRef.current();
+  };
+
+  const handleBack = () => {
+    if (stage === 'cook') {
+      onStageChange('prep');
+    } else {
+      requestClose();
+    }
   };
 
   // Body scroll lock, focus management & Escape key to exit modal
@@ -173,7 +188,7 @@ export function CookModeView({
         ) {
           return;
         }
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -206,7 +221,7 @@ export function CookModeView({
       window.removeEventListener('keydown', onKeyDown);
       prevFocused?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   // Reset scroll position and keep focus trapped inside dialog when switching stages
   useEffect(() => {
@@ -458,7 +473,16 @@ export function CookModeView({
 
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] bg-white px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label={stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'}
+            title={stage === 'cook' ? 'Back to Mise en Place' : 'Back to recipe'}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD2] bg-white text-[#1F1B18] transition hover:bg-[#F2ECE3]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF5F2] text-[#3D6B56]">
             <ChefHat className="h-5 w-5" />
           </span>
@@ -476,7 +500,7 @@ export function CookModeView({
               {(runningTimerCount > 0 || finishedTimerCount > 0) && (
                 <button
                   type="button"
-                  onClick={() => setStage('cook')}
+                  onClick={() => onStageChange('cook')}
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
                     finishedTimerCount > 0
                       ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
@@ -498,7 +522,7 @@ export function CookModeView({
           <button
             type="button"
             aria-pressed={stage === 'prep'}
-            onClick={() => setStage('prep')}
+            onClick={() => onStageChange('prep')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
               stage === 'prep'
                 ? 'bg-[#3D6B56] text-white shadow-sm'
@@ -514,7 +538,7 @@ export function CookModeView({
           <button
             type="button"
             aria-pressed={stage === 'cook'}
-            onClick={() => setStage('cook')}
+            onClick={() => onStageChange('cook')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
               stage === 'cook'
                 ? 'bg-[#C8553D] text-white shadow-sm'
@@ -821,7 +845,7 @@ export function CookModeView({
             <div className="flex justify-end pt-2">
               <button
                 type="button"
-                onClick={() => setStage('cook')}
+                onClick={() => onStageChange('cook')}
                 className="inline-flex items-center gap-2 rounded-2xl bg-[#C8553D] px-6 py-3.5 text-base font-semibold text-white shadow-md hover:bg-[#A9422D]"
               >
                 {prepPercent === 100 ? 'All Prepped — Start Cooking' : 'Start Cooking Steps'}
