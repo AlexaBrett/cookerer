@@ -62,10 +62,12 @@ function Layout({ children }: { children: React.ReactNode }) {
     const providerName = llm.provider === 'gemini' ? 'Gemini' : 'Ollama';
 
     if (!llm.reachable) {
+      const missingKey =
+        llm.provider === 'gemini' && Boolean(llm.error?.toLowerCase().includes('not configured'));
       return {
         dot: 'bg-rose-500',
         pill: 'border-rose-200 bg-rose-50 text-rose-900',
-        label: `${providerName} offline`,
+        label: missingKey ? 'Gemini key needed' : `${providerName} offline`,
         title: llm.error ?? `${providerName} unreachable`,
       };
     }
@@ -129,7 +131,7 @@ function Layout({ children }: { children: React.ReactNode }) {
                 to="/settings"
                 className={`ml-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${llmStatus.pill}`}
                 title={llmStatus.title}
-                aria-label={llmStatus.title}
+                aria-label={`${llmStatus.label} — ${llmStatus.title}`}
               >
                 <span className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
                 <span className="hidden md:inline">{llmStatus.label}</span>

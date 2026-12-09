@@ -208,11 +208,13 @@ export function SettingsPage() {
     setSaveError(null);
     geminiAbortRef.current?.abort();
     setGeminiTesting(false);
-    setGeminiStatus(null);
-    setGeminiModels([]);
     try {
       const updated = await api.updateSettings({ gemini_api_key: '' });
       if (!mountedRef.current) return;
+      geminiAbortRef.current?.abort();
+      setGeminiTesting(false);
+      setGeminiStatus(null);
+      setGeminiModels([]);
       setSettings(updated);
       setGeminiApiKeySet(Boolean(updated.gemini_api_key_set));
       setGeminiApiKeyInput('');
@@ -228,7 +230,12 @@ export function SettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || settings === null) return;
+    if (provider === 'gemini' && !geminiApiKeySet && !geminiApiKeyInput.trim()) {
+      setSaveError('Enter a Google Gemini API key before activating Gemini.');
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
     setSavedToast(false);
@@ -245,17 +252,21 @@ export function SettingsPage() {
         llm_provider: provider,
         whisper_base_url: whisperBaseUrl.trim(),
       };
-      if (baseUrl.trim()) payload.ollama_base_url = baseUrl.trim();
-      if (model.trim()) payload.ollama_model = model.trim();
-      if (geminiModel.trim()) payload.gemini_model = geminiModel.trim();
-      if (geminiApiKeyInput.trim()) payload.gemini_api_key = geminiApiKeyInput.trim();
+      if (provider === 'ollama') {
+        if (baseUrl.trim()) payload.ollama_base_url = baseUrl.trim();
+        if (model.trim()) payload.ollama_model = model.trim();
+      } else {
+        if (geminiModel.trim()) payload.gemini_model = geminiModel.trim();
+        if (geminiApiKeyInput.trim()) payload.gemini_api_key = geminiApiKeyInput.trim();
+      }
       if (whisperModel.trim()) payload.whisper_model = whisperModel.trim();
 
       const updated = await api.updateSettings(payload);
       if (!mountedRef.current) return;
-      const prevUrl = settings?.ollama_base_url;
-      const prevWhisperUrl = settings?.whisper_base_url;
-      const replacedGeminiKey = Boolean(geminiApiKeyInput.trim());
+      const prevProvider = settings.llm_provider;
+      const prevUrl = settings.ollama_base_url;
+      const prevWhisperUrl = settings.whisper_base_url;
+      const replacedGeminiKey = provider === 'gemini' && Boolean(geminiApiKeyInput.trim());
 
       setSettings(updated);
       setProvider(updated.llm_provider);
@@ -263,16 +274,25 @@ export function SettingsPage() {
       setModel(updated.ollama_model);
       setGeminiModel(updated.gemini_model);
       setGeminiApiKeySet(Boolean(updated.gemini_api_key_set));
-      setGeminiApiKeyInput('');
+      if (provider === 'gemini') {
+        setGeminiApiKeyInput('');
+      }
       setWhisperBaseUrl(updated.whisper_base_url || '');
       setWhisperModel(updated.whisper_model || '');
       setSavedToast(true);
       window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
 
-      if (updated.llm_provider === 'ollama' && prevUrl !== updated.ollama_base_url) {
+      if (
+        updated.llm_provider === 'ollama' &&
+        (prevProvider !== 'ollama' || prevUrl !== updated.ollama_base_url)
+      ) {
         loadModels(updated.ollama_base_url);
       }
-      if (updated.llm_provider === 'gemini' && (replacedGeminiKey || updated.gemini_api_key_set)) {
+      if (
+        updated.llm_provider === 'gemini' &&
+        updated.gemini_api_key_set &&
+        (prevProvider !== 'gemini' || replacedGeminiKey || geminiModels.length === 0)
+      ) {
         testGeminiConnection();
       }
       if (!updated.whisper_base_url) {
@@ -363,8 +383,14 @@ export function SettingsPage() {
             <button
               type="button"
               aria-pressed={provider === 'ollama'}
-              onClick={() => setProvider('ollama')}
-              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
+              disabled={saving || settings === null}
+              onClick={() => {
+                geminiAbortRef.current?.abort();
+                setGeminiTesting(false);
+                setSaveError(null);
+                setProvider('ollama');
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
                 provider === 'ollama'
                   ? 'bg-[#1F1B18] text-white shadow-xs'
                   : 'text-[#6B6056] hover:text-[#1F1B18]'
@@ -376,8 +402,14 @@ export function SettingsPage() {
             <button
               type="button"
               aria-pressed={provider === 'gemini'}
-              onClick={() => setProvider('gemini')}
-              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
+              disabled={saving || settings === null}
+              onClick={() => {
+                testAbortRef.current?.abort();
+                setTesting(false);
+                setSaveError(null);
+                setProvider('gemini');
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
                 provider === 'gemini'
                   ? 'bg-[#1F1B18] text-white shadow-xs'
                   : 'text-[#6B6056] hover:text-[#1F1B18]'
@@ -420,7 +452,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => loadModels(baseUrl.trim())}
-                  disabled={testing || !baseUrl.trim()}
+                  disabled={testing || saving || !baseUrl.trim()}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />
@@ -530,7 +562,8 @@ export function SettingsPage() {
                 <input
                   id="gemini-api-key"
                   type="password"
-                  autoComplete="off"
+                  autoComplete="new-password"
+                  required={!geminiApiKeySet}
                   value={geminiApiKeyInput}
                   onChange={(e) => setGeminiApiKeyInput(e.target.value)}
                   placeholder={
@@ -543,7 +576,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => testGeminiConnection(geminiApiKeyInput)}
-                  disabled={geminiTesting || (!geminiApiKeyInput.trim() && !geminiApiKeySet)}
+                  disabled={geminiTesting || saving || (!geminiApiKeyInput.trim() && !geminiApiKeySet)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${geminiTesting ? 'animate-spin' : ''}`} />
@@ -742,7 +775,7 @@ export function SettingsPage() {
           )}
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || settings === null}
             className="rounded-xl bg-[#C8553D] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#A9422D] disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Save Settings'}
@@ -828,8 +861,15 @@ export function SettingsPage() {
           </div>
           <div>
             Env defaults:{' '}
+            <code className="font-mono">{settings.env_defaults.llm_provider ?? 'ollama'}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_model}</code>
+            {settings.env_defaults.gemini_model && (
+              <>
+                {' '}
+                · <code className="font-mono">{settings.env_defaults.gemini_model}</code>
+              </>
+            )}
           </div>
         </div>
       )}
