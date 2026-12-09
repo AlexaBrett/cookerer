@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Required because AlexaBrett/cookerer uses Git's sha256 object-format
+  GIT_DEFAULT_HASH: sha256
+
 concurrency:
   group: docker-publish-${{ github.ref }}
   cancel-in-progress: false
