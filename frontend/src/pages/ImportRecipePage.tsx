@@ -15,7 +15,7 @@ const EMPTY_RECIPE: RecipeData = {
   tags: [],
   ingredients: [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }],
   prep_tasks: [],
-  steps: [{ id: '', text: '', timer_minutes: null }],
+  steps: [],
   cookbook_steps: [],
   mode_sync_stale: '',
 };

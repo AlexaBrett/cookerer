@@ -71,9 +71,9 @@ export function RecipeEditor({
   }, []);
 
   const hadInitialCookbookSteps = Boolean(
-    initialData.cookbook_steps && initialData.cookbook_steps.length > 0
+    initialData.cookbook_steps?.some((s) => stripStepBowlRefs(s.text).trim().length > 0)
   );
-  const hadInitialMiseSteps = initialData.steps.length > 0;
+  const hadInitialMiseSteps = initialData.steps.some((s) => s.text.trim().length > 0);
   const resolvedInitialMode: RecipeEditMode =
     !hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : defaultEditMode;
 
@@ -318,7 +318,7 @@ export function RecipeEditor({
       Boolean(onSyncModes) &&
       syncOtherMode &&
       !editedBothModes &&
-      (modeContentChanged || !bothViewsPresent) &&
+      (modeContentChanged || ingredientsChanged || !bothViewsPresent) &&
       (authoritativeMode === 'cookbook'
         ? cleanCookbookSteps.length > 0
         : effectiveSteps.length > 0);
