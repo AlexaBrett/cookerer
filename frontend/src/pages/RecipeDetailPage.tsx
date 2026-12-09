@@ -111,6 +111,7 @@ export function RecipeDetailPage() {
   const [aiDraft, setAiDraft] = useState<DraftVersionResponse | null>(null);
   const [draftingAi, setDraftingAi] = useState(false);
   const [generatingPrep, setGeneratingPrep] = useState(false);
+  const [syncingModes, setSyncingModes] = useState(false);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Arbitrary Version Comparison Panel
@@ -136,6 +137,7 @@ export function RecipeDetailPage() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const prepAbortRef = useRef<AbortController | null>(null);
+  const syncAbortRef = useRef<AbortController | null>(null);
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const viewedVersionIdRef = useRef(viewedVersionId);
@@ -323,6 +325,7 @@ export function RecipeDetailPage() {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
+    syncAbortRef.current?.abort();
     compareSeqRef.current += 1;
     setDetail(null);
     setViewedVersionId(undefined);
@@ -333,6 +336,7 @@ export function RecipeDetailPage() {
     setAiDraft(null);
     setDraftingAi(false);
     setGeneratingPrep(false);
+    setSyncingModes(false);
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
@@ -351,6 +355,7 @@ export function RecipeDetailPage() {
       chatAbortRef.current?.abort();
       draftAbortRef.current?.abort();
       prepAbortRef.current?.abort();
+      syncAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
 
@@ -364,10 +369,12 @@ export function RecipeDetailPage() {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
+    syncAbortRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
     setDraftingAi(false);
     setGeneratingPrep(false);
+    setSyncingModes(false);
     setEditingNewVersion(false);
     setAiDraft(null);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
@@ -379,10 +386,12 @@ export function RecipeDetailPage() {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
+    syncAbortRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
     setDraftingAi(false);
     setGeneratingPrep(false);
+    setSyncingModes(false);
     setEditingNewVersion(false);
     setAiDraft(null);
     try {
@@ -425,10 +434,12 @@ export function RecipeDetailPage() {
         chatAbortRef.current?.abort();
         draftAbortRef.current?.abort();
         prepAbortRef.current?.abort();
+        syncAbortRef.current?.abort();
         setIsStreaming(false);
         setStreamingText('');
         setDraftingAi(false);
         setGeneratingPrep(false);
+        setSyncingModes(false);
         setEditingNewVersion(false);
         setAiDraft(null);
         setShowInlineDiff(false);
@@ -557,18 +568,31 @@ export function RecipeDetailPage() {
     };
 
   const handleSaveMiseEnPlaceTasks = async (payload: GeneratedMiseEnPlacePayload) => {
-    if (!id || !detail || payload.prep_tasks.length === 0) return;
+    if (
+      !id ||
+      !detail ||
+      (payload.prep_tasks.length === 0 &&
+        (!payload.cookbook_steps || payload.cookbook_steps.length === 0))
+    ) {
+      return;
+    }
     const targetRecipeId = id;
     const hasStepsUpdate = Boolean(payload.steps && payload.steps.length > 0);
+    const hasCookbookUpdate = Boolean(payload.cookbook_steps && payload.cookbook_steps.length > 0);
     const updatedData: RecipeData = {
       ...detail.active_version.data,
-      prep_tasks: payload.prep_tasks,
+      prep_tasks:
+        payload.prep_tasks.length > 0 ? payload.prep_tasks : detail.active_version.data.prep_tasks,
       ...(hasStepsUpdate ? { steps: payload.steps! } : {}),
+      ...(hasCookbookUpdate ? { cookbook_steps: payload.cookbook_steps! } : {}),
+      mode_sync_stale: '',
     };
     const created = await api.createVersion(targetRecipeId, {
       parent_version_id: detail.active_version.id,
-      label: 'Prep Bowls',
-      change_summary: hasStepsUpdate
+      label: hasCookbookUpdate ? 'Prep Bowls & Cookbook' : 'Prep Bowls',
+      change_summary: hasCookbookUpdate
+        ? 'Updated lettered Prep Bowls, step references, and Cookbook prose method'
+        : hasStepsUpdate
         ? 'Updated lettered Prep Bowls and step references'
         : 'Updated lettered Prep Bowls',
       data: updatedData,
@@ -596,20 +620,25 @@ export function RecipeDetailPage() {
     try {
       const res = await api.generateMiseEnPlace(targetRecipeId, baseVersionId, controller.signal);
       if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
-      if (res.prep_tasks.length > 0) {
+      if (res.prep_tasks.length > 0 || (res.cookbook_steps && res.cookbook_steps.length > 0)) {
         const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+        const hasCookbookUpdate = Boolean(res.cookbook_steps && res.cookbook_steps.length > 0);
         const created = await api.createVersion(
           targetRecipeId,
           {
             parent_version_id: baseVersionId,
-            label: 'Prep Bowls',
-            change_summary: hasStepsUpdate
+            label: hasCookbookUpdate ? 'Prep Bowls & Cookbook' : 'Prep Bowls',
+            change_summary: hasCookbookUpdate
+              ? 'Updated lettered Prep Bowls, step references, and Cookbook prose method'
+              : hasStepsUpdate
               ? 'Updated lettered Prep Bowls and step references'
               : 'Updated lettered Prep Bowls',
             data: {
               ...baseData,
-              prep_tasks: res.prep_tasks,
+              prep_tasks: res.prep_tasks.length > 0 ? res.prep_tasks : baseData.prep_tasks,
               ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+              ...(hasCookbookUpdate ? { cookbook_steps: res.cookbook_steps! } : {}),
+              mode_sync_stale: '',
             },
             set_as_current: true,
           },
@@ -631,6 +660,55 @@ export function RecipeDetailPage() {
     } finally {
       if (prepAbortRef.current === controller) {
         setGeneratingPrep(false);
+      }
+    }
+  };
+
+  const handleSyncStaleMode = async (sourceMode: 'cookbook' | 'mise_en_place') => {
+    if (!id || !detail) return;
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
+    const targetRecipeId = id;
+    const baseVersionId = detail.active_version.id;
+    const baseData = detail.active_version.data;
+
+    setSyncingModes(true);
+    setError(null);
+    try {
+      const res = await api.syncModes(
+        { data: baseData, source_mode: sourceMode },
+        controller.signal
+      );
+      if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+      const created = await api.createVersion(
+        targetRecipeId,
+        {
+          parent_version_id: baseVersionId,
+          label: sourceMode === 'cookbook' ? 'Synced Prep Bowls' : 'Synced Cookbook',
+          change_summary:
+            sourceMode === 'cookbook'
+              ? 'Synced Prep Bowls & steps to match Cookbook prose'
+              : 'Synced Cookbook prose to match Prep Bowls & steps',
+          data: res.data,
+          set_as_current: true,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+      chatAbortRef.current?.abort();
+      setIsStreaming(false);
+      setStreamingText('');
+      await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
+        setError(err instanceof Error ? err.message : 'Failed to sync views with AI.');
+      }
+    } finally {
+      if (syncAbortRef.current === controller) {
+        setSyncingModes(false);
       }
     }
   };
@@ -848,6 +926,9 @@ export function RecipeDetailPage() {
   }
 
   const data = activeVer.data;
+  const cookbookSteps = data.cookbook_steps ?? [];
+  const hasCookbookSteps = cookbookSteps.length > 0;
+  const useCookbookProse = !miseEnPlaceEnabled && hasCookbookSteps;
   const hasMetadata = Boolean(
     data.servings || data.prep_time_minutes != null || data.cook_time_minutes != null || safeSourceUrl
   );
@@ -910,7 +991,11 @@ export function RecipeDetailPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
             <ChefHat className="h-4 w-4" />
-            {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking (Prep as You Go)'}
+            {miseEnPlaceEnabled
+              ? 'Prepare & Cook'
+              : hasCookbookSteps
+              ? 'Start Cooking'
+              : 'Start Cooking (Prep as You Go)'}
           </button>
 
           <button
@@ -1027,6 +1112,14 @@ export function RecipeDetailPage() {
             showVersionFields
             initialLabel={aiDraft ? 'AI-refined' : ''}
             initialChangeSummary={aiDraft?.change_summary ?? ''}
+            defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
+            onSyncModes={async (draftData, sourceMode, signal) => {
+              const res = await api.syncModes(
+                { data: draftData, source_mode: sourceMode },
+                signal
+              );
+              return res.data;
+            }}
             onSubmit={handleSaveNewVersion}
             onCancel={() => {
               setEditingNewVersion(false);
@@ -1233,6 +1326,24 @@ export function RecipeDetailPage() {
                 </div>
               </div>
 
+              {data.mode_sync_stale === 'mise_en_place' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                  <span>
+                    Updated in <strong>Cookbook</strong> mode — Prep Bowls &amp; steps may be out of
+                    sync.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSyncStaleMode('cookbook')}
+                    disabled={syncingModes}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {syncingModes ? 'Syncing...' : 'Sync with AI'}
+                  </button>
+                </div>
+              )}
+
               {data.prep_tasks.length === 0 ? (
                 <p className="text-xs text-[#2E5443]">
                   No saved prep tasks yet — click <strong>Generate with AI</strong> or launch{' '}
@@ -1301,7 +1412,7 @@ export function RecipeDetailPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-xl font-semibold text-[#1F1B18]">Method</h2>
-                {!miseEnPlaceEnabled && (
+                {!miseEnPlaceEnabled && !useCookbookProse && (
                   <span className="rounded-full border border-[#3D6B56]/25 bg-[#EFF5F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#2E5443]">
                     Prep as You Go
                   </span>
@@ -1316,207 +1427,247 @@ export function RecipeDetailPage() {
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {generatingPrep
-                    ? 'Planning...'
-                    : data.prep_tasks.length > 0
+                    ? 'Generating...'
+                    : useCookbookProse
                     ? 'Regenerate with AI'
-                    : 'Plan Prep with AI'}
+                    : 'Generate Cookbook Mode'}
                 </button>
               )}
             </div>
 
-            {!miseEnPlaceEnabled && data.prep_tasks.length === 0 && (
-              <p className="rounded-xl border border-dashed border-[#3D6B56]/30 bg-[#EFF5F2]/40 px-3.5 py-2.5 text-xs text-[#2E5443]">
-                No inline prep plan yet — click <strong>Plan Prep with AI</strong> to weave upfront
-                prep (like marinades) and safe cooking-gap prep directly into Method.
-              </p>
-            )}
-
-            {!miseEnPlaceEnabled && upfrontInlineGroups.length > 0 && (
-              <div className="space-y-2.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/65 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <ListChecks className="h-4 w-4 text-[#3D6B56]" />
-                    <h3 className="text-sm font-semibold text-[#1F1B18]">Before You Start</h3>
-                  </div>
-                  {prepAsYouGoPlan.upfrontMinutes > 0 && (
-                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2E5443]">
-                      ~{formatPrepMinutes(prepAsYouGoPlan.upfrontMinutes)} upfront
-                    </span>
-                  )}
-                </div>
-
-                {!prepAsYouGoPlan.hasSchedule && prepAsYouGoPlan.hasPassiveGaps && (
-                  <p className="text-xs text-[#2E5443]">
-                    Click <strong>Regenerate with AI</strong> to tuck lighter prep safely into
-                    simmering or roasting gaps below.
-                  </p>
-                )}
-
-                <div className="space-y-2">
-                  {upfrontInlineGroups.map((grp) => {
-                    const formattedDuration = formatPrepMinutes(grp.totalMinutes);
-                    return (
-                      <div
-                        key={grp.key}
-                        className="rounded-lg border border-white bg-white px-3 py-2 text-sm text-[#1F1B18]"
-                      >
-                        {grp.bowl ? (
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${grp.bowl.theme.pill}`}
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
-                                />
-                                {grp.bowl.name}
-                              </span>
-                              {grp.isAdvance && (
-                                <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                                  Ahead
-                                </span>
-                              )}
-                              {formattedDuration && (
-                                <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                  ~{formattedDuration}
-                                </span>
-                              )}
-                            </div>
-                            <ul className="space-y-0.5 pl-1">
-                              {grp.tasks.map((task) => (
-                                <li key={task.id} className="flex items-start gap-2 leading-snug">
-                                  <span
-                                    className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
-                                  />
-                                  <span>{task.text}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="leading-snug">{grp.tasks[0].text}</span>
-                            {(grp.isAdvance || formattedDuration) && (
-                              <span className="flex items-center gap-1.5">
-                                {grp.isAdvance && (
-                                  <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                                    Ahead
-                                  </span>
-                                )}
-                                {formattedDuration && (
-                                  <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                    ~{formattedDuration}
-                                  </span>
-                                )}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+            {useCookbookProse && data.mode_sync_stale === 'cookbook' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                <span>
+                  Updated in <strong>Prepare</strong> mode — Cookbook prose may be out of sync.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSyncStaleMode('mise_en_place')}
+                  disabled={syncingModes}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {syncingModes ? 'Syncing...' : 'Sync with AI'}
+                </button>
               </div>
             )}
 
-            <ol className="space-y-4">
-              {data.steps.map((step, idx) => {
-                const inlinePrep = !miseEnPlaceEnabled
-                  ? prepAsYouGoPlan.duringStepTasks.get(step.id)
-                  : undefined;
-                const inlineGroups = inlinePrep
-                  ? groupInlinePrepTasks(inlinePrep.tasks, prepAsYouGoPlan.bowlBadgeByTaskId)
-                  : [];
-                return (
+            {useCookbookProse ? (
+              <ol className="space-y-4">
+                {cookbookSteps.map((step, idx) => (
                   <li key={step.id} className="flex items-start gap-3.5">
                     <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E5DDD2] bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D]">
                       {idx + 1}
                     </span>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <p className="text-sm leading-relaxed text-[#1F1B18]">
-                        <StepTextWithBowls
-                          text={step.text}
-                          miseEnPlaceEnabled={miseEnPlaceEnabled}
-                          bowlByLetter={prepBowlData.bowlByLetter}
-                        />
-                      </p>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-[15px] leading-relaxed text-[#1F1B18]">{step.text}</p>
                       {step.timer_minutes != null && step.timer_minutes > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
                           <Clock className="h-3 w-3" /> {step.timer_minutes} min
                         </span>
                       )}
-                      {inlinePrep && inlineGroups.length > 0 && (
-                        <div className="space-y-1.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E5443]">
-                              <Clock className="h-3.5 w-3.5" />
-                              While this runs — prep next
-                            </span>
-                            <span className="rounded-full bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2E5443]">
-                              ~{formatPrepMinutes(inlinePrep.totalMinutes)} prep /{' '}
-                              {formatPrepMinutes(inlinePrep.timerMinutes)} gap
-                            </span>
-                          </div>
-                          <div className="space-y-1.5">
-                            {inlineGroups.map((grp) => {
-                              const formattedDuration = formatPrepMinutes(grp.totalMinutes);
-                              return (
-                                <div
-                                  key={grp.key}
-                                  className="rounded-lg border border-white bg-white px-2.5 py-1.5 text-xs text-[#1F1B18]"
-                                >
-                                  {grp.bowl ? (
-                                    <div className="space-y-1">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span
-                                          className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${grp.bowl.theme.pill}`}
-                                        >
-                                          <span
-                                            className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
-                                          />
-                                          {grp.bowl.name}
-                                        </span>
-                                        {formattedDuration && (
-                                          <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                            ~{formattedDuration}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <ul className="space-y-0.5 pl-1">
-                                        {grp.tasks.map((task) => (
-                                          <li
-                                            key={task.id}
-                                            className="flex items-start gap-1.5 leading-snug"
-                                          >
-                                            <span
-                                              className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
-                                            />
-                                            <span>{task.text}</span>
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    </div>
-                                  ) : (
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <span className="leading-snug">{grp.tasks[0].text}</span>
-                                      {formattedDuration && (
-                                        <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
-                                          ~{formattedDuration}
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </li>
-                );
-              })}
-            </ol>
+                ))}
+              </ol>
+            ) : (
+              <>
+                {!miseEnPlaceEnabled && data.prep_tasks.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-[#3D6B56]/30 bg-[#EFF5F2]/40 px-3.5 py-2.5 text-xs text-[#2E5443]">
+                    Click <strong>Generate Cookbook Mode</strong> to create flowing cookbook prose
+                    verified against your Prep Bowls.
+                  </p>
+                )}
+
+                {!miseEnPlaceEnabled && upfrontInlineGroups.length > 0 && (
+                  <div className="space-y-2.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/65 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <ListChecks className="h-4 w-4 text-[#3D6B56]" />
+                        <h3 className="text-sm font-semibold text-[#1F1B18]">Before You Start</h3>
+                      </div>
+                      {prepAsYouGoPlan.upfrontMinutes > 0 && (
+                        <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2E5443]">
+                          ~{formatPrepMinutes(prepAsYouGoPlan.upfrontMinutes)} upfront
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[#2E5443]">
+                      Click <strong>Generate Cookbook Mode</strong> above to turn this into flowing
+                      cookbook-style steps verified against your ingredients.
+                    </p>
+
+                    <div className="space-y-2">
+                      {upfrontInlineGroups.map((grp) => {
+                        const formattedDuration = formatPrepMinutes(grp.totalMinutes);
+                        return (
+                          <div
+                            key={grp.key}
+                            className="rounded-lg border border-white bg-white px-3 py-2 text-sm text-[#1F1B18]"
+                          >
+                            {grp.bowl ? (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${grp.bowl.theme.pill}`}
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
+                                    />
+                                    {grp.bowl.name}
+                                  </span>
+                                  {grp.isAdvance && (
+                                    <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                      Ahead
+                                    </span>
+                                  )}
+                                  {formattedDuration && (
+                                    <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                      ~{formattedDuration}
+                                    </span>
+                                  )}
+                                </div>
+                                <ul className="space-y-0.5 pl-1">
+                                  {grp.tasks.map((task) => (
+                                    <li
+                                      key={task.id}
+                                      className="flex items-start gap-2 leading-snug"
+                                    >
+                                      <span
+                                        className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
+                                      />
+                                      <span>{task.text}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="leading-snug">{grp.tasks[0].text}</span>
+                                {(grp.isAdvance || formattedDuration) && (
+                                  <span className="flex items-center gap-1.5">
+                                    {grp.isAdvance && (
+                                      <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                        Ahead
+                                      </span>
+                                    )}
+                                    {formattedDuration && (
+                                      <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                        ~{formattedDuration}
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <ol className="space-y-4">
+                  {data.steps.map((step, idx) => {
+                    const inlinePrep = !miseEnPlaceEnabled
+                      ? prepAsYouGoPlan.duringStepTasks.get(step.id)
+                      : undefined;
+                    const inlineGroups = inlinePrep
+                      ? groupInlinePrepTasks(inlinePrep.tasks, prepAsYouGoPlan.bowlBadgeByTaskId)
+                      : [];
+                    return (
+                      <li key={step.id} className="flex items-start gap-3.5">
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E5DDD2] bg-[#FAF7F2] font-mono text-xs font-semibold text-[#C8553D]">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <p className="text-sm leading-relaxed text-[#1F1B18]">
+                            <StepTextWithBowls
+                              text={step.text}
+                              miseEnPlaceEnabled={miseEnPlaceEnabled}
+                              bowlByLetter={prepBowlData.bowlByLetter}
+                            />
+                          </p>
+                          {step.timer_minutes != null && step.timer_minutes > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B6056]">
+                              <Clock className="h-3 w-3" /> {step.timer_minutes} min
+                            </span>
+                          )}
+                          {inlinePrep && inlineGroups.length > 0 && (
+                            <div className="space-y-1.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E5443]">
+                                  <Clock className="h-3.5 w-3.5" />
+                                  While this runs — prep next
+                                </span>
+                                <span className="rounded-full bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2E5443]">
+                                  ~{formatPrepMinutes(inlinePrep.totalMinutes)} prep /{' '}
+                                  {formatPrepMinutes(inlinePrep.timerMinutes)} gap
+                                </span>
+                              </div>
+                              <div className="space-y-1.5">
+                                {inlineGroups.map((grp) => {
+                                  const formattedDuration = formatPrepMinutes(grp.totalMinutes);
+                                  return (
+                                    <div
+                                      key={grp.key}
+                                      className="rounded-lg border border-white bg-white px-2.5 py-1.5 text-xs text-[#1F1B18]"
+                                    >
+                                      {grp.bowl ? (
+                                        <div className="space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span
+                                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${grp.bowl.theme.pill}`}
+                                            >
+                                              <span
+                                                className={`h-1.5 w-1.5 rounded-full ${grp.bowl.theme.dot}`}
+                                              />
+                                              {grp.bowl.name}
+                                            </span>
+                                            {formattedDuration && (
+                                              <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                                ~{formattedDuration}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <ul className="space-y-0.5 pl-1">
+                                            {grp.tasks.map((task) => (
+                                              <li
+                                                key={task.id}
+                                                className="flex items-start gap-1.5 leading-snug"
+                                              >
+                                                <span
+                                                  className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${grp.bowl!.theme.dot}`}
+                                                />
+                                                <span>{task.text}</span>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      ) : (
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="leading-snug">{grp.tasks[0].text}</span>
+                                          {formattedDuration && (
+                                            <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6056]">
+                                              ~{formattedDuration}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </>
+            )}
           </section>
 
           {/* Raw Source Drawer */}

@@ -4,6 +4,7 @@ import { ClipboardPaste, FilePenLine, Globe, Loader2, Mic, Sparkles } from 'luci
 import { api } from '../api/client';
 import { RecipeEditor } from '../components/RecipeEditor';
 import type { RecipeData } from '../types/recipe';
+import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 const EMPTY_RECIPE: RecipeData = {
   title: '',
@@ -15,6 +16,8 @@ const EMPTY_RECIPE: RecipeData = {
   ingredients: [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }],
   prep_tasks: [],
   steps: [{ id: '', text: '', timer_minutes: null }],
+  cookbook_steps: [],
+  mode_sync_stale: '',
 };
 
 function extractFirstHttpUrl(raw: string): string | null {
@@ -63,6 +66,7 @@ function isSocialVideoUrl(raw: string): boolean {
 
 export function ImportRecipePage() {
   const navigate = useNavigate();
+  const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [searchParams, setSearchParams] = useSearchParams();
   const [mode, setMode] = useState<'paste' | 'url' | 'manual'>('paste');
   const [rawText, setRawText] = useState('');
@@ -425,6 +429,14 @@ export function ImportRecipePage() {
             initialData={parsedDraft?.data ?? EMPTY_RECIPE}
             submitLabel="Save Recipe as v1"
             submitting={saving}
+            defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
+            onSyncModes={async (draftData, sourceMode, signal) => {
+              const res = await api.syncModes(
+                { data: draftData, source_mode: sourceMode },
+                signal
+              );
+              return res.data;
+            }}
             onSubmit={handleSave}
             onCancel={() => {
               if (parsedDraft) {

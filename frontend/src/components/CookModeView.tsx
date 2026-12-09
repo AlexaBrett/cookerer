@@ -28,6 +28,7 @@ export type CookStage = 'prep' | 'cook';
 export interface GeneratedMiseEnPlacePayload {
   prep_tasks: PrepTaskItem[];
   steps?: StepItem[] | null;
+  cookbook_steps?: StepItem[] | null;
 }
 
 interface CookModeViewProps {
@@ -78,6 +79,9 @@ export function CookModeView({
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
+  const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(
+    data.cookbook_steps ?? []
+  );
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
@@ -149,25 +153,26 @@ export function CookModeView({
   // Step Timers using wall-clock endsAt timestamps (accurate even when backgrounded)
   const [timers, setTimers] = useState<Record<string, TimerState>>(() => {
     const init: Record<string, TimerState> = {};
-    data.steps.forEach((s) => {
+    for (const s of [...data.steps, ...(data.cookbook_steps ?? [])]) {
       if (s.timer_minutes && s.timer_minutes > 0) {
         init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
       }
-    });
+    }
     return init;
   });
 
   useEffect(() => {
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
+    setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
-  }, [data.prep_tasks, data.steps]);
+  }, [data.prep_tasks, data.steps, data.cookbook_steps]);
 
   useEffect(() => {
     setTimers((prev) => {
       let changed = false;
       const next = { ...prev };
-      for (const s of localSteps) {
+      for (const s of [...localSteps, ...localCookbookSteps]) {
         if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
           next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
           changed = true;
@@ -175,7 +180,7 @@ export function CookModeView({
       }
       return changed ? next : prev;
     });
-  }, [localSteps]);
+  }, [localSteps, localCookbookSteps]);
 
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
@@ -431,7 +436,9 @@ export function CookModeView({
   const prepPercent =
     totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
-  const doneStepsCount = localSteps.filter((s) => checkedSteps[s.id]).length;
+  const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
+  const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
+  const doneStepsCount = activeSteps.filter((s) => checkedSteps[s.id]).length;
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
@@ -469,9 +476,17 @@ export function CookModeView({
     try {
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return;
-      if (generated.prep_tasks.length > 0) {
-        setLocalPrepTasks(generated.prep_tasks);
+      if (
+        generated.prep_tasks.length > 0 ||
+        (generated.cookbook_steps && generated.cookbook_steps.length > 0)
+      ) {
+        if (generated.prep_tasks.length > 0) {
+          setLocalPrepTasks(generated.prep_tasks);
+        }
         setLocalSteps(generated.steps && generated.steps.length > 0 ? generated.steps : data.steps);
+        if (generated.cookbook_steps && generated.cookbook_steps.length > 0) {
+          setLocalCookbookSteps(generated.cookbook_steps);
+        }
         setPrepUnsaved(true);
       } else {
         setPrepError('AI did not return any prep tasks for this recipe.');
@@ -482,13 +497,15 @@ export function CookModeView({
   };
 
   const handleSavePrep = async () => {
-    if (!onSaveMiseEnPlace || localPrepTasks.length === 0) return;
+    if (!onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
     setSavingPrep(true);
     setPrepError(null);
     try {
       await onSaveMiseEnPlace({
         prep_tasks: localPrepTasks,
         steps: localSteps !== data.steps ? localSteps : null,
+        cookbook_steps:
+          localCookbookSteps !== (data.cookbook_steps ?? []) ? localCookbookSteps : null,
       });
       setPrepUnsaved(false);
     } catch (err) {
@@ -600,9 +617,9 @@ export function CookModeView({
         ) : (
           <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-1.5 text-xs font-semibold text-[#C8553D]">
             <Flame className="h-3.5 w-3.5" />
-            Prep as You Go
+            {useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'}
             <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
-              {doneStepsCount}/{localSteps.length}
+              {doneStepsCount}/{activeSteps.length}
             </span>
           </span>
         )}
@@ -996,7 +1013,31 @@ export function CookModeView({
               </div>
             )}
 
-            {!miseEnPlaceEnabled && (effectivePrepTasks.length > 0 || onGenerateMiseEnPlace) && (
+            {useCookbookProse && prepUnsaved && onSaveMiseEnPlace && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2] px-4 py-2.5 text-xs text-[#2E5443]">
+                <span>Generated verified Cookbook prose and Prep Bowls.</span>
+                <button
+                  type="button"
+                  onClick={handleSavePrep}
+                  disabled={savingPrep}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443] disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingPrep ? 'Saving...' : 'Save to recipe'}
+                </button>
+              </div>
+            )}
+
+            {useCookbookProse && data.mode_sync_stale === 'cookbook' && !prepUnsaved && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+                This recipe was edited in Prepare mode — exit Cook Mode and click{' '}
+                <strong>Sync with AI</strong> on the recipe page to refresh Cookbook steps.
+              </div>
+            )}
+
+            {!miseEnPlaceEnabled &&
+              !useCookbookProse &&
+              (effectivePrepTasks.length > 0 || onGenerateMiseEnPlace) && (
               <section className="space-y-3 rounded-2xl border border-[#3D6B56]/30 bg-[#EFF5F2]/70 p-4 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1146,13 +1187,14 @@ export function CookModeView({
             )}
 
             <ol className="space-y-4">
-              {localSteps.map((step, idx) => {
+              {activeSteps.map((step, idx) => {
                 const done = !!checkedSteps[step.id];
                 const timer = timers[step.id];
                 const isRunning = timer?.endsAt !== null && timer?.endsAt !== undefined;
-                const inlinePrep = !miseEnPlaceEnabled
-                  ? prepAsYouGoPlan.duringStepTasks.get(step.id)
-                  : undefined;
+                const inlinePrep =
+                  !miseEnPlaceEnabled && !useCookbookProse
+                    ? prepAsYouGoPlan.duringStepTasks.get(step.id)
+                    : undefined;
                 const doneInlinePrep = inlinePrep
                   ? inlinePrep.tasks.filter((t) => checkedPrep[t.id]).length
                   : 0;

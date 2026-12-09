@@ -92,6 +92,7 @@ _BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
 
 
 PrepJitPlacement = Literal["", "upfront", "during_step"]
+ModeSyncStale = Literal["", "mise_en_place", "cookbook"]
 
 _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
     "": "",
@@ -320,6 +321,8 @@ class RecipeData(BaseModel):
     ingredients: list[IngredientItem] = Field(default_factory=list)
     prep_tasks: list[PrepTaskItem] = Field(default_factory=list)
     steps: list[StepItem] = Field(default_factory=list)
+    cookbook_steps: list[StepItem] = Field(default_factory=list)
+    mode_sync_stale: ModeSyncStale = ""
 
     @field_validator("title", "description", "servings", mode="before")
     @classmethod
@@ -333,12 +336,19 @@ class RecipeData(BaseModel):
     def _coerce_times(cls, v: Any) -> Any:
         return _coerce_optional_int(v)
 
-    @field_validator("ingredients", "prep_tasks", "steps", mode="before")
+    @field_validator("ingredients", "prep_tasks", "steps", "cookbook_steps", mode="before")
     @classmethod
     def _coerce_lists(cls, v: Any) -> Any:
         if v is None:
             return []
         return v
+
+    @field_validator("mode_sync_stale", mode="before")
+    @classmethod
+    def _coerce_mode_sync_stale(cls, v: Any) -> ModeSyncStale:
+        if v in ("mise_en_place", "cookbook"):
+            return v
+        return ""
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -474,6 +484,15 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
             if canonical_color:
                 prep.bowl_color = canonical_color
 
+    for cstep in cloned.cookbook_steps:
+        cstep.id = cstep.id.strip()
+        if not cstep.id or cstep.id in used_step:
+            cstep.id = f"cstep_{uuid.uuid4().hex[:8]}"
+        used_step.add(cstep.id)
+        cleaned_text = sanitize_step_bowl_refs(cstep.text, set())
+        if cleaned_text:
+            cstep.text = cleaned_text
+
     return cloned
 
 
@@ -554,6 +573,7 @@ class RecipeDiff(BaseModel):
     ingredients: IngredientDiff = Field(default_factory=IngredientDiff)
     prep_tasks: PrepTaskDiff = Field(default_factory=PrepTaskDiff)
     steps: StepDiff = Field(default_factory=StepDiff)
+    cookbook_steps: StepDiff = Field(default_factory=StepDiff)
     stats: dict[str, int] = Field(default_factory=dict)
 
 
@@ -779,6 +799,20 @@ class MiseEnPlaceGenerateRequest(BaseModel):
 class MiseEnPlaceGenerateResponse(BaseModel):
     prep_tasks: list[PrepTaskItem]
     steps: list[StepItem] | None = None
+    cookbook_steps: list[StepItem] | None = None
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
+
+
+class ModeSyncRequest(BaseModel):
+    data: RecipeData
+    source_mode: Literal["cookbook", "mise_en_place"]
+
+
+class ModeSyncResponse(BaseModel):
+    data: RecipeData
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
 
 
 class ChatMessageOut(BaseModel):

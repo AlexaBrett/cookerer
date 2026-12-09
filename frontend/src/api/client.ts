@@ -104,14 +104,31 @@ export const api = {
     }),
 
   generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
-    request<{ prep_tasks: PrepTaskItem[]; steps?: StepItem[] | null }>(
-      `/recipes/${enc(recipeId)}/mise-en-place/generate`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ version_id: versionId ?? null }),
-        signal,
-      }
-    ),
+    request<{
+      prep_tasks: PrepTaskItem[];
+      steps?: StepItem[] | null;
+      cookbook_steps?: StepItem[] | null;
+      parity_verified?: boolean;
+      parity_notes?: string[];
+    }>(`/recipes/${enc(recipeId)}/mise-en-place/generate`, {
+      method: 'POST',
+      body: JSON.stringify({ version_id: versionId ?? null }),
+      signal,
+    }),
+
+  syncModes: (
+    payload: { data: RecipeData; source_mode: 'cookbook' | 'mise_en_place' },
+    signal?: AbortSignal
+  ) =>
+    request<{
+      data: RecipeData;
+      parity_verified: boolean;
+      parity_notes: string[];
+    }>('/recipes/sync-modes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
 
   listRecipes: (q = '', tag = '', signal?: AbortSignal) => {
     const params = new URLSearchParams();

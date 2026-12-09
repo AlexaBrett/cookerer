@@ -152,7 +152,9 @@ export function SettingsPage() {
 
           const alreadyHasBowlsAndRefs =
             baseData.prep_tasks.some((t) => Boolean(t.bowl?.trim())) &&
-            (baseData.steps.length === 0 || hasStepBowlRefs(baseData.steps));
+            (baseData.steps.length === 0 || hasStepBowlRefs(baseData.steps)) &&
+            Boolean(baseData.cookbook_steps && baseData.cookbook_steps.length > 0) &&
+            !baseData.mode_sync_stale;
 
           if (!backfillIncludeUpdated && alreadyHasBowlsAndRefs) {
             skipped += 1;
@@ -164,20 +166,25 @@ export function SettingsPage() {
             break;
           }
 
-          if (res.prep_tasks.length > 0) {
+          if (res.prep_tasks.length > 0 || (res.cookbook_steps && res.cookbook_steps.length > 0)) {
             const hasStepsUpdate = Boolean(res.steps && res.steps.length > 0);
+            const hasCookbookUpdate = Boolean(res.cookbook_steps && res.cookbook_steps.length > 0);
             await api.createVersion(
               item.id,
               {
                 parent_version_id: baseVer.id,
-                label: 'Prep Bowls',
-                change_summary: hasStepsUpdate
+                label: 'Prep Bowls & Cookbook',
+                change_summary: hasCookbookUpdate
+                  ? 'Updated lettered Prep Bowls, step references, and Cookbook prose method'
+                  : hasStepsUpdate
                   ? 'Updated lettered Prep Bowls and step references'
                   : 'Updated lettered Prep Bowls',
                 data: {
                   ...baseData,
-                  prep_tasks: res.prep_tasks,
+                  prep_tasks: res.prep_tasks.length > 0 ? res.prep_tasks : baseData.prep_tasks,
                   ...(hasStepsUpdate ? { steps: res.steps! } : {}),
+                  ...(hasCookbookUpdate ? { cookbook_steps: res.cookbook_steps! } : {}),
+                  mode_sync_stale: '',
                 },
                 set_as_current: true,
               },

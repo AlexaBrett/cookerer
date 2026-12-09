@@ -81,6 +81,19 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
             prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
             lines.append(f"{idx}. {prefix}{step.text}")
 
+    if data.cookbook_steps:
+        lines.append("\n## Cookbook Method (Prose / Non-Mise-en-Place)")
+        for idx, cstep in enumerate(data.cookbook_steps, start=1):
+            id_tag = f"[{cstep.id}]" if cstep.id else ""
+            timer = (
+                f"({cstep.timer_minutes} min)"
+                if cstep.timer_minutes is not None and cstep.timer_minutes > 0
+                else ""
+            )
+            prefix_parts = [p for p in (id_tag, timer) if p]
+            prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
+            lines.append(f"{idx}. {prefix}{cstep.text}")
+
     return "\n".join(lines)
 
 
