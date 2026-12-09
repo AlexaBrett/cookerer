@@ -110,7 +110,9 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
 _STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
 _STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
 _MUST_BE_UPFRONT_RE = re.compile(
-    r"\b(?:marinat\w*|brin\w*|preheat\w*|overnight|thaw\w*|defrost\w*|refrigerat\w*|chill\w*|proof\w*)\b",
+    r"\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|"
+    r"preheat(?:ed|ing|s)?|overnight|thaw(?:ed|ing|s)?|defrost(?:ed|ing|s)?|"
+    r"refrigerat(?:e[ds]?|ing|ion)|chill(?:ed|ing|s)?|proof(?:ed|ing|s)?)\b",
     re.IGNORECASE,
 )
 DEFAULT_PREP_TASK_MINUTES = 3
@@ -237,6 +239,17 @@ class PrepTaskItem(BaseModel):
             stripped = v.strip()
             if not stripped or stripped.startswith("-"):
                 return None
+            # Handle combined/hour expressions like "1h 30m", "2 hours", "1.5 hr"
+            hr_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", stripped, re.IGNORECASE)
+            min_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b", stripped, re.IGNORECASE)
+            if hr_match or min_match:
+                total = 0.0
+                if hr_match:
+                    total += float(hr_match.group(1)) * 60.0
+                if min_match:
+                    total += float(min_match.group(1))
+                rounded = int(round(total))
+                return min(1440, rounded) if rounded >= 1 else None
             m = re.search(r"\d+", stripped)
             if not m:
                 return None
@@ -432,7 +445,11 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
                 first_used_idx = (
                     first_step_idx_by_letter.get(bowl_letter) if bowl_letter else None
                 )
-                order_ok = first_used_idx is None or target_idx < first_used_idx
+                order_ok = (
+                    target_idx < first_used_idx
+                    if first_used_idx is not None
+                    else target_idx < len(cloned.steps) - 1
+                )
                 budget = safe_during_step_budget_minutes(target_step.timer_minutes)
                 task_mins = (
                     prep.estimated_minutes

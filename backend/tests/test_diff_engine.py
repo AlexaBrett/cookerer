@@ -667,29 +667,88 @@ def test_prep_as_you_go_enforces_step_order_and_advance_prep_upfront():
     assert by_id["p_preheat"].jit_placement == "upfront"
     assert by_id["p_preheat"].jit_step_id == ""
 
-    # Separate check: bowl-level advance-prep propagation even without (Bowl A) markers in steps
-    unmarked = ensure_item_ids(
+    # Separate check: bowl-level advance-prep propagation even without (Bowl A) markers in steps,
+    # including noun "Marinade", "Soak", and negative cases ("Bring water", "Slice chillies")
+    # plus direct target_idx > first_used_idx, final-step rejection, and hour/cap coercion.
+    assert PrepTaskItem.model_validate({"text": "Marinate", "estimated_minutes": "8 hours"}).estimated_minutes == 480
+    assert PrepTaskItem.model_validate({"text": "Marinate", "estimated_minutes": "1h 30m"}).estimated_minutes == 90
+    assert PrepTaskItem.model_validate({"text": "Brine", "estimated_minutes": 2000}).estimated_minutes == 1440
+
+    edge_cases = ensure_item_ids(
         RecipeData(
-            title="Unmarked Marinade",
-            steps=[StepItem(id="s1", text="Simmer broth", timer_minutes=20)],
+            title="Edge Case Curry",
+            steps=[
+                StepItem(id="s1", text="Toast spices (Bowl A) and simmer stock.", timer_minutes=15),
+                StepItem(id="s2", text="Simmer curry gently with chillies.", timer_minutes=20),
+                StepItem(id="s3", text="Rest before serving.", timer_minutes=10),
+            ],
             prep_tasks=[
+                # Bowl A used in s1 (idx 0), scheduled during s2 (idx 1): target_idx > first_used_idx -> DEMOTED!
                 PrepTaskItem(
-                    id="m1",
-                    text="Trim and cube chicken",
-                    bowl="Chicken Prep",
-                    estimated_minutes=4,
+                    id="late_spice",
+                    text="Crush cardamom pods",
+                    bowl="Whole Spices",
+                    estimated_minutes=2,
+                    jit_placement="during_step",
+                    jit_step_id="s2",
+                ),
+                # Bowl named "Chicken Marinade" (noun!) with neutral task text -> FORCED UPFRONT!
+                PrepTaskItem(
+                    id="marinade_noun",
+                    text="Cube 1 kg chicken thighs and coat with yoghurt",
+                    bowl="Chicken Marinade",
+                    estimated_minutes=5,
+                    jit_placement="during_step",
+                    jit_step_id="s1",
+                ),
+                # Soaking -> FORCED UPFRONT!
+                PrepTaskItem(
+                    id="soak_cashews",
+                    text="Soak cashews in warm water",
+                    bowl="Cashew Soak",
+                    estimated_minutes=3,
+                    jit_placement="during_step",
+                    jit_step_id="s1",
+                ),
+                # False-positive regression checks: "Bring" != "brine", "chillies" != "chill" -> ALLOWED!
+                PrepTaskItem(
+                    id="bring_water",
+                    text="Bring kettle of water to a boil",
+                    bowl="",
+                    estimated_minutes=2,
                     jit_placement="during_step",
                     jit_step_id="s1",
                 ),
                 PrepTaskItem(
-                    id="m2",
-                    text="Toss with yoghurt and marinate 1 hour",
-                    bowl="Chicken Prep",
-                    estimated_minutes=60,
+                    id="slice_chillies",
+                    text="Slice 2 green chillies and measure chilli powder",
+                    bowl="Garnish Chillies",
+                    estimated_minutes=3,
                     jit_placement="during_step",
-                    jit_step_id="s1",
+                    jit_step_id="s2",
+                ),
+                # Unmarked bowl scheduled during the very last step (s3, idx 2 == len-1) -> DEMOTED!
+                PrepTaskItem(
+                    id="last_step_task",
+                    text="Chop fresh coriander",
+                    bowl="Garnish Herbs",
+                    estimated_minutes=2,
+                    jit_placement="during_step",
+                    jit_step_id="s3",
                 ),
             ],
         )
     )
-    assert all(t.jit_placement == "upfront" and t.jit_step_id == "" for t in unmarked.prep_tasks)
+    edge_by_id = {t.id: t for t in edge_cases.prep_tasks}
+    assert edge_by_id["late_spice"].jit_placement == "upfront"
+    assert edge_by_id["late_spice"].jit_step_id == ""
+    assert edge_by_id["marinade_noun"].jit_placement == "upfront"
+    assert edge_by_id["marinade_noun"].jit_step_id == ""
+    assert edge_by_id["soak_cashews"].jit_placement == "upfront"
+    assert edge_by_id["soak_cashews"].jit_step_id == ""
+    assert edge_by_id["bring_water"].jit_placement == "during_step"
+    assert edge_by_id["bring_water"].jit_step_id == "s1"
+    assert edge_by_id["slice_chillies"].jit_placement == "during_step"
+    assert edge_by_id["slice_chillies"].jit_step_id == "s2"
+    assert edge_by_id["last_step_task"].jit_placement == "upfront"
+    assert edge_by_id["last_step_task"].jit_step_id == ""

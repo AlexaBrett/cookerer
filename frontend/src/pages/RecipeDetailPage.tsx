@@ -910,7 +910,7 @@ export function RecipeDetailPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[#3D6B56] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#2E5443]"
           >
             <ChefHat className="h-4 w-4" />
-            {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking (Prep as you go)'}
+            {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking (Prep as You Go)'}
           </button>
 
           <button
@@ -1228,7 +1228,7 @@ export function RecipeDetailPage() {
                     onClick={handleOpenCookMode}
                     className="rounded-lg bg-[#3D6B56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2E5443]"
                   >
-                    Prepare First
+                    Start Preparing
                   </button>
                 </div>
               </div>

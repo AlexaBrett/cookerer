@@ -329,10 +329,7 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
 export const DEFAULT_PREP_TASK_MINUTES = 3;
 
 export const MUST_BE_UPFRONT_RE =
-  /\b(?:marinat\w*|brin\w*|preheat\w*|overnight|thaw\w*|defrost\w*|refrigerat\w*|chill\w*|proof\w*)\b/i;
-
-const ADVANCE_PREP_BADGE_RE =
-  /\b(?:marinat\w*|brin\w*|soak\w*|preheat\w*|overnight|chill\w*|refrigerat\w*|proof\w*|thaw\w*|defrost\w*)\b/i;
+  /\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|preheat(?:ed|ing|s)?|overnight|thaw(?:ed|ing|s)?|defrost(?:ed|ing|s)?|refrigerat(?:e[ds]?|ing|ion)|chill(?:ed|ing|s)?|proof(?:ed|ing|s)?)\b/i;
 
 export function formatPrepMinutes(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes) || minutes <= 0) return '';
@@ -346,8 +343,8 @@ export function formatPrepMinutes(minutes: number | null | undefined): string {
 export function isAdvancePrepTask(task: PrepTaskItem): boolean {
   const combined = `${task.bowl ?? ''} ${task.text}`;
   return (
-    ADVANCE_PREP_BADGE_RE.test(combined) ||
-    (task.estimated_minutes != null && task.estimated_minutes >= 15)
+    MUST_BE_UPFRONT_RE.test(combined) ||
+    (task.estimated_minutes != null && task.estimated_minutes >= 30)
   );
 }
 
@@ -381,9 +378,9 @@ export function groupInlinePrepTasks(
   const byKey = new Map<string, InlinePrepGroup>();
   const ordered: InlinePrepGroup[] = [];
 
-  for (const task of tasks) {
+  tasks.forEach((task, idx) => {
     const bowl = bowlBadgeByTaskId.get(task.id) ?? null;
-    const key = bowl ? bowl.key : `task:${task.id}`;
+    const key = bowl ? bowl.key : `task:${idx}:${task.id}`;
     const mins =
       task.estimated_minutes != null && task.estimated_minutes >= 1 ? task.estimated_minutes : 0;
     const advance = isAdvancePrepTask(task);
@@ -404,7 +401,7 @@ export function groupInlinePrepTasks(
       byKey.set(key, grp);
       ordered.push(grp);
     }
-  }
+  });
 
   return ordered;
 }
@@ -492,7 +489,8 @@ export function buildPrepAsYouGoPlan(
       const bowlLetter = bowlBadgeByTaskId.get(task.id)?.bowlLetter ?? null;
       const firstUsedIdx = bowlLetter ? firstStepIdxByLetter.get(bowlLetter) : undefined;
       const orderOk =
-        targetIdx !== undefined && (firstUsedIdx === undefined || targetIdx < firstUsedIdx);
+        targetIdx !== undefined &&
+        (firstUsedIdx !== undefined ? targetIdx < firstUsedIdx : targetIdx < steps.length - 1);
       const budget = safeDuringStepBudgetMinutes(targetStep?.timer_minutes);
 
       if (orderOk && targetStep && targetStep.timer_minutes != null && budget > 0) {
