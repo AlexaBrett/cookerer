@@ -33,6 +33,7 @@ import type {
   PrepTaskItem,
   RecipeData,
   RecipeDetailOut,
+  VersionSummaryOut,
 } from '../types/recipe';
 import { groupPrepTasksByBowl } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
@@ -95,6 +96,7 @@ export function RecipeDetailPage() {
   const [editingNewVersion, setEditingNewVersion] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [savingVersion, setSavingVersion] = useState(false);
+  const [deletingVersionId, setDeletingVersionId] = useState<string | null>(null);
   const [aiDraft, setAiDraft] = useState<DraftVersionResponse | null>(null);
   const [draftingAi, setDraftingAi] = useState(false);
   const [generatingPrep, setGeneratingPrep] = useState(false);
@@ -316,6 +318,7 @@ export function RecipeDetailPage() {
     setError(null);
     setEditingNewVersion(false);
     setSavingVersion(false);
+    setDeletingVersionId(null);
     setAiDraft(null);
     setDraftingAi(false);
     setGeneratingPrep(false);
@@ -378,6 +381,69 @@ export function RecipeDetailPage() {
     } catch (err) {
       if (activeRecipeIdRef.current !== targetRecipeId) return;
       setError(err instanceof Error ? err.message : 'Failed to set active version.');
+    }
+  };
+
+  const handleDeleteVersion = async (ver: VersionSummaryOut) => {
+    if (!id || deletingVersionId !== null) return;
+    const labelText = ver.label ? ` (${ver.label})` : '';
+    const notesWarning =
+      ver.notes_count > 0
+        ? ` This will also delete ${ver.notes_count} cook note${
+            ver.notes_count === 1 ? '' : 's'
+          } attached to this version.`
+        : '';
+    if (!window.confirm(`Delete v${ver.version_number}${labelText}?${notesWarning}`)) return;
+
+    const targetRecipeId = id;
+    setDeletingVersionId(ver.id);
+    setError(null);
+    try {
+      const res = await api.deleteVersion(targetRecipeId, ver.id);
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
+
+      if (compareFromId === ver.id || compareToId === ver.id) {
+        compareSeqRef.current += 1;
+        setCompareOpen(false);
+        setCompareResult(null);
+        setCompareLoading(false);
+      }
+
+      const deletingViewed = viewedVersionIdRef.current === ver.id;
+      if (deletingViewed) {
+        chatAbortRef.current?.abort();
+        draftAbortRef.current?.abort();
+        prepAbortRef.current?.abort();
+        setIsStreaming(false);
+        setStreamingText('');
+        setDraftingAi(false);
+        setGeneratingPrep(false);
+        setEditingNewVersion(false);
+        setAiDraft(null);
+        setShowInlineDiff(false);
+      } else if (aiDraft?.base_version_id === ver.id) {
+        setAiDraft(null);
+        setEditingNewVersion(false);
+      }
+
+      const nextVersionId = deletingViewed
+        ? res.current_version_id ?? undefined
+        : viewedVersionIdRef.current;
+
+      await Promise.all([
+        loadRecipe(nextVersionId),
+        loadChat(
+          nextVersionId,
+          deletingViewed ? undefined : { preserveMessagesWhileStreaming: true }
+        ),
+      ]);
+    } catch (err) {
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
+      setError(err instanceof Error ? err.message : 'Failed to delete recipe version.');
+    } finally {
+      if (activeRecipeIdRef.current === targetRecipeId) {
+        setDeletingVersionId(null);
+      }
     }
   };
 
@@ -1308,8 +1374,10 @@ export function RecipeDetailPage() {
                   versions={detail.versions}
                   viewedVersionId={activeVer.id}
                   currentVersionId={detail.current_version_id}
+                  deletingVersionId={deletingVersionId}
                   onSelectVersion={handleSelectVersion}
                   onActivateVersion={handleActivateVersion}
+                  onDeleteVersion={handleDeleteVersion}
                   onCompareVersions={(aId, bId) => {
                     const verA = detail.versions.find((v) => v.id === aId);
                     const verB = detail.versions.find((v) => v.id === bId);

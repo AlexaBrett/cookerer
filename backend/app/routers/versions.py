@@ -19,6 +19,7 @@ from app.schemas import (
     DraftVersionResponse,
     RecipeData,
     VersionCreate,
+    VersionDeleteOut,
     VersionDetailOut,
     VersionSummaryOut,
     ensure_item_ids,
@@ -190,6 +191,66 @@ def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_
     recipe.updated_at = utcnow()
     db.commit()
     return build_version_detail(version)
+
+
+@router.delete("/versions/{version_id}", response_model=VersionDeleteOut)
+def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
+    recipe = (
+        db.query(Recipe)
+        .options(selectinload(Recipe.versions))
+        .filter(Recipe.id == recipe_id)
+        .first()
+    )
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+
+    versions = sorted(recipe.versions, key=lambda v: v.version_number)
+    version_by_id = {v.id: v for v in versions}
+    target = version_by_id.get(version_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
+
+    if len(versions) <= 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete the only version of a recipe. Delete the recipe instead.",
+        )
+
+    remaining = [v for v in versions if v.id != target.id]
+    grandparent = version_by_id.get(target.parent_version_id) if target.parent_version_id else None
+    grandparent_data = RecipeData.model_validate(grandparent.data_json) if grandparent else None
+
+    # Re-parent any child versions and recompute their diffs before deleting target
+    # so SQLite's ON DELETE SET NULL cannot clobber the re-parented references.
+    for child in remaining:
+        if child.parent_version_id == target.id:
+            if grandparent is not None and grandparent_data is not None:
+                child.parent_version_id = grandparent.id
+                child_data = RecipeData.model_validate(child.data_json)
+                child.diff_from_parent_json = compute_recipe_diff(
+                    grandparent_data, child_data
+                ).model_dump()
+            else:
+                child.parent_version_id = None
+                child.diff_from_parent_json = None
+
+    remaining_ids = {v.id for v in remaining}
+    if recipe.current_version_id == target.id or recipe.current_version_id not in remaining_ids:
+        fallback = grandparent if grandparent is not None else remaining[-1]
+        fallback_data = RecipeData.model_validate(fallback.data_json)
+        recipe.current_version_id = fallback.id
+        recipe.title = fallback_data.title
+        recipe.description = fallback_data.description
+
+    recipe.updated_at = utcnow()
+    db.flush()
+    db.delete(target)
+    db.commit()
+
+    return VersionDeleteOut(
+        deleted_version_id=version_id,
+        current_version_id=recipe.current_version_id,
+    )
 
 
 @router.get("/compare", response_model=CompareVersionsOut)

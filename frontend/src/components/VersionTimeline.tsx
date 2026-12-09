@@ -1,24 +1,29 @@
-import { CheckCircle2, GitCompare, MessageSquareText } from 'lucide-react';
+import { CheckCircle2, GitCompare, MessageSquareText, Trash2 } from 'lucide-react';
 import type { VersionSummaryOut } from '../types/recipe';
 
 interface VersionTimelineProps {
   versions: VersionSummaryOut[];
   viewedVersionId: string;
   currentVersionId: string | null;
+  deletingVersionId?: string | null;
   onSelectVersion: (versionId: string) => void;
   onActivateVersion: (versionId: string) => void;
   onCompareVersions: (fromId: string, toId: string) => void;
+  onDeleteVersion?: (version: VersionSummaryOut) => void;
 }
 
 export function VersionTimeline({
   versions,
   viewedVersionId,
   currentVersionId,
+  deletingVersionId = null,
   onSelectVersion,
   onActivateVersion,
   onCompareVersions,
+  onDeleteVersion,
 }: VersionTimelineProps) {
   const newestFirst = [...versions].sort((a, b) => b.version_number - a.version_number);
+  const canDelete = versions.length > 1 && Boolean(onDeleteVersion);
 
   return (
     <div className="space-y-3">
@@ -131,6 +136,18 @@ export function VersionTimeline({
                     title="Compare with currently viewed version"
                   >
                     <GitCompare className="h-3 w-3" /> Diff
+                  </button>
+                )}
+                {canDelete && onDeleteVersion && (
+                  <button
+                    type="button"
+                    disabled={deletingVersionId !== null}
+                    onClick={() => onDeleteVersion(ver)}
+                    aria-label={`Delete v${ver.version_number}`}
+                    title={`Delete v${ver.version_number}`}
+                    className="inline-flex items-center rounded-lg border border-[#E5DDD2] bg-white p-1.5 text-[#6B6056] transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
