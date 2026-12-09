@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
 import app.db as db_module
-from app.config import get_effective_ollama_config, get_effective_whisper_config, settings
+from app.config import LLMConfig, get_effective_llm_config, get_effective_whisper_config, settings
 from app.models import Recipe
 from app.schemas import (
     IngestParseRequest,
@@ -18,7 +18,7 @@ from app.schemas import (
     RecipeData,
     ensure_item_ids,
 )
-from app.services import ollama_client, scraper, social_extractor, whisper_client
+from app.services import gemini_client, llm_client, scraper, social_extractor, whisper_client
 from app.services.context_builder import format_recipe_markdown
 
 router = APIRouter(tags=["ingest"])
@@ -38,17 +38,17 @@ class _PrepTasksEnvelope(BaseModel):
     prep_tasks: list[PrepTaskItem] = Field(default_factory=list)
 
 
-def _read_ingest_configs() -> tuple[str, str, str, str]:
+def _read_ingest_configs() -> tuple[LLMConfig, str, str]:
     db = db_module.SessionLocal()
     try:
-        ollama_url, ollama_model = get_effective_ollama_config(db)
+        llm_cfg = get_effective_llm_config(db)
         whisper_url, whisper_model = get_effective_whisper_config(db)
-        return ollama_url, ollama_model, whisper_url, whisper_model
+        return llm_cfg, whisper_url, whisper_model
     finally:
         db.close()
 
 
-def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[RecipeData, str, str, str]:
+def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[RecipeData, str, LLMConfig]:
     db = db_module.SessionLocal()
     try:
         recipe = (
@@ -73,8 +73,8 @@ def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[Recip
 
         data = RecipeData.model_validate(version.data_json)
         recipe_md = format_recipe_markdown(data, version.version_number, version.label)
-        base_url, model = get_effective_ollama_config(db)
-        return data, recipe_md, base_url, model
+        llm_cfg = get_effective_llm_config(db)
+        return data, recipe_md, llm_cfg
     finally:
         db.close()
 
@@ -92,23 +92,27 @@ async def parse_recipe(payload: IngestParseRequest):
     jsonld_node: dict | None = None
     social_method: str | None = None
 
-    base_url, model, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
+    llm_cfg, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
 
     if url and not raw_text:
         source_type = "url"
         source_url = url
         if social_extractor.is_social_video_url(url):
+            # When active provider is Gemini and Whisper isn't configured, let Gemini transcribe Reel audio natively
+            gemini_audio_key = llm_cfg.gemini_api_key if llm_cfg.provider == "gemini" else ""
             try:
                 social_res = await social_extractor.extract_social_recipe_text(
                     url,
                     whisper_base_url=whisper_base_url,
                     whisper_model=whisper_model,
+                    gemini_api_key=gemini_audio_key,
+                    gemini_model=llm_cfg.gemini_model,
                     transcribe_mode=payload.transcribe_mode,
                     cookies_path=settings.ytdlp_cookies_path,
                 )
                 raw_text = social_res.text
                 social_method = social_res.extraction_method
-            except whisper_client.WhisperError as exc:
+            except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -120,10 +124,10 @@ async def parse_recipe(payload: IngestParseRequest):
     elif url:
         source_url = url
 
+    provider_tag = llm_cfg.provider
     try:
-        parsed = await ollama_client.chat_structured(
-            base_url=base_url,
-            model=model,
+        parsed = await llm_client.chat_structured(
+            config=llm_cfg,
             messages=[
                 {"role": "system", "content": _PARSE_SYSTEM_PROMPT},
                 {"role": "user", "content": raw_text},
@@ -132,11 +136,11 @@ async def parse_recipe(payload: IngestParseRequest):
             temperature=0.1,
         )
         if social_method:
-            extraction_method = f"{social_method}+ollama"
+            extraction_method = f"{social_method}+{provider_tag}"
         elif jsonld_node:
-            extraction_method = "jsonld+ollama"
+            extraction_method = f"jsonld+{provider_tag}"
         else:
-            extraction_method = "ollama"
+            extraction_method = provider_tag
         return IngestParseResponse(
             source_type="url" if source_type == "url" else "paste",
             source_url=source_url,
@@ -144,7 +148,7 @@ async def parse_recipe(payload: IngestParseRequest):
             extraction_method=extraction_method,
             data=ensure_item_ids(parsed),
         )
-    except ollama_client.OllamaError as exc:
+    except llm_client.LLMError as exc:
         if jsonld_node is not None:
             try:
                 fallback = scraper.jsonld_to_recipe_data(jsonld_node)
@@ -158,7 +162,7 @@ async def parse_recipe(payload: IngestParseRequest):
             except Exception as fb_exc:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"Ollama unavailable and JSON-LD fallback failed: {fb_exc}",
+                    detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}",
                 ) from fb_exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -171,7 +175,7 @@ async def generate_mise_en_place(
     recipe_id: str,
     payload: MiseEnPlaceGenerateRequest,
 ):
-    data, recipe_md, base_url, model = await asyncio.to_thread(
+    data, recipe_md, llm_cfg = await asyncio.to_thread(
         _load_recipe_for_prep, recipe_id, payload.version_id
     )
 
@@ -183,9 +187,8 @@ async def generate_mise_en_place(
     )
 
     try:
-        envelope = await ollama_client.chat_structured(
-            base_url=base_url,
-            model=model,
+        envelope = await llm_client.chat_structured(
+            config=llm_cfg,
             messages=[
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": recipe_md},
@@ -193,7 +196,7 @@ async def generate_mise_en_place(
             response_model=_PrepTasksEnvelope,
             temperature=0.2,
         )
-    except ollama_client.OllamaError as exc:
+    except llm_client.LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     normalized = ensure_item_ids(data.model_copy(update={"prep_tasks": envelope.prep_tasks}))

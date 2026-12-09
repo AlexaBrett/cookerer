@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 import app.db as db_module
-from app.config import get_effective_ollama_config
+from app.config import get_effective_llm_config
 from app.db import get_db
 from app.models import ChatMessage, Note, Recipe, RecipeVersion, utcnow
 from app.routers.recipes import build_version_detail, build_version_summary
@@ -23,7 +23,7 @@ from app.schemas import (
     VersionSummaryOut,
     ensure_item_ids,
 )
-from app.services import ollama_client
+from app.services import llm_client
 from app.services.context_builder import build_recipe_system_prompt
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
@@ -83,8 +83,8 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
                 chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
 
         base_data = RecipeData.model_validate(base_ver.data_json)
-        base_url, model = get_effective_ollama_config(db)
-        return base_ver.id, base_ver.version_number, base_data, system_prompt, chat_snippet, base_url, model
+        llm_cfg = get_effective_llm_config(db)
+        return base_ver.id, base_ver.version_number, base_data, system_prompt, chat_snippet, llm_cfg
     finally:
         db.close()
 
@@ -237,15 +237,14 @@ async def draft_next_version(
     recipe_id: str,
     payload: DraftVersionRequest,
 ):
-    """Ask Ollama to propose v(N+1) incorporating cook notes, chat advice, and/or instructions."""
+    """Ask the active LLM (Ollama or Gemini) to propose v(N+1) from cook notes/chat/instructions."""
     (
         base_ver_id,
         base_ver_num,
         base_data,
         system_prompt,
         chat_snippet,
-        base_url,
-        model,
+        llm_cfg,
     ) = await asyncio.to_thread(_load_draft_context, recipe_id, payload)
 
     user_goal = payload.instruction.strip() or (
@@ -264,9 +263,8 @@ Instruction: {user_goal}{chat_snippet}
 """
 
     try:
-        envelope = await ollama_client.chat_structured(
-            base_url=base_url,
-            model=model,
+        envelope = await llm_client.chat_structured(
+            config=llm_cfg,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": draft_prompt},
@@ -274,7 +272,7 @@ Instruction: {user_goal}{chat_snippet}
             response_model=_DraftVersionEnvelope,
             temperature=0.2,
         )
-    except ollama_client.OllamaError as exc:
+    except llm_client.LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     proposed_data = ensure_item_ids(envelope.proposed_data)

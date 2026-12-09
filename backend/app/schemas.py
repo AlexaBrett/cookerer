@@ -504,8 +504,11 @@ class ChatRequest(BaseModel):
 
 
 class SettingsOut(BaseModel):
+    llm_provider: Literal["ollama", "gemini"] = "ollama"
     ollama_base_url: str
     ollama_model: str
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_api_key_set: bool = False
     whisper_base_url: str = ""
     whisper_model: str = ""
     cookies_file_present: bool = False
@@ -515,8 +518,11 @@ class SettingsOut(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    llm_provider: Literal["ollama", "gemini"] | None = None
     ollama_base_url: str | None = None
     ollama_model: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None
     whisper_base_url: str | None = None
     whisper_model: str | None = None
 
@@ -536,3 +542,7 @@ class SettingsUpdate(BaseModel):
         if not cleaned:
             return ""
         return _validate_http_url(cleaned)
+
+
+class GeminiTestRequest(BaseModel):
+    api_key: str | None = None

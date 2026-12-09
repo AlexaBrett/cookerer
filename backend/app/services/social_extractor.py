@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.services import whisper_client
+from app.services import gemini_client, whisper_client
 
 MAX_VIDEO_DURATION_SECONDS = 600  # 10 minutes max for recipe reels/shorts
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB cap
@@ -201,10 +201,13 @@ async def extract_social_recipe_text(
     *,
     whisper_base_url: str = "",
     whisper_model: str = "Systran/faster-whisper-small",
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-2.5-flash",
     transcribe_mode: Literal["auto", "always", "never"] = "auto",
     cookies_path: str | None = None,
     run_cmd: CommandRunner | None = None,
     whisper_transport: httpx.AsyncBaseTransport | None = None,
+    gemini_transport: httpx.AsyncBaseTransport | None = None,
 ) -> SocialExtractionResult:
     """Extract caption and (when needed) spoken audio transcript from a social recipe video."""
     cleaned_url = (url or "").strip()
@@ -212,10 +215,14 @@ async def extract_social_recipe_text(
         raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
 
     whisper_configured = bool((whisper_base_url or "").strip())
-    if transcribe_mode == "always" and not whisper_configured:
+    gemini_audio_configured = bool((gemini_api_key or "").strip())
+    audio_backend = (
+        "whisper" if whisper_configured else ("gemini" if gemini_audio_configured else "")
+    )
+    if transcribe_mode == "always" and not audio_backend:
         raise ValueError(
-            "Audio transcription was requested, but Whisper is not configured. "
-            "Add your Whisper server URL in Settings or switch Audio Transcription to Auto/Off."
+            "Audio transcription was requested, but neither Whisper nor Gemini is configured. "
+            "Configure Whisper or switch to Gemini in Settings, or set Audio Transcription to Auto/Off."
         )
 
     runner = run_cmd or _default_run_ytdlp
@@ -274,12 +281,12 @@ async def extract_social_recipe_text(
         should_transcribe = False
         if transcribe_mode == "always":
             should_transcribe = True
-        elif transcribe_mode == "auto" and whisper_configured and not caption_has_recipe:
+        elif transcribe_mode == "auto" and audio_backend and not caption_has_recipe:
             should_transcribe = True
 
         transcript = ""
         transcription_error: str | None = None
-        whisper_exc: whisper_client.WhisperError | None = None
+        upstream_audio_exc: Exception | None = None
 
         if should_transcribe:
             if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
@@ -291,7 +298,7 @@ async def extract_social_recipe_text(
                 if shutil.which("ffmpeg"):
                     format_args = [
                         "-f",
-                        "bestaudio/best",
+                        "bestaudio/best[filesize<=26214400]/best[filesize_approx<=26214400]/worst",
                         "-x",
                         "--audio-format",
                         "mp3",
@@ -320,7 +327,7 @@ async def extract_social_recipe_text(
                     )
                 elif audio_file.stat().st_size > MAX_AUDIO_BYTES:
                     transcription_error = "Downloaded audio exceeds the 25 MB limit."
-                else:
+                elif audio_backend == "whisper":
                     try:
                         transcript = await whisper_client.transcribe_audio(
                             base_url=whisper_base_url,
@@ -329,21 +336,31 @@ async def extract_social_recipe_text(
                             transport=whisper_transport,
                         )
                     except whisper_client.WhisperError as exc:
-                        whisper_exc = exc
+                        upstream_audio_exc = exc
+                        transcription_error = str(exc)
+                else:
+                    try:
+                        transcript = await gemini_client.transcribe_audio(
+                            api_key=gemini_api_key,
+                            model=gemini_model,
+                            audio_path=audio_file,
+                            transport=gemini_transport,
+                        )
+                    except gemini_client.GeminiError as exc:
+                        upstream_audio_exc = exc
                         transcription_error = str(exc)
 
             if transcription_error:
-                if transcribe_mode == "always" or not caption_has_recipe:
-                    if whisper_exc is not None:
-                        raise whisper_exc
-                    raise ValueError(transcription_error)
+                if upstream_audio_exc is not None:
+                    raise upstream_audio_exc
+                raise ValueError(transcription_error)
 
     stripped_caption = re.sub(r"\s+", " ", re.sub(r"#\S+", " ", caption)).strip()
     if len(stripped_caption) < 40 and not transcript:
-        if not whisper_configured:
+        if not audio_backend:
             raise ValueError(
                 "This Reel's caption doesn't contain enough recipe text. "
-                "Configure a Whisper server in Settings to transcribe spoken audio automatically, "
+                "Configure a Whisper server or switch to Google Gemini in Settings to transcribe spoken audio automatically, "
                 "or paste the recipe text manually."
             )
         raise ValueError(
@@ -363,10 +380,11 @@ async def extract_social_recipe_text(
 
     combined = "\n".join(parts).strip()
 
+    audio_tag = "whisper" if audio_backend == "whisper" else "gemini_audio"
     if caption and transcript:
-        method = "social_caption+whisper"
+        method = f"social_caption+{audio_tag}"
     elif transcript:
-        method = "social_whisper"
+        method = f"social_{audio_tag}"
     else:
         method = "social_caption"
 
@@ -377,5 +395,5 @@ async def extract_social_recipe_text(
         transcript=transcript,
         title=title,
         uploader=uploader,
-        used_whisper=bool(transcript),
+        used_whisper=(audio_backend == "whisper" and bool(transcript)),
     )
