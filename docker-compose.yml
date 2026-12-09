@@ -1,7 +1,8 @@
 services:
   cookerer:
-    build: .
-    image: cookerer:latest
+    # Uncomment `build: .` only if building locally from a cloned repo instead of pulling GHCR
+    # build: .
+    image: ghcr.io/alexabrett/cookerer:latest
     container_name: cookerer
     restart: unless-stopped
     ports:
