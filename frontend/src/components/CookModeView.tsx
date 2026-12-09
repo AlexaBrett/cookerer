@@ -889,7 +889,7 @@ export function CookModeView({
                                   <span className="flex flex-wrap gap-1">
                                     {bowls.map((b) => (
                                       <span
-                                        key={b.name}
+                                        key={b.key}
                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${b.theme.pill}`}
                                       >
                                         <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />
@@ -948,7 +948,7 @@ export function CookModeView({
                         </span>
                         {bowls.map((b) => (
                           <span
-                            key={b.name}
+                            key={b.key}
                             className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${b.theme.pill}`}
                           >
                             <span className={`h-1.5 w-1.5 rounded-full ${b.theme.dot}`} />

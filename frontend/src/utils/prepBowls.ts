@@ -49,7 +49,7 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
     headerText: 'text-amber-900',
     pill: 'border-amber-300/70 bg-amber-50 text-amber-900',
     checkBorder: 'border-amber-400',
-    checkFill: 'border-amber-600 bg-amber-600',
+    checkFill: 'border-amber-700 bg-amber-700',
   },
   sage: {
     id: 'sage',
@@ -73,7 +73,7 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
     headerText: 'text-teal-900',
     pill: 'border-teal-300/70 bg-teal-50 text-teal-900',
     checkBorder: 'border-teal-400',
-    checkFill: 'border-teal-600 bg-teal-600',
+    checkFill: 'border-teal-700 bg-teal-700',
   },
   sky: {
     id: 'sky',
@@ -85,7 +85,7 @@ export const BOWL_THEMES: Record<ActiveBowlColor, BowlColorTheme> = {
     headerText: 'text-sky-900',
     pill: 'border-sky-300/70 bg-sky-50 text-sky-900',
     checkBorder: 'border-sky-400',
-    checkFill: 'border-sky-600 bg-sky-600',
+    checkFill: 'border-sky-700 bg-sky-700',
   },
   indigo: {
     id: 'indigo',
@@ -145,6 +145,7 @@ export interface PrepBowlGroup {
 }
 
 export interface IngredientBowlBadge {
+  key: string;
   name: string;
   bowlNumber: number | null;
   color: ActiveBowlColor;
@@ -241,12 +242,13 @@ export function groupPrepTasksByBowl(tasks: PrepTaskItem[]): {
   const ingredientBowls = new Map<string, IngredientBowlBadge[]>();
   if (hasBowls) {
     for (const grp of groups) {
-      if (!grp.name) continue;
+      if (!grp.name || grp.bowlNumber === null) continue;
       for (const task of grp.tasks) {
         for (const ingId of task.ingredient_ids) {
           const list = ingredientBowls.get(ingId) ?? [];
-          if (!list.some((b) => b.name.toLowerCase() === grp.name.toLowerCase())) {
+          if (!list.some((b) => b.key === grp.key)) {
             list.push({
+              key: grp.key,
               name: grp.name,
               bowlNumber: grp.bowlNumber,
               color: grp.color,
@@ -300,6 +302,7 @@ export function buildPrepAsYouGoPlan(
       for (const t of grp.tasks) {
         if (t.bowl?.trim()) {
           bowlBadgeByTaskId.set(t.id, {
+            key: grp.key,
             name: grp.name,
             bowlNumber: grp.bowlNumber,
             color: grp.color,
