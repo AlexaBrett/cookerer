@@ -36,7 +36,7 @@ export function useMiseEnPlacePreference(): [boolean, (enabled: boolean) => void
       }
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
+      if (e.key === STORAGE_KEY || e.key === null) {
         setEnabledState(readMiseEnPlacePreference());
       }
     };

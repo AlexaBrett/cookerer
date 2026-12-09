@@ -598,6 +598,7 @@ export function CookModeView({
           >
             <span>Mise en Place</span>
             <span
+              aria-hidden="true"
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
                 miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
               }`}
@@ -623,7 +624,7 @@ export function CookModeView({
 
       {/* Main Content */}
       <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-        {stage === 'prep' ? (
+        {miseEnPlaceEnabled && stage === 'prep' ? (
           <div className="mx-auto max-w-4xl space-y-6">
             {/* Progress Banner */}
             <div className="rounded-2xl border border-[#3D6B56]/25 bg-[#EFF5F2] p-5">
@@ -1006,6 +1007,7 @@ export function CookModeView({
                     {prepAsYouGoPlan.upfrontTasks.length > 0 && (
                       <button
                         type="button"
+                        aria-expanded={!upfrontCollapsed}
                         onClick={() => setUpfrontCollapsed((v) => !v)}
                         className="rounded-lg px-2 py-1 text-xs font-medium text-[#2E5443] hover:bg-white/70"
                       >

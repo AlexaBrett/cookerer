@@ -805,6 +805,7 @@ export function SettingsPage() {
           <button
             type="button"
             role="switch"
+            aria-label="Mise en Place First"
             aria-checked={miseEnPlaceEnabled}
             onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
             className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
@@ -815,6 +816,7 @@ export function SettingsPage() {
           >
             <span>{miseEnPlaceEnabled ? 'Mise en Place First' : 'Prep as You Go'}</span>
             <span
+              aria-hidden="true"
               className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
                 miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8553D]'
               }`}

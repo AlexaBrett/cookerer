@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from datetime import datetime
@@ -100,7 +101,7 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
     "in_step": "during_step",
 }
 
-_STEP_NUM_REF_RE = re.compile(r"^(?:step[_\s-]?)?(\d+)$", re.IGNORECASE)
+_STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
 DEFAULT_PREP_TASK_MINUTES = 3
 
 
@@ -151,6 +152,8 @@ class PrepTaskItem(BaseModel):
         if v is None or isinstance(v, (bool, list, dict)):
             return None
         if isinstance(v, (int, float)):
+            if not math.isfinite(v):
+                return None
             rounded = int(round(v))
             return min(240, rounded) if rounded >= 1 else None
         if isinstance(v, str):
@@ -169,7 +172,7 @@ class PrepTaskItem(BaseModel):
     def _coerce_jit_placement(cls, v: Any) -> PrepJitPlacement:
         if v is None or isinstance(v, (bool, list, dict)):
             return ""
-        cleaned = str(v).strip().lower().replace("-", "_").replace(" ", "_")
+        cleaned = re.sub(r"[\s-]+", "_", str(v).strip().lower())
         return _JIT_PLACEMENT_ALIASES.get(cleaned, "")
 
     @field_validator("jit_step_id", mode="before")

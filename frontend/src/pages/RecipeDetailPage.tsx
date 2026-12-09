@@ -180,6 +180,9 @@ export function RecipeDetailPage() {
     [location.pathname, location.search, location.hash]
   );
 
+  const getRouterHistoryIdx = () =>
+    typeof window.history.state?.idx === 'number' ? window.history.state.idx : 0;
+
   const pendingCookNavKeyRef = useRef<string | null>(null);
   useEffect(() => {
     pendingCookNavKeyRef.current = null;
@@ -234,7 +237,7 @@ export function RecipeDetailPage() {
       }
       // Returning to Mise en Place from Cook: pop the pushed cook entry when present
       // so pressing Back from Mise en Place goes cleanly to the recipe.
-      if (cookHistory.pushedFromPrep) {
+      if (cookHistory.pushedFromPrep && getRouterHistoryIdx() >= 1) {
         navigate(-1);
       } else {
         navigate(buildModeUrl('prep'), {
@@ -254,12 +257,43 @@ export function RecipeDetailPage() {
     pendingCookNavKeyRef.current = location.key;
     prepAbortRef.current?.abort();
     setGeneratingPrep(false);
-    if (cookHistory.cookOrigin === 'recipe' && cookHistory.cookDepth && cookHistory.cookDepth > 0) {
-      navigate(-cookHistory.cookDepth);
+    const depth = cookHistory.cookDepth ?? 0;
+    if (cookHistory.cookOrigin === 'recipe' && depth > 0 && getRouterHistoryIdx() >= depth) {
+      navigate(-depth);
     } else {
       navigate(buildModeUrl(null), { replace: true });
     }
   }, [cookHistory, location.key, navigate, buildModeUrl]);
+
+  // Reconcile if URL lands on ?mode=prep while Mise en Place is Off (e.g., mid-cook toggle +
+  // browser Back, direct ?mode=prep URL, or cross-tab Settings toggle).
+  const prevCookStageRef = useRef<CookStage | null>(cookStage);
+  useEffect(() => {
+    const prevStage = prevCookStageRef.current;
+    prevCookStageRef.current = cookStage;
+
+    if (cookStage === 'prep' && !miseEnPlaceEnabled) {
+      if (pendingCookNavKeyRef.current === location.key) return;
+      pendingCookNavKeyRef.current = location.key;
+      if (prevStage === 'cook') {
+        const depth = cookHistory.cookDepth ?? 0;
+        if (cookHistory.cookOrigin === 'recipe' && depth > 0 && getRouterHistoryIdx() >= depth) {
+          navigate(-depth);
+        } else {
+          navigate(buildModeUrl(null), { replace: true });
+        }
+      } else {
+        navigate(buildModeUrl('cook'), {
+          replace: true,
+          state: {
+            cookOrigin: cookHistory.cookOrigin ?? 'direct',
+            cookDepth: cookHistory.cookDepth ?? 0,
+            pushedFromPrep: false,
+          } satisfies CookHistoryState,
+        });
+      }
+    }
+  }, [cookStage, miseEnPlaceEnabled, cookHistory, location.key, navigate, buildModeUrl]);
 
   // Also abort any in-flight prep generation when Cook Mode closes via browser Back
   const prevCookModeOpenRef = useRef(cookModeOpen);
@@ -1059,6 +1093,7 @@ export function RecipeDetailPage() {
                 <button
                   type="button"
                   role="switch"
+                  aria-label="Mise en Place mode"
                   aria-checked={miseEnPlaceEnabled}
                   onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
                   title={
@@ -1074,6 +1109,7 @@ export function RecipeDetailPage() {
                 >
                   <span>{miseEnPlaceEnabled ? 'Mise en Place: On' : 'Prep as you go'}</span>
                   <span
+                    aria-hidden="true"
                     className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
                       miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
                     }`}
