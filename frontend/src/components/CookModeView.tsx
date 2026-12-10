@@ -106,8 +106,12 @@ export function CookModeView({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioUnlockedRef = useRef(false);
   const activeBeepGainRef = useRef<GainNode | null>(null);
+  const beepSeqRef = useRef(0);
 
-  const stopActiveBeep = () => {
+  const stopActiveBeep = (cancelAlarm = true) => {
+    if (cancelAlarm) {
+      beepSeqRef.current += 1;
+    }
     const gain = activeBeepGainRef.current;
     const ctx = audioCtxRef.current;
     if (gain && ctx && ctx.state !== 'closed') {
@@ -120,12 +124,14 @@ export function CookModeView({
       }
     }
     activeBeepGainRef.current = null;
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(0);
+    if (cancelAlarm) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(0);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   };
 
@@ -140,7 +146,8 @@ export function CookModeView({
         audioUnlockedRef.current = false;
       }
       const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
+      // Handle both 'suspended' and iOS Safari's 'interrupted' state
+      if ((ctx.state as string) !== 'running') {
         ctx.resume().catch(() => {});
       }
       // Play a 1-sample silent buffer during the user gesture to reliably unlock iOS/Safari audio
@@ -158,6 +165,7 @@ export function CookModeView({
   };
 
   const playTimerBeepPattern = async () => {
+    const seq = ++beepSeqRef.current;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([180, 80, 180, 80, 180]);
@@ -169,13 +177,16 @@ export function CookModeView({
       ensureAudioUnlocked();
       const ctx = audioCtxRef.current;
       if (!ctx || ctx.state === 'closed') return;
-      if (ctx.state === 'suspended') {
+      if ((ctx.state as string) !== 'running') {
         await ctx.resume();
       }
-      if (ctx.state !== 'running') return;
+      // Abort if silenced/unmounted or superseded while awaiting resume()
+      if (beepSeqRef.current !== seq || audioCtxRef.current !== ctx || ctx.state !== 'running') {
+        return;
+      }
 
       // Crisp 4-pulse kitchen timer beep pattern (C6 + soft C7 harmonic)
-      stopActiveBeep();
+      stopActiveBeep(false);
       const masterGain = ctx.createGain();
       masterGain.gain.setValueAtTime(1, ctx.currentTime);
       masterGain.connect(ctx.destination);
