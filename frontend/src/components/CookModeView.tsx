@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BellOff,
   BellRing,
+  Bot,
   Check,
   Clock,
   Flame,
@@ -17,13 +18,21 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import type {
+  ChatContextSummary,
+  ChatMessageOut,
+  IngredientItem,
+  PrepTaskItem,
+  RecipeData,
+  StepItem,
+} from '../types/recipe';
 import {
   buildPrepAsYouGoPlan,
   formatPrepMinutes,
   groupPrepTasksByBowl,
   isAdvancePrepTask,
 } from '../utils/prepBowls';
+import { ChatPanel } from './ChatPanel';
 import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
@@ -32,6 +41,16 @@ export interface GeneratedMiseEnPlacePayload {
   prep_tasks: PrepTaskItem[];
   steps?: StepItem[] | null;
   cookbook_steps?: StepItem[] | null;
+}
+
+export interface CookModeChatProps {
+  messages: ChatMessageOut[];
+  contextSummary: ChatContextSummary | null;
+  streamingText: string;
+  isStreaming: boolean;
+  error: string | null;
+  onSend: (message: string) => Promise<void>;
+  onClear: () => Promise<void>;
 }
 
 interface CookModeViewProps {
@@ -45,6 +64,7 @@ interface CookModeViewProps {
   generatingPrep?: boolean;
   onGenerateMiseEnPlace?: () => Promise<GeneratedMiseEnPlacePayload | null>;
   onSaveMiseEnPlace?: (payload: GeneratedMiseEnPlacePayload) => Promise<void>;
+  chat?: CookModeChatProps;
   onClose: () => void;
 }
 
@@ -79,6 +99,7 @@ export function CookModeView({
   generatingPrep = false,
   onGenerateMiseEnPlace,
   onSaveMiseEnPlace,
+  chat,
   onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
@@ -94,6 +115,9 @@ export function CookModeView({
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
+  const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const showChatDrawerRef = useRef(false);
+  showChatDrawerRef.current = showChatDrawer;
   const [upfrontCollapsed, setUpfrontCollapsed] = useState(false);
 
   // Screen Wake Lock
@@ -326,6 +350,10 @@ export function CookModeView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (e.repeat) return;
+        if (showChatDrawerRef.current) {
+          setShowChatDrawer(false);
+          return;
+        }
         if (
           hasRunningTimerRef.current &&
           !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
@@ -802,8 +830,30 @@ export function CookModeView({
           </span>
         )}
 
-        {/* Right Controls: Mise en Place Toggle + Exit */}
+        {/* Right Controls: Chef Chat + Mise en Place Toggle + Exit */}
         <div className="flex items-center gap-2">
+          {chat && (
+            <button
+              type="button"
+              aria-expanded={showChatDrawer}
+              aria-label={showChatDrawer ? 'Close Chef Chat' : 'Open Chef Chat'}
+              onClick={() => setShowChatDrawer((v) => !v)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                showChatDrawer
+                  ? 'border-[#C8553D] bg-[#FDF1EE] text-[#C8553D]'
+                  : 'border-[#E5DDD2] bg-white text-[#1F1B18] hover:bg-[#F2ECE3]'
+              }`}
+            >
+              <Bot className={`h-4 w-4 ${chat.isStreaming ? 'animate-pulse text-[#C8553D]' : ''}`} />
+              <span className="hidden sm:inline">Chef Chat</span>
+              {chat.messages.length > 0 && (
+                <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#1F1B18]">
+                  {chat.messages.length}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             role="switch"
@@ -848,8 +898,9 @@ export function CookModeView({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      {/* Main Content + Optional Slide-Over Chef Chat Drawer */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {miseEnPlaceEnabled && stage === 'prep' ? (
           <div className="mx-auto max-w-4xl space-y-6">
             {/* Progress Banner */}
@@ -1568,7 +1619,49 @@ export function CookModeView({
             </ol>
           </div>
         )}
-      </main>
+        </main>
+
+        {chat && showChatDrawer && (
+          <div className="absolute inset-0 z-20 flex justify-end">
+            <div
+              aria-hidden="true"
+              onClick={() => setShowChatDrawer(false)}
+              className="flex-1 bg-[#1F1B18]/25 backdrop-blur-[1px]"
+            />
+            <aside
+              aria-label="Chef Chat"
+              className="flex h-full w-full max-w-md flex-col border-l border-[#E5DDD2] bg-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[#E5DDD2] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Bot className="h-4 w-4 text-[#C8553D]" />
+                  <h3 className="font-display text-base font-semibold text-[#1F1B18]">Chef Chat</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowChatDrawer(false)}
+                  aria-label="Close Chef Chat"
+                  className="rounded-lg p-1.5 text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 p-4">
+                <ChatPanel
+                  messages={chat.messages}
+                  contextSummary={chat.contextSummary}
+                  streamingText={chat.streamingText}
+                  isStreaming={chat.isStreaming}
+                  error={chat.error}
+                  onSend={chat.onSend}
+                  onClear={chat.onClear}
+                  fillHeight
+                />
+              </div>
+            </aside>
+          </div>
+        )}
+      </div>
     </div>,
     document.body
   );
