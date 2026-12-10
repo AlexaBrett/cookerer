@@ -118,6 +118,9 @@ export function CookModeView({
   const [showChatDrawer, setShowChatDrawer] = useState(false);
   const showChatDrawerRef = useRef(false);
   showChatDrawerRef.current = showChatDrawer;
+  const prevShowChatDrawerRef = useRef(false);
+  const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const chatDrawerRef = useRef<HTMLElement | null>(null);
   const [upfrontCollapsed, setUpfrontCollapsed] = useState(false);
 
   // Screen Wake Lock
@@ -404,6 +407,19 @@ export function CookModeView({
       dialogRef.current.focus();
     }
   }, [stage]);
+
+  // Manage focus when opening/closing the Chef Chat drawer
+  useEffect(() => {
+    const wasOpen = prevShowChatDrawerRef.current;
+    prevShowChatDrawerRef.current = showChatDrawer;
+    if (!wasOpen && showChatDrawer) {
+      chatDrawerRef.current?.focus();
+    } else if (wasOpen && !showChatDrawer) {
+      if (!dialogRef.current?.contains(document.activeElement)) {
+        chatToggleBtnRef.current?.focus();
+      }
+    }
+  }, [showChatDrawer]);
 
   // Acquire & re-acquire Screen Wake Lock safely (effect-scoped in-flight guard for StrictMode)
   useEffect(() => {
@@ -834,6 +850,7 @@ export function CookModeView({
         <div className="flex items-center gap-2">
           {chat && (
             <button
+              ref={chatToggleBtnRef}
               type="button"
               aria-expanded={showChatDrawer}
               aria-label={showChatDrawer ? 'Close Chef Chat' : 'Open Chef Chat'}
@@ -900,7 +917,11 @@ export function CookModeView({
 
       {/* Main Content + Optional Slide-Over Chef Chat Drawer */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <main
+          ref={mainRef}
+          inert={Boolean(chat && showChatDrawer)}
+          className="flex-1 overflow-y-auto px-4 py-6 sm:px-8"
+        >
         {miseEnPlaceEnabled && stage === 'prep' ? (
           <div className="mx-auto max-w-4xl space-y-6">
             {/* Progress Banner */}
@@ -1629,8 +1650,10 @@ export function CookModeView({
               className="flex-1 bg-[#1F1B18]/25 backdrop-blur-[1px]"
             />
             <aside
+              ref={chatDrawerRef}
+              tabIndex={-1}
               aria-label="Chef Chat"
-              className="flex h-full w-full max-w-md flex-col border-l border-[#E5DDD2] bg-white shadow-2xl"
+              className="flex h-full w-full max-w-md flex-col border-l border-[#E5DDD2] bg-white shadow-2xl outline-none"
             >
               <div className="flex items-center justify-between border-b border-[#E5DDD2] px-4 py-3">
                 <div className="flex items-center gap-2">
@@ -1646,7 +1669,7 @@ export function CookModeView({
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="min-h-0 flex-1 p-4">
+              <div className="flex min-h-0 flex-1 flex-col p-4">
                 <ChatPanel
                   messages={chat.messages}
                   contextSummary={chat.contextSummary}
