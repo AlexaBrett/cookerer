@@ -938,8 +938,8 @@ export function RecipeDetailPage() {
   );
 
   return (
-    <div className="space-y-6">
-      {/* Full-screen Cook & Mise en Place Mode */}
+    <>
+      {/* Full-screen Prepare & Cook Mode (rendered outside space-y-6 so margin never shrinks it) */}
       {cookStage && (
         <CookModeView
           recipeTitle={data.title}
@@ -956,7 +956,8 @@ export function RecipeDetailPage() {
         />
       )}
 
-      {/* Top Navigation & Actions */}
+      <div className="space-y-6">
+        {/* Top Navigation & Actions */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1.5">
           <Link
@@ -1782,5 +1783,6 @@ export function RecipeDetailPage() {
         </aside>
       </div>
     </div>
+    </>
   );
 }

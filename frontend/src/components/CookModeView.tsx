@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -517,14 +518,14 @@ export function CookModeView({
     }
   };
 
-  return (
+  return createPortal(
     <div
       ref={dialogRef}
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Prepare and Cook mode for ${recipeTitle}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#FAF7F2] outline-none"
+      className="fixed inset-0 z-50 m-0 flex flex-col bg-[#FAF7F2] outline-none"
     >
       {/* Live region for screen-reader timer completion */}
       <div className="sr-only" role="status" aria-live="polite">
@@ -1375,6 +1376,7 @@ export function CookModeView({
           </div>
         )}
       </main>
-    </div>
+    </div>,
+    document.body
   );
 }
