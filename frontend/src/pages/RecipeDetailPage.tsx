@@ -952,6 +952,15 @@ export function RecipeDetailPage() {
           generatingPrep={generatingPrep}
           onGenerateMiseEnPlace={handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={handleSaveMiseEnPlaceTasks}
+          chat={{
+            messages: chatMessages,
+            contextSummary,
+            streamingText,
+            isStreaming,
+            error: chatError,
+            onSend: handleSendChat,
+            onClear: handleClearChat,
+          }}
           onClose={handleCloseCookMode}
         />
       )}
