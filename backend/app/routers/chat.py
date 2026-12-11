@@ -11,9 +11,10 @@ import app.db as db_module
 from app.config import get_effective_llm_config
 from app.db import get_db
 from app.models import ChatMessage, Recipe
-from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest
+from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, ensure_item_ids
 from app.services import llm_client
-from app.services.context_builder import build_recipe_system_prompt
+from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown
+from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
 router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
 
@@ -61,6 +62,33 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
         recipe, active_ver, system_prompt, summary = _load_recipe_context(
             db, recipe_id, version_id=payload.version_id
         )
+        if payload.draft_data is not None:
+            base_data = RecipeData.model_validate(active_ver.data_json)
+            clean_draft = ensure_item_ids(payload.draft_data)
+            draft_diff = compute_recipe_diff(base_data, clean_draft)
+            if draft_diff.has_changes:
+                diff_txt = format_diff_for_llm(
+                    draft_diff,
+                    from_label=f"v{active_ver.version_number}",
+                    to_label="Working Draft",
+                )
+                draft_md = format_recipe_markdown(
+                    clean_draft, active_ver.version_number, "Working Draft"
+                )
+                system_prompt += (
+                    "\n\n## Unsaved Working Draft (User is updating this recipe right now)\n"
+                    "The user is editing an unsaved draft of the next version in the Update Recipe editor.\n"
+                    f"{diff_txt}\n\n"
+                    "Current working draft contents:\n"
+                    f"{draft_md}\n"
+                    "When answering, account for these unsaved draft edits (not just the saved base version)."
+                )
+            else:
+                system_prompt += (
+                    f"\n\n## Update Mode\n"
+                    f"The user is currently on the Update Recipe page preparing a new version from "
+                    f"v{active_ver.version_number} (no unsaved edits yet)."
+                )
         llm_cfg = get_effective_llm_config(db)
         active_model = llm_cfg.active_model
 

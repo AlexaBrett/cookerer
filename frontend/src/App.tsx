@@ -5,6 +5,7 @@ import { api } from './api/client';
 import { CookbookPage } from './pages/CookbookPage';
 import { ImportRecipePage } from './pages/ImportRecipePage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
+import { RecipeUpdatePage } from './pages/RecipeUpdatePage';
 import { SettingsPage } from './pages/SettingsPage';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
@@ -238,6 +239,7 @@ export default function App() {
           <Route path="/" element={<CookbookPage />} />
           <Route path="/import" element={<ImportRecipePage />} />
           <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+          <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>

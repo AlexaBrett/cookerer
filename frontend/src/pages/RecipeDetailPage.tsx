@@ -26,14 +26,12 @@ import {
 } from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
-import { RecipeEditor } from '../components/RecipeEditor';
 import { StepTextWithBowls } from '../components/StepTextWithBowls';
 import { VersionTimeline } from '../components/VersionTimeline';
 import type {
   ChatContextSummary,
   ChatMessageOut,
   CompareVersionsOut,
-  DraftVersionResponse,
   IngredientItem,
   RecipeData,
   RecipeDetailOut,
@@ -103,16 +101,10 @@ export function RecipeDetailPage() {
   const cookModeOpen = cookStage !== null;
   const cookHistory = useMemo(() => getCookHistoryState(location.state), [location.state]);
 
-  // Version editing & AI drafting state
-  const [editingNewVersion, setEditingNewVersion] = useState(false);
-  const [editorSession, setEditorSession] = useState(0);
-  const [savingVersion, setSavingVersion] = useState(false);
+  // Version management & prep generation state
   const [deletingVersionId, setDeletingVersionId] = useState<string | null>(null);
-  const [aiDraft, setAiDraft] = useState<DraftVersionResponse | null>(null);
-  const [draftingAi, setDraftingAi] = useState(false);
   const [generatingPrep, setGeneratingPrep] = useState(false);
   const [syncingModes, setSyncingModes] = useState(false);
-  const editorContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Arbitrary Version Comparison Panel
   const [compareOpen, setCompareOpen] = useState(false);
@@ -135,13 +127,14 @@ export function RecipeDetailPage() {
   const chatLoadSeqRef = useRef(0);
   const compareSeqRef = useRef(0);
   const chatAbortRef = useRef<AbortController | null>(null);
-  const draftAbortRef = useRef<AbortController | null>(null);
   const prepAbortRef = useRef<AbortController | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const viewedVersionIdRef = useRef(viewedVersionId);
   viewedVersionIdRef.current = viewedVersionId;
+  const locationStateRef = useRef(location.state);
+  locationStateRef.current = location.state;
 
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
@@ -323,24 +316,27 @@ export function RecipeDetailPage() {
   // Reset transient state & abort any in-flight requests when switching recipes or unmounting
   useEffect(() => {
     chatAbortRef.current?.abort();
-    draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
     compareSeqRef.current += 1;
+    const rawState =
+      locationStateRef.current && typeof locationStateRef.current === 'object'
+        ? (locationStateRef.current as Record<string, unknown>)
+        : null;
+    const incomingVersionId =
+      typeof rawState?.versionId === 'string' && rawState.versionId ? rawState.versionId : undefined;
+    const incomingShowDiff = rawState?.showDiff === true;
+
     setDetail(null);
     setViewedVersionId(undefined);
     setError(null);
-    setEditingNewVersion(false);
-    setSavingVersion(false);
     setDeletingVersionId(null);
-    setAiDraft(null);
-    setDraftingAi(false);
     setGeneratingPrep(false);
     setSyncingModes(false);
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
-    setShowInlineDiff(false);
+    setShowInlineDiff(incomingShowDiff);
     setShowRawSource(false);
     setChatMessages([]);
     setContextSummary(null);
@@ -348,35 +344,54 @@ export function RecipeDetailPage() {
     setIsStreaming(false);
     setStreamingText('');
     setLoading(true);
-    loadRecipe();
-    loadChat();
+    loadRecipe(incomingVersionId);
+    loadChat(incomingVersionId);
 
     return () => {
       chatAbortRef.current?.abort();
-      draftAbortRef.current?.abort();
       prepAbortRef.current?.abort();
       syncAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
 
-  const scrollEditorIntoView = () => {
-    window.requestAnimationFrame(() => {
-      editorContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Clear one-shot versionId/showDiff navigation state from history so refresh never re-loads a deleted version
+  useEffect(() => {
+    const rawState =
+      location.state && typeof location.state === 'object'
+        ? (location.state as Record<string, unknown>)
+        : null;
+    if (!rawState || (!('versionId' in rawState) && !('showDiff' in rawState))) {
+      return;
+    }
+    const { versionId: _v, showDiff: _d, ...rest } = rawState;
+    const nextState = Object.keys(rest).length > 0 ? rest : null;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: nextState,
     });
-  };
+  }, [location.state, location.pathname, location.search, location.hash, navigate]);
+
+  const openUpdatePage = useCallback(
+    (draftSource?: 'chat' | 'notes') => {
+      if (!id) return;
+      const params = new URLSearchParams();
+      const baseId = viewedVersionIdRef.current;
+      if (baseId) params.set('base', baseId);
+      if (draftSource) params.set('draft', draftSource);
+      const qs = params.toString();
+      navigate(`/recipes/${encodeURIComponent(id)}/update${qs ? `?${qs}` : ''}`);
+    },
+    [id, navigate]
+  );
 
   const handleSelectVersion = async (versionId: string) => {
     chatAbortRef.current?.abort();
-    draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
-    setDraftingAi(false);
     setGeneratingPrep(false);
     setSyncingModes(false);
-    setEditingNewVersion(false);
-    setAiDraft(null);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
   };
 
@@ -384,16 +399,12 @@ export function RecipeDetailPage() {
     if (!id) return;
     const targetRecipeId = id;
     chatAbortRef.current?.abort();
-    draftAbortRef.current?.abort();
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
-    setDraftingAi(false);
     setGeneratingPrep(false);
     setSyncingModes(false);
-    setEditingNewVersion(false);
-    setAiDraft(null);
     try {
       await api.activateVersion(targetRecipeId, versionId);
       if (activeRecipeIdRef.current !== targetRecipeId) return;
@@ -432,20 +443,13 @@ export function RecipeDetailPage() {
       const deletingViewed = viewedVersionIdRef.current === ver.id;
       if (deletingViewed) {
         chatAbortRef.current?.abort();
-        draftAbortRef.current?.abort();
         prepAbortRef.current?.abort();
         syncAbortRef.current?.abort();
         setIsStreaming(false);
         setStreamingText('');
-        setDraftingAi(false);
         setGeneratingPrep(false);
         setSyncingModes(false);
-        setEditingNewVersion(false);
-        setAiDraft(null);
         setShowInlineDiff(false);
-      } else if (aiDraft?.base_version_id === ver.id) {
-        setAiDraft(null);
-        setEditingNewVersion(false);
       }
 
       const nextVersionId = deletingViewed
@@ -465,81 +469,6 @@ export function RecipeDetailPage() {
     } finally {
       if (activeRecipeIdRef.current === targetRecipeId) {
         setDeletingVersionId(null);
-      }
-    }
-  };
-
-  const handleSaveNewVersion = async ({
-    data,
-    label,
-    changeSummary,
-  }: {
-    data: RecipeData;
-    label: string;
-    changeSummary: string;
-  }) => {
-    if (!id || !detail) return;
-    const targetRecipeId = id;
-    setSavingVersion(true);
-    try {
-      const created = await api.createVersion(targetRecipeId, {
-        parent_version_id: aiDraft?.base_version_id ?? detail.active_version.id,
-        label,
-        change_summary: changeSummary,
-        data,
-        set_as_current: true,
-      });
-      if (activeRecipeIdRef.current !== targetRecipeId) return;
-      chatAbortRef.current?.abort();
-      setIsStreaming(false);
-      setStreamingText('');
-      setEditingNewVersion(false);
-      setAiDraft(null);
-      setShowInlineDiff(true);
-      await Promise.all([loadRecipe(created.id), loadChat(created.id)]);
-    } finally {
-      if (activeRecipeIdRef.current === targetRecipeId) {
-        setSavingVersion(false);
-      }
-    }
-  };
-
-  const handleDraftWithAi = async (source: 'notes' | 'chat') => {
-    if (!id || !detail) return;
-    draftAbortRef.current?.abort();
-    const controller = new AbortController();
-    draftAbortRef.current = controller;
-
-    setDraftingAi(true);
-    setError(null);
-    try {
-      const instruction =
-        source === 'notes'
-          ? 'Incorporate the cook notes into an improved next version of this recipe.'
-          : 'Incorporate our recent chat discussion and cook notes into an improved next version of this recipe.';
-      const draft = await api.draftNextVersion(
-        id,
-        {
-          base_version_id: detail.active_version.id,
-          instruction,
-          include_notes: true,
-          include_chat: source === 'chat',
-        },
-        controller.signal
-      );
-      if (controller.signal.aborted) return;
-      setAiDraft(draft);
-      setEditorSession((s) => s + 1);
-      setEditingNewVersion(true);
-      scrollEditorIntoView();
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : 'Could not draft next version with Ollama.');
-      }
-    } finally {
-      if (draftAbortRef.current === controller) {
-        setDraftingAi(false);
       }
     }
   };
@@ -1014,14 +943,7 @@ export function RecipeDetailPage() {
 
           <button
             type="button"
-            onClick={() => {
-              draftAbortRef.current?.abort();
-              setDraftingAi(false);
-              setAiDraft(null);
-              setEditorSession((s) => s + 1);
-              setEditingNewVersion(true);
-              scrollEditorIntoView();
-            }}
+            onClick={() => openUpdatePage()}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#C8553D] px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#A9422D]"
           >
             <Plus className="h-4 w-4" /> New Version
@@ -1072,74 +994,6 @@ export function RecipeDetailPage() {
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {error}
-        </div>
-      )}
-
-      {/* New Version / AI Draft Editor */}
-      {editingNewVersion && (
-        <div
-          ref={editorContainerRef}
-          className="space-y-5 rounded-2xl border-2 border-[#C8553D]/40 bg-white p-6 shadow-lg"
-        >
-          <div className="flex items-center justify-between border-b border-[#E5DDD2] pb-3">
-            <div>
-              <h2 className="font-display text-2xl font-semibold text-[#1F1B18]">
-                {aiDraft
-                  ? `Review AI Draft for v${nextVersionNumber}`
-                  : `Create v${nextVersionNumber} (from v${activeVer.version_number})`}
-              </h2>
-              <p className="text-xs text-[#6B6056]">
-                Changes are automatically stored as a structured diff against v
-                {aiDraft?.base_version_number ?? activeVer.version_number}.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingNewVersion(false);
-                setAiDraft(null);
-              }}
-              className="rounded-lg p-1.5 text-[#6B6056] hover:bg-[#F2ECE3]"
-              aria-label="Close editor"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-
-          {aiDraft && (
-            <div className="rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-4">
-              <DiffViewer
-                diff={aiDraft.diff}
-                fromLabel={`v${aiDraft.base_version_number}`}
-                toLabel={`Proposed v${nextVersionNumber}`}
-                changeSummary={aiDraft.change_summary}
-                compact
-              />
-            </div>
-          )}
-
-          <RecipeEditor
-            key={`editor-${editorSession}-${aiDraft ? 'ai' : activeVer.id}`}
-            initialData={aiDraft?.proposed_data ?? data}
-            submitLabel={`Save as v${nextVersionNumber}`}
-            submitting={savingVersion}
-            showVersionFields
-            initialLabel={aiDraft ? 'AI-refined' : ''}
-            initialChangeSummary={aiDraft?.change_summary ?? ''}
-            defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
-            onSyncModes={async (draftData, sourceMode, signal) => {
-              const res = await api.syncModes(
-                { data: draftData, source_mode: sourceMode },
-                signal
-              );
-              return res.data;
-            }}
-            onSubmit={handleSaveNewVersion}
-            onCancel={() => {
-              setEditingNewVersion(false);
-              setAiDraft(null);
-            }}
-          />
         </div>
       )}
 
@@ -1749,8 +1603,7 @@ export function RecipeDetailPage() {
                   error={chatError}
                   onSend={handleSendChat}
                   onClear={handleClearChat}
-                  onDraftFromChat={() => handleDraftWithAi('chat')}
-                  drafting={draftingAi}
+                  onDraftFromChat={() => openUpdatePage('chat')}
                 />
               )}
 
@@ -1762,8 +1615,7 @@ export function RecipeDetailPage() {
                   nextVersionNumber={nextVersionNumber}
                   onAddNote={handleAddNote}
                   onDeleteNote={handleDeleteNote}
-                  onDraftFromNotes={() => handleDraftWithAi('notes')}
-                  drafting={draftingAi}
+                  onDraftFromNotes={() => openUpdatePage('notes')}
                 />
               )}
 
