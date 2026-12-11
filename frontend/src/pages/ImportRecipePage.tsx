@@ -90,14 +90,26 @@ export function ImportRecipePage() {
   const [parseError, setParseError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoAction, setPhotoAction] = useState<'upload' | 'url' | null>(null);
+  const photoBusy = photoAction !== null;
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [showPhotoUrlForm, setShowPhotoUrlForm] = useState(false);
   const [photoUrlValue, setPhotoUrlValue] = useState('');
   const mountedRef = useRef(true);
   const parseAbortRef = useRef<AbortController | null>(null);
   const photoAbortRef = useRef<AbortController | null>(null);
+  const photoSessionRef = useRef(0);
   const photoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetPhotoState = useCallback(() => {
+    photoSessionRef.current += 1;
+    photoAbortRef.current?.abort();
+    photoAbortRef.current = null;
+    setPhotoAction(null);
+    setPhotoError(null);
+    setShowPhotoUrlForm(false);
+    setPhotoUrlValue('');
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -128,6 +140,7 @@ export function ImportRecipePage() {
       targetTranscribeMode: 'auto' | 'always' | 'never'
     ) => {
       parseAbortRef.current?.abort();
+      resetPhotoState();
       const controller = new AbortController();
       parseAbortRef.current = controller;
 
@@ -162,7 +175,7 @@ export function ImportRecipePage() {
         }
       }
     },
-    []
+    [resetPhotoState]
   );
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
@@ -176,6 +189,7 @@ export function ImportRecipePage() {
       extractFirstHttpUrl(urlParam) || extractFirstHttpUrl(textParam) || extractFirstHttpUrl(titleParam);
 
     if (sharedUrl) {
+      resetPhotoState();
       setMode('url');
       setScrapeUrl(sharedUrl);
       setTranscribeMode('auto');
@@ -189,6 +203,7 @@ export function ImportRecipePage() {
       const combinedText = [titleParam, textParam, safeFallbackUrlText].filter(Boolean).join('\n\n');
       if (combinedText) {
         parseAbortRef.current?.abort();
+        resetPhotoState();
         setPendingAutoUrl(null);
         setParsing(false);
         setMode('paste');
@@ -198,7 +213,7 @@ export function ImportRecipePage() {
       }
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, resetPhotoState]);
 
   useEffect(() => {
     if (!pendingAutoUrl) return;
@@ -247,23 +262,44 @@ export function ImportRecipePage() {
     photoAbortRef.current?.abort();
     const controller = new AbortController();
     photoAbortRef.current = controller;
+    const session = photoSessionRef.current;
+    const targetDraft = parsedDraft;
 
-    setPhotoBusy(true);
+    setPhotoAction('upload');
     setPhotoError(null);
     try {
       const res = await api.uploadStandaloneImage(file, controller.signal);
-      if (controller.signal.aborted || !mountedRef.current) return;
-      setImportImage({ filename: res.image_filename, url: res.image_url });
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        photoSessionRef.current !== session
+      ) {
+        return;
+      }
+      if (targetDraft) {
+        setParsedDraft((prev) =>
+          prev === targetDraft
+            ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url }
+            : prev
+        );
+      } else {
+        setManualImage({ filename: res.image_filename, url: res.image_url });
+      }
       setShowPhotoUrlForm(false);
       setPhotoUrlValue('');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!controller.signal.aborted && mountedRef.current) {
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        photoSessionRef.current === session
+      ) {
         setPhotoError(err instanceof Error ? err.message : 'Could not upload photo.');
       }
     } finally {
       if (mountedRef.current && photoAbortRef.current === controller) {
-        setPhotoBusy(false);
+        photoAbortRef.current = null;
+        setPhotoAction(null);
       }
     }
   };
@@ -274,23 +310,44 @@ export function ImportRecipePage() {
     photoAbortRef.current?.abort();
     const controller = new AbortController();
     photoAbortRef.current = controller;
+    const session = photoSessionRef.current;
+    const targetDraft = parsedDraft;
 
-    setPhotoBusy(true);
+    setPhotoAction('url');
     setPhotoError(null);
     try {
       const res = await api.fetchStandaloneImage(trimmed, controller.signal);
-      if (controller.signal.aborted || !mountedRef.current) return;
-      setImportImage({ filename: res.image_filename, url: res.image_url });
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        photoSessionRef.current !== session
+      ) {
+        return;
+      }
+      if (targetDraft) {
+        setParsedDraft((prev) =>
+          prev === targetDraft
+            ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url }
+            : prev
+        );
+      } else {
+        setManualImage({ filename: res.image_filename, url: res.image_url });
+      }
       setShowPhotoUrlForm(false);
       setPhotoUrlValue('');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!controller.signal.aborted && mountedRef.current) {
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        photoSessionRef.current === session
+      ) {
         setPhotoError(err instanceof Error ? err.message : 'Could not grab photo from URL.');
       }
     } finally {
       if (mountedRef.current && photoAbortRef.current === controller) {
-        setPhotoBusy(false);
+        photoAbortRef.current = null;
+        setPhotoAction(null);
       }
     }
   };
@@ -339,12 +396,9 @@ export function ImportRecipePage() {
                 aria-pressed={active}
                 onClick={() => {
                   parseAbortRef.current?.abort();
-                  photoAbortRef.current?.abort();
+                  resetPhotoState();
                   setPendingAutoUrl(null);
                   setParsing(false);
-                  setPhotoBusy(false);
-                  setPhotoError(null);
-                  setShowPhotoUrlForm(false);
                   setMode(tab.id as 'paste' | 'url' | 'manual');
                   setParseError(null);
                 }}
@@ -482,6 +536,7 @@ export function ImportRecipePage() {
               type="button"
               onClick={() => {
                 parseAbortRef.current?.abort();
+                resetPhotoState();
                 setPendingAutoUrl(null);
                 setParsing(false);
                 setParseError(null);
@@ -526,11 +581,7 @@ export function ImportRecipePage() {
               <button
                 type="button"
                 onClick={() => {
-                  photoAbortRef.current?.abort();
-                  setPhotoBusy(false);
-                  setPhotoError(null);
-                  setShowPhotoUrlForm(false);
-                  setPhotoUrlValue('');
+                  resetPhotoState();
                   setParsedDraft(null);
                 }}
                 className="font-semibold underline hover:text-[#1F1B18]"
@@ -579,7 +630,11 @@ export function ImportRecipePage() {
                   disabled={photoBusy}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
                 >
-                  <Upload className="h-3.5 w-3.5" />
+                  {photoAction === 'upload' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
                   Change
                 </button>
                 <button
@@ -607,7 +662,7 @@ export function ImportRecipePage() {
                     disabled={photoBusy}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
                   >
-                    {photoBusy && !showPhotoUrlForm ? (
+                    {photoAction === 'upload' ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
                       <Upload className="h-3 w-3 text-[#C8553D]" />
@@ -650,15 +705,12 @@ export function ImportRecipePage() {
                     disabled={photoBusy || !photoUrlValue.trim()}
                     className="inline-flex items-center gap-1 rounded-lg bg-[#C8553D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#A9422D] disabled:opacity-50"
                   >
-                    {photoBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                    {photoAction === 'url' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                     Grab
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowPhotoUrlForm(false);
-                      setPhotoUrlValue('');
-                    }}
+                    onClick={resetPhotoState}
                     className="rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-[#F2ECE3]"
                   >
                     Cancel
@@ -669,7 +721,10 @@ export function ImportRecipePage() {
           )}
 
           {photoError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800">
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
+            >
               {photoError}
             </div>
           )}
@@ -690,6 +745,7 @@ export function ImportRecipePage() {
             }}
             onSubmit={handleSave}
             onCancel={() => {
+              resetPhotoState();
               if (parsedDraft) {
                 setParsedDraft(null);
               } else {

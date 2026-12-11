@@ -317,6 +317,7 @@ def _read_recipe_source_url(recipe_id: str) -> str | None:
 
 def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut:
     db = db_module.SessionLocal()
+    committed = False
     try:
         recipe = db.get(Recipe, recipe_id)
         if not recipe:
@@ -325,25 +326,16 @@ def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut
         old_image_path = recipe.image_path
         recipe.image_path = new_filename
         recipe.updated_at = utcnow()
-        try:
-            db.commit()
-        except Exception:
-            db.rollback()
-            image_store.delete_image_file(new_filename)
-            raise
+        db.commit()
+        committed = True
         if old_image_path and old_image_path != new_filename:
             _cleanup_unused_image(db, old_image_path)
         return load_recipe_detail(db, recipe.id)
-    finally:
-        db.close()
-
-
-def _cleanup_unused_image_standalone(filename: str | None) -> None:
-    if not filename or not image_store.is_safe_image_filename(filename):
-        return
-    db = db_module.SessionLocal()
-    try:
-        _cleanup_unused_image(db, filename)
+    except BaseException:
+        if not committed:
+            db.rollback()
+            image_store.delete_image_file(new_filename)
+        raise
     finally:
         db.close()
 
@@ -359,14 +351,12 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
         filename = await image_store.fetch_and_store_thumbnail_from_url(
             target_url, cookies_path=settings.ytdlp_cookies_path
         )
+    except image_store.ImageTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    try:
-        return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
-    except BaseException:
-        await asyncio.to_thread(_cleanup_unused_image_standalone, filename)
-        raise
+    return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
 
 
 @router.post("/{recipe_id}/thumbnail/upload", response_model=RecipeDetailOut)
@@ -377,15 +367,12 @@ async def upload_recipe_thumbnail(recipe_id: str, request: Request):
     try:
         raw_bytes = await image_store.read_limited_upload_bytes(request)
         filename = await image_store.store_image_bytes(raw_bytes)
+    except image_store.ImageTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
-        status = 413 if "5 MB" in str(exc) else 422
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    try:
-        return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
-    except BaseException:
-        await asyncio.to_thread(_cleanup_unused_image_standalone, filename)
-        raise
+    return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
 
 
 @router.delete("/{recipe_id}/thumbnail", response_model=RecipeDetailOut)

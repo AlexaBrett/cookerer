@@ -110,7 +110,10 @@ export function RecipeDetailPage() {
   const [deletingVersionId, setDeletingVersionId] = useState<string | null>(null);
   const [generatingPrep, setGeneratingPrep] = useState(false);
   const [syncingModes, setSyncingModes] = useState(false);
-  const [updatingThumb, setUpdatingThumb] = useState(false);
+  const [thumbAction, setThumbAction] = useState<'upload' | 'source' | 'url' | 'remove' | null>(
+    null
+  );
+  const updatingThumb = thumbAction !== null;
   const [thumbLoadFailed, setThumbLoadFailed] = useState(false);
   const [showPhotoUrlInput, setShowPhotoUrlInput] = useState(false);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
@@ -330,6 +333,7 @@ export function RecipeDetailPage() {
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
     thumbAbortRef.current?.abort();
+    thumbAbortRef.current = null;
     compareSeqRef.current += 1;
     const rawState =
       locationStateRef.current && typeof locationStateRef.current === 'object'
@@ -345,7 +349,7 @@ export function RecipeDetailPage() {
     setDeletingVersionId(null);
     setGeneratingPrep(false);
     setSyncingModes(false);
-    setUpdatingThumb(false);
+    setThumbAction(null);
     setThumbLoadFailed(false);
     setShowPhotoUrlInput(false);
     setPhotoUrlInput('');
@@ -368,6 +372,7 @@ export function RecipeDetailPage() {
       prepAbortRef.current?.abort();
       syncAbortRef.current?.abort();
       thumbAbortRef.current?.abort();
+      thumbAbortRef.current = null;
     };
   }, [id, loadRecipe, loadChat]);
 
@@ -794,6 +799,16 @@ export function RecipeDetailPage() {
     }
   };
 
+  const handleCancelPhotoUrlInput = () => {
+    if (thumbAction === 'url') {
+      thumbAbortRef.current?.abort();
+      thumbAbortRef.current = null;
+      setThumbAction(null);
+    }
+    setShowPhotoUrlInput(false);
+    setPhotoUrlInput('');
+  };
+
   const handleFetchThumbnail = async (customUrl?: string) => {
     if (!id || !detail || updatingThumb) return;
     const trimmedCustom = customUrl?.trim();
@@ -804,7 +819,7 @@ export function RecipeDetailPage() {
     thumbAbortRef.current = controller;
 
     const targetRecipeId = id;
-    setUpdatingThumb(true);
+    setThumbAction(trimmedCustom ? 'url' : 'source');
     setError(null);
     try {
       const updated = await api.fetchRecipeThumbnail(
@@ -826,7 +841,8 @@ export function RecipeDetailPage() {
       }
     } finally {
       if (thumbAbortRef.current === controller) {
-        setUpdatingThumb(false);
+        thumbAbortRef.current = null;
+        setThumbAction(null);
       }
     }
   };
@@ -843,7 +859,7 @@ export function RecipeDetailPage() {
     thumbAbortRef.current = controller;
 
     const targetRecipeId = id;
-    setUpdatingThumb(true);
+    setThumbAction('upload');
     setError(null);
     try {
       const updated = await api.uploadRecipeThumbnail(targetRecipeId, file, controller.signal);
@@ -861,7 +877,8 @@ export function RecipeDetailPage() {
       }
     } finally {
       if (thumbAbortRef.current === controller) {
-        setUpdatingThumb(false);
+        thumbAbortRef.current = null;
+        setThumbAction(null);
       }
     }
   };
@@ -873,7 +890,7 @@ export function RecipeDetailPage() {
     thumbAbortRef.current = controller;
 
     const targetRecipeId = id;
-    setUpdatingThumb(true);
+    setThumbAction('remove');
     setError(null);
     try {
       const updated = await api.deleteRecipeThumbnail(targetRecipeId, controller.signal);
@@ -889,7 +906,8 @@ export function RecipeDetailPage() {
       }
     } finally {
       if (thumbAbortRef.current === controller) {
-        setUpdatingThumb(false);
+        thumbAbortRef.current = null;
+        setThumbAction(null);
       }
     }
   };
@@ -1115,7 +1133,10 @@ export function RecipeDetailPage() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        >
           {error}
         </div>
       )}
@@ -1220,7 +1241,11 @@ export function RecipeDetailPage() {
                   aria-label="Upload a new recipe photo"
                   className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#1F1B18] shadow-xs backdrop-blur-xs hover:bg-white disabled:opacity-50"
                 >
-                  <Upload className="h-3 w-3" />
+                  {thumbAction === 'upload' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
                   Change
                 </button>
                 {safeSourceUrl && (
@@ -1232,7 +1257,9 @@ export function RecipeDetailPage() {
                     aria-label="Refresh recipe thumbnail"
                     className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#1F1B18] shadow-xs backdrop-blur-xs hover:bg-white disabled:opacity-50"
                   >
-                    <RefreshCw className={`h-3 w-3 ${updatingThumb ? 'animate-spin' : ''}`} />
+                    <RefreshCw
+                      className={`h-3 w-3 ${thumbAction === 'source' ? 'animate-spin' : ''}`}
+                    />
                     Refresh
                   </button>
                 )}
@@ -1244,7 +1271,11 @@ export function RecipeDetailPage() {
                   aria-label="Remove recipe thumbnail"
                   className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#6B6056] shadow-xs backdrop-blur-xs hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  {thumbAction === 'remove' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <X className="h-3.5 w-3.5" />
+                  )}
                   Remove
                 </button>
               </div>
@@ -1254,7 +1285,9 @@ export function RecipeDetailPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B6056]">
                   <ImagePlus className="h-3.5 w-3.5 text-[#C8553D]" />
-                  Add a dish photo for your cookbook
+                  {detail.image_url && thumbLoadFailed
+                    ? 'Dish photo unavailable — upload a new one or remove it'
+                    : 'Add a dish photo for your cookbook'}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -1263,7 +1296,7 @@ export function RecipeDetailPage() {
                     disabled={updatingThumb}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#FAF7F2] disabled:opacity-50"
                   >
-                    {updatingThumb && !showPhotoUrlInput ? (
+                    {thumbAction === 'upload' ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
                       <Upload className="h-3 w-3 text-[#C8553D]" />
@@ -1277,7 +1310,11 @@ export function RecipeDetailPage() {
                       disabled={updatingThumb}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#FAF7F2] disabled:opacity-50"
                     >
-                      <RefreshCw className={`h-3 w-3 text-[#3D6B56] ${updatingThumb ? 'animate-spin' : ''}`} />
+                      <RefreshCw
+                        className={`h-3 w-3 text-[#3D6B56] ${
+                          thumbAction === 'source' ? 'animate-spin' : ''
+                        }`}
+                      />
                       Grab from source
                     </button>
                   )}
@@ -1291,6 +1328,21 @@ export function RecipeDetailPage() {
                     <Link2 className="h-3 w-3" />
                     From URL
                   </button>
+                  {detail.image_url && thumbLoadFailed && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveThumbnail}
+                      disabled={updatingThumb}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                    >
+                      {thumbAction === 'remove' ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <X className="h-3 w-3" />
+                      )}
+                      Remove
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1317,15 +1369,12 @@ export function RecipeDetailPage() {
                     disabled={updatingThumb || !photoUrlInput.trim()}
                     className="inline-flex items-center gap-1 rounded-lg bg-[#C8553D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#A9422D] disabled:opacity-50"
                   >
-                    {updatingThumb ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                    {thumbAction === 'url' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                     Grab
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowPhotoUrlInput(false);
-                      setPhotoUrlInput('');
-                    }}
+                    onClick={handleCancelPhotoUrlInput}
                     className="rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-[#F2ECE3]"
                   >
                     Cancel

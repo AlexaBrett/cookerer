@@ -16,9 +16,10 @@ async def upload_standalone_image(request: Request):
     try:
         raw_bytes = await image_store.read_limited_upload_bytes(request)
         filename = await image_store.store_image_bytes(raw_bytes)
+    except image_store.ImageTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
-        status = 413 if "5 MB" in str(exc) else 422
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     url = image_store.image_url_for(filename)
     if not url:
@@ -36,6 +37,8 @@ async def fetch_standalone_image(payload: ThumbnailFetchRequest):
         filename = await image_store.fetch_and_store_thumbnail_from_url(
             target_url, cookies_path=settings.ytdlp_cookies_path
         )
+    except image_store.ImageTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

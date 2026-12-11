@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from fastapi import Request
+from starlette.requests import ClientDisconnect
 import httpx
 
 import app.db as db_module
@@ -20,7 +21,12 @@ from app.services import scraper, social_extractor
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
 MAX_IMAGE_REDIRECTS = 5
 IMAGE_DOWNLOAD_WALL_TIMEOUT = 20.0
+IMAGE_UPLOAD_WALL_TIMEOUT = 30.0
 _ALLOWED_IMAGE_PORTS = (80, 443)
+
+
+class ImageTooLargeError(ValueError):
+    """Raised when an uploaded or downloaded image exceeds MAX_IMAGE_BYTES."""
 
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp|gif)$")
 
@@ -176,7 +182,7 @@ async def store_image_bytes(raw_bytes: bytes) -> str:
     if not raw_bytes:
         raise ValueError("Uploaded image file is empty.")
     if len(raw_bytes) > MAX_IMAGE_BYTES:
-        raise ValueError("Image exceeds the 5 MB limit.")
+        raise ImageTooLargeError("Image exceeds the 5 MB limit.")
     ext = detect_image_extension(raw_bytes)
     if ext is None:
         raise ValueError("Unsupported image format. Please upload a JPEG, PNG, WebP, or GIF photo.")
@@ -187,25 +193,32 @@ async def store_image_bytes(raw_bytes: bytes) -> str:
 
 
 async def read_limited_upload_bytes(request: Request) -> bytes:
-    """Stream raw upload bytes from a FastAPI Request with a hard 5 MB cap (no multipart dependency)."""
+    """Stream raw upload bytes from a FastAPI Request with a hard 5 MB cap and wall-clock timeout."""
     raw_len = request.headers.get("content-length")
     if raw_len is not None:
+        parsed_len: int | None = None
         try:
-            if int(raw_len) > MAX_IMAGE_BYTES:
-                raise ValueError("Image exceeds the 5 MB limit.")
-        except ValueError as exc:
-            if "5 MB" in str(exc):
-                raise
+            parsed_len = int(raw_len)
+        except ValueError:
+            parsed_len = None
+        if parsed_len is not None and parsed_len > MAX_IMAGE_BYTES:
+            raise ImageTooLargeError("Image exceeds the 5 MB limit.")
 
     chunks: list[bytes] = []
     total = 0
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > MAX_IMAGE_BYTES:
-            raise ValueError("Image exceeds the 5 MB limit.")
-        chunks.append(chunk)
+    try:
+        async with asyncio.timeout(IMAGE_UPLOAD_WALL_TIMEOUT):
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_IMAGE_BYTES:
+                    raise ImageTooLargeError("Image exceeds the 5 MB limit.")
+                chunks.append(chunk)
+    except TimeoutError as exc:
+        raise ValueError("Timed out while uploading photo.") from exc
+    except ClientDisconnect as exc:
+        raise ValueError("Photo upload was interrupted before completing.") from exc
     return b"".join(chunks)
 
 
@@ -240,6 +253,10 @@ async def fetch_and_store_thumbnail_from_url(
     except ValueError as exc:
         lower_err = str(exc).lower()
         path_lower = (urlparse(cleaned).path or "").lower()
+        if "unsupported content type 'image/svg" in lower_err:
+            raise ValueError(
+                "URL did not return a supported image format (JPEG, PNG, WebP, or GIF)."
+            ) from exc
         if "unsupported content type 'image/" in lower_err or (
             "unsupported content type 'application/octet-stream'" in lower_err
             and path_lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))

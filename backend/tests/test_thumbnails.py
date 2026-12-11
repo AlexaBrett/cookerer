@@ -466,11 +466,21 @@ def test_photo_upload_and_direct_image_url_endpoints(
     assert r_svg.status_code == 422
     assert client.post("/api/images/upload", content=b"").status_code == 422
 
-    # Reject oversize upload with 413
+    # Reject oversize upload with 413 (both Content-Length fast-reject and chunked stream cap)
     monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 32)
     r_big = client.post("/api/images/upload", content=SAMPLE_JPEG + b"\x00" * 50)
     assert r_big.status_code == 413
+
+    def chunked_oversize():
+        yield SAMPLE_JPEG
+        yield b"\x00" * 50
+
+    r_stream_big = client.post("/api/images/upload", content=chunked_oversize())
+    assert r_stream_big.status_code == 413
     monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 5 * 1024 * 1024)
+
+    # Standalone fetch validation: missing URL -> 400
+    assert client.post("/api/images/fetch", json={}).status_code == 400
 
     # 2) Create manual recipe using standalone uploaded photo, then replace via recipe upload
     r_create = client.post(
