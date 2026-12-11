@@ -33,9 +33,7 @@ _TIKTOK_HOSTS = frozenset(
     {"tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"}
 )
 _YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
-
 _IG_CREATOR_PATH_RE = re.compile(r"^/[a-z0-9._]{1,64}/(?:reel|reels|p|tv)/", flags=re.IGNORECASE)
-
 _MEASUREMENT_RE = re.compile(
     r"(?:\b\d+(?:[./]\d+)?|[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])\s*"
     r"(?:g|kg|ml|l|oz|lb|lbs|cup|cups|tbsp|tsp|tablespoons?|teaspoons?|cloves?|pinch|slices?|cans?|sticks?|bunch(?:es)?)\b"
@@ -60,38 +58,83 @@ class SocialExtractionResult:
     thumbnail_url: str | None = None
 
 
-def _pick_thumbnail_url(info: dict) -> str | None:
-    direct = info.get("thumbnail")
-    if isinstance(direct, str):
-        cleaned = direct.strip()
-        parsed = urlparse(cleaned)
-        if parsed.scheme in ("http", "https") and parsed.netloc:
-            return cleaned
-
-    raw_thumbs = info.get("thumbnails")
-    if isinstance(raw_thumbs, list):
-        candidates: list[tuple[int, str]] = []
-        for entry in raw_thumbs:
-            if not isinstance(entry, dict):
-                continue
-            url = entry.get("url")
-            if not isinstance(url, str):
-                continue
-            cleaned = url.strip()
-            parsed = urlparse(cleaned)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                continue
-            w = entry.get("width")
-            width = (
-                int(w)
-                if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w)
-                else 0
-            )
-            candidates.append((width, cleaned))
-        if candidates:
-            best_w, best_url = max(candidates, key=lambda pair: pair[0])
-            return best_url if best_w > 0 else candidates[-1][1]
+def _finite_float(val: object) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+        return float(val)
     return None
+
+
+def _valid_http_url(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    parsed = urlparse(cleaned)
+    return cleaned if parsed.scheme in ("http", "https") and parsed.netloc else None
+
+
+def _pick_thumbnail_url(info: dict) -> str | None:
+    if direct := _valid_http_url(info.get("thumbnail")):
+        return direct
+    raw_thumbs = info.get("thumbnails")
+    if not isinstance(raw_thumbs, list):
+        return None
+    candidates: list[tuple[int, str]] = []
+    for entry in raw_thumbs:
+        if isinstance(entry, dict) and (url := _valid_http_url(entry.get("url"))):
+            w = _finite_float(entry.get("width"))
+            candidates.append((int(w) if w is not None else 0, url))
+    if not candidates:
+        return None
+    best_w, best_url = max(candidates, key=lambda pair: pair[0])
+    return best_url if best_w > 0 else candidates[-1][1]
+
+
+async def _build_common_ytdlp_args(
+    tmpdir: Path, cookies_path: str | None, *, strict_cookies: bool
+) -> list[str]:
+    args = ["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "15"]
+    if cookies_path and Path(cookies_path).is_file():
+        temp_cookies = tmpdir / "cookies.txt"
+        try:
+            await asyncio.to_thread(shutil.copyfile, cookies_path, temp_cookies)
+            args.extend(["--cookies", str(temp_cookies)])
+        except OSError as exc:
+            if strict_cookies:
+                raise ValueError(
+                    f"Could not read cookies file at {cookies_path} ({type(exc).__name__}). "
+                    "Check file permissions on the mounted cookies.txt."
+                ) from exc
+    return args
+
+
+async def _fetch_ytdlp_metadata(
+    cleaned_url: str,
+    tmpdir: Path,
+    cookies_path: str | None,
+    runner: CommandRunner,
+    *,
+    strict: bool,
+) -> tuple[dict | None, list[str]]:
+    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path, strict_cookies=strict)
+    rc, stdout, stderr = await runner(
+        [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
+        YTDLP_METADATA_TIMEOUT,
+    )
+    if rc != 0 or not stdout.strip():
+        if strict:
+            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
+        return None, common_args
+    try:
+        info = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
+        return None, common_args
+    if not isinstance(info, dict):
+        if strict:
+            raise ValueError("yt-dlp returned unexpected metadata format.")
+        return None, common_args
+    return info, common_args
 
 
 async def extract_social_thumbnail_url(
@@ -104,42 +147,17 @@ async def extract_social_thumbnail_url(
     cleaned_url = (url or "").strip()
     if not is_social_video_url(cleaned_url):
         return None
-    runner = run_cmd or _default_run_ytdlp
-    cleaned_cookies_path = (cookies_path or "").strip() or None
-
     with tempfile.TemporaryDirectory(prefix="cookerer_thumb_") as tmp_str:
-        tmpdir = Path(tmp_str)
-        common_args = [
-            "--ignore-config",
-            "--no-playlist",
-            "--no-warnings",
-            "--socket-timeout",
-            "15",
-        ]
-        if cleaned_cookies_path and Path(cleaned_cookies_path).is_file():
-            temp_cookies = tmpdir / "cookies.txt"
-            try:
-                await asyncio.to_thread(shutil.copyfile, cleaned_cookies_path, temp_cookies)
-                common_args.extend(["--cookies", str(temp_cookies)])
-            except OSError:
-                pass
-        meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
-        rc, stdout, _stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
-        if rc != 0 or not stdout.strip():
-            return None
-        try:
-            info = json.loads(stdout)
-        except json.JSONDecodeError:
-            return None
-        return _pick_thumbnail_url(info) if isinstance(info, dict) else None
+        info, _ = await _fetch_ytdlp_metadata(
+            cleaned_url, Path(tmp_str), (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
+        )
+        return _pick_thumbnail_url(info) if info else None
 
 
 def is_social_video_url(raw_url: str) -> bool:
     """Return True for allowlisted short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
     cleaned = (raw_url or "").strip()
-    if not cleaned:
-        return False
-    if any(ch in cleaned for ch in ("\\", ";")) or any(
+    if not cleaned or any(ch in cleaned for ch in ("\\", ";")) or any(
         ch.isspace() or ord(ch) < 32 for ch in cleaned
     ):
         return False
@@ -149,47 +167,33 @@ def is_social_video_url(raw_url: str) -> bool:
         return False
     if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return False
-
     try:
-        port = parsed.port
+        if parsed.port not in (None, 80, 443):
+            return False
     except ValueError:
-        return False
-    if port not in (None, 80, 443):
         return False
 
     host = parsed.hostname.lower().rstrip(".")
     path = (parsed.path or "").lower()
-
     if host in _INSTAGRAM_HOSTS:
-        if any(path.startswith(prefix) for prefix in ("/reel/", "/reels/", "/p/", "/tv/", "/share/")):
-            return True
-        return bool(_IG_CREATOR_PATH_RE.match(path))
-    if host in _TIKTOK_HOSTS:
-        return True
-    if host in _YOUTUBE_HOSTS and path.startswith("/shorts/"):
-        return True
-    return False
+        return path.startswith(("/reel/", "/reels/", "/p/", "/tv/", "/share/")) or bool(
+            _IG_CREATOR_PATH_RE.match(path)
+        )
+    return host in _TIKTOK_HOSTS or (host in _YOUTUBE_HOSTS and path.startswith("/shorts/"))
 
 
 def caption_looks_like_recipe(caption: str) -> bool:
     """Heuristic check: True when non-hashtag caption text likely contains real recipe measurements."""
-    stripped = re.sub(r"#\S+", " ", caption or "")
-    stripped = re.sub(r"\s+", " ", stripped).strip()
+    stripped = re.sub(r"\s+", " ", re.sub(r"#\S+", " ", caption or "")).strip()
     if len(stripped) < 180:
         return False
     measurements = _MEASUREMENT_RE.findall(stripped)
-    if len(measurements) >= 3:
-        return True
-    if len(measurements) >= 2 and _CULINARY_CUE_RE.search(stripped):
-        return True
-    return False
+    return len(measurements) >= 3 or (len(measurements) >= 2 and bool(_CULINARY_CUE_RE.search(stripped)))
 
 
 def _build_ytdlp_command(extra_args: list[str]) -> list[str]:
     binary = shutil.which("yt-dlp")
-    if binary:
-        return [binary, *extra_args]
-    return [sys.executable, "-m", "yt_dlp", *extra_args]
+    return [binary, *extra_args] if binary else [sys.executable, "-m", "yt_dlp", *extra_args]
 
 
 async def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
@@ -209,10 +213,9 @@ async def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
 
 
 async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str, str]:
-    cmd = _build_ytdlp_command(args)
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
+            *_build_ytdlp_command(args),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=(os.name == "posix"),
@@ -239,15 +242,14 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
 
 
 def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | None = None) -> str:
-    combined = f"{stdout or ''}\n{stderr or ''}"
-    lower = combined.lower()
-    if "larger than max-filesize" in lower or "max-filesize" in lower:
+    lower = f"{stdout or ''}\n{stderr or ''}".lower()
+    if "max-filesize" in lower:
         return "Video audio exceeds the 25 MB transcription limit. Paste the recipe text instead."
-    if "login required" in lower or "rate-limit" in lower or "cookies" in lower:
-        target_cookies = cookies_path or "/data/cookies.txt"
+    if any(tok in lower for tok in ("login required", "rate-limit", "cookies")):
+        target = cookies_path or "/data/cookies.txt"
         return (
             "Instagram/TikTok requested authentication or rate-limited this request. "
-            f"Mount a cookies.txt file at {target_cookies} (see Settings) or paste the caption directly."
+            f"Mount a cookies.txt file at {target} (see Settings) or paste the caption directly."
         )
     if "no module named yt_dlp" in lower:
         return "yt-dlp is not installed in the backend environment."
@@ -259,16 +261,61 @@ def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | Non
 def _pick_downloaded_audio(tmpdir: Path) -> Path | None:
     files = sorted(
         (
-            p
-            for p in tmpdir.iterdir()
-            if p.is_file()
-            and p.name.startswith("audio.")
-            and not p.name.endswith((".part", ".ytdl", ".temp"))
+            p for p in tmpdir.iterdir()
+            if p.is_file() and p.name.startswith("audio.") and not p.name.endswith((".part", ".ytdl", ".temp"))
         ),
         key=lambda p: p.stat().st_size,
         reverse=True,
     )
     return files[0] if files else None
+
+
+async def _download_and_transcribe(
+    *,
+    cleaned_url: str,
+    tmpdir: Path,
+    common_args: list[str],
+    runner: CommandRunner,
+    audio_backend: str,
+    cookies_path: str | None,
+    duration: float | None,
+    whisper_base_url: str,
+    whisper_model: str,
+    gemini_api_key: str,
+    gemini_model: str,
+    whisper_transport: httpx.AsyncBaseTransport | None,
+    gemini_transport: httpx.AsyncBaseTransport | None,
+) -> str:
+    if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
+        raise ValueError(
+            f"Video is too long to transcribe ({int(duration)}s; max {MAX_VIDEO_DURATION_SECONDS}s)."
+        )
+    format_args = (
+        ["-f", "bestaudio/best[filesize<=?26214400]/best[filesize_approx<=?26214400]/worst", "-x", "--audio-format", "mp3", "--audio-quality", "5"]
+        if shutil.which("ffmpeg")
+        else ["-f", "bestaudio[ext=m4a]/bestaudio/worst"]
+    )
+    dl_args = [*common_args, *format_args, "--max-filesize", str(MAX_AUDIO_BYTES), "-o", str(tmpdir / "audio.%(ext)s"), "--", cleaned_url]
+    dl_rc, dl_stdout, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
+    audio_file = _pick_downloaded_audio(tmpdir) if dl_rc == 0 else None
+    if audio_file is None:
+        raise ValueError(_friendly_ytdlp_error(dl_stderr, dl_stdout, cookies_path=cookies_path))
+
+    size = audio_file.stat().st_size
+    if size > MAX_AUDIO_BYTES:
+        raise ValueError("Downloaded audio exceeds the 25 MB limit.")
+    if audio_backend == "gemini" and size > gemini_client.MAX_INLINE_AUDIO_BYTES:
+        raise ValueError(
+            "Downloaded audio exceeds Gemini's 14 MB inline transcription limit. "
+            "Paste the recipe text instead or configure Whisper."
+        )
+    if audio_backend == "whisper":
+        return await whisper_client.transcribe_audio(
+            base_url=whisper_base_url, model=whisper_model, audio_path=audio_file, transport=whisper_transport
+        )
+    return await gemini_client.transcribe_audio(
+        api_key=gemini_api_key, model=gemini_model, audio_path=audio_file, transport=gemini_transport
+    )
 
 
 async def extract_social_recipe_text(
@@ -289,10 +336,9 @@ async def extract_social_recipe_text(
     if not is_social_video_url(cleaned_url):
         raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
 
-    whisper_configured = bool((whisper_base_url or "").strip())
-    gemini_audio_configured = bool((gemini_api_key or "").strip())
     audio_backend = (
-        "whisper" if whisper_configured else ("gemini" if gemini_audio_configured else "")
+        "whisper" if (whisper_base_url or "").strip()
+        else ("gemini" if (gemini_api_key or "").strip() else "")
     )
     if transcribe_mode == "always" and not audio_backend:
         raise ValueError(
@@ -301,143 +347,39 @@ async def extract_social_recipe_text(
         )
 
     runner = run_cmd or _default_run_ytdlp
-    cleaned_cookies_path = (cookies_path or "").strip() or None
+    cleaned_cookies = (cookies_path or "").strip() or None
 
     with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
         tmpdir = Path(tmp_str)
-        common_args = [
-            "--ignore-config",
-            "--no-playlist",
-            "--no-warnings",
-            "--socket-timeout",
-            "15",
-        ]
-
-        # Copy cookies.txt into per-request temp dir so yt-dlp never mutates or corrupts /data/cookies.txt
-        if cleaned_cookies_path and Path(cleaned_cookies_path).is_file():
-            temp_cookies = tmpdir / "cookies.txt"
-            try:
-                await asyncio.to_thread(shutil.copyfile, cleaned_cookies_path, temp_cookies)
-            except OSError as exc:
-                raise ValueError(
-                    f"Could not read cookies file at {cleaned_cookies_path} ({type(exc).__name__}). "
-                    "Check file permissions on the mounted cookies.txt."
-                ) from exc
-            common_args.extend(["--cookies", str(temp_cookies)])
-
-        # Tier 1: Fetch metadata & caption without downloading media
-        meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
-        rc, stdout, stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
-        if rc != 0 or not stdout.strip():
-            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cleaned_cookies_path))
-
-        try:
-            info = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
-
-        if not isinstance(info, dict):
+        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
+        if info is None:
             raise ValueError("yt-dlp returned unexpected metadata format.")
 
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()
         caption = str(info.get("description") or "").strip()
         thumbnail_url = _pick_thumbnail_url(info)
-
-        duration_raw = info.get("duration")
-        duration: float | None = None
-        if (
-            isinstance(duration_raw, (int, float))
-            and not isinstance(duration_raw, bool)
-            and math.isfinite(duration_raw)
-        ):
-            duration = float(duration_raw)
-
-        caption_has_recipe = caption_looks_like_recipe(caption)
-        should_transcribe = False
-        if transcribe_mode == "always":
-            should_transcribe = True
-        elif transcribe_mode == "auto" and audio_backend and not caption_has_recipe:
-            should_transcribe = True
+        should_transcribe = transcribe_mode == "always" or (
+            transcribe_mode == "auto" and bool(audio_backend) and not caption_looks_like_recipe(caption)
+        )
 
         transcript = ""
-        transcription_error: str | None = None
-        upstream_audio_exc: Exception | None = None
-
         if should_transcribe:
-            if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
-                transcription_error = (
-                    f"Video is too long to transcribe ({int(duration)}s; max {MAX_VIDEO_DURATION_SECONDS}s)."
-                )
-            else:
-                out_template = str(tmpdir / "audio.%(ext)s")
-                if shutil.which("ffmpeg"):
-                    format_args = [
-                        "-f",
-                        "bestaudio/best[filesize<=?26214400]/best[filesize_approx<=?26214400]/worst",
-                        "-x",
-                        "--audio-format",
-                        "mp3",
-                        "--audio-quality",
-                        "5",
-                    ]
-                else:
-                    format_args = ["-f", "bestaudio[ext=m4a]/bestaudio/worst"]
-
-                dl_args = [
-                    *common_args,
-                    *format_args,
-                    "--max-filesize",
-                    f"{MAX_AUDIO_BYTES}",
-                    "-o",
-                    out_template,
-                    "--",
-                    cleaned_url,
-                ]
-                dl_rc, dl_stdout, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
-                audio_file = _pick_downloaded_audio(tmpdir) if dl_rc == 0 else None
-
-                if audio_file is None:
-                    transcription_error = _friendly_ytdlp_error(
-                        dl_stderr, dl_stdout, cookies_path=cleaned_cookies_path
-                    )
-                elif audio_file.stat().st_size > MAX_AUDIO_BYTES:
-                    transcription_error = "Downloaded audio exceeds the 25 MB limit."
-                elif (
-                    audio_backend == "gemini"
-                    and audio_file.stat().st_size > gemini_client.MAX_INLINE_AUDIO_BYTES
-                ):
-                    transcription_error = (
-                        "Downloaded audio exceeds Gemini's 14 MB inline transcription limit. "
-                        "Paste the recipe text instead or configure Whisper."
-                    )
-                elif audio_backend == "whisper":
-                    try:
-                        transcript = await whisper_client.transcribe_audio(
-                            base_url=whisper_base_url,
-                            model=whisper_model,
-                            audio_path=audio_file,
-                            transport=whisper_transport,
-                        )
-                    except whisper_client.WhisperError as exc:
-                        upstream_audio_exc = exc
-                        transcription_error = str(exc)
-                else:
-                    try:
-                        transcript = await gemini_client.transcribe_audio(
-                            api_key=gemini_api_key,
-                            model=gemini_model,
-                            audio_path=audio_file,
-                            transport=gemini_transport,
-                        )
-                    except gemini_client.GeminiError as exc:
-                        upstream_audio_exc = exc
-                        transcription_error = str(exc)
-
-            if transcription_error:
-                if upstream_audio_exc is not None:
-                    raise upstream_audio_exc
-                raise ValueError(transcription_error)
+            transcript = await _download_and_transcribe(
+                cleaned_url=cleaned_url,
+                tmpdir=tmpdir,
+                common_args=common_args,
+                runner=runner,
+                audio_backend=audio_backend,
+                cookies_path=cleaned_cookies,
+                duration=_finite_float(info.get("duration")),
+                whisper_base_url=whisper_base_url,
+                whisper_model=whisper_model,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
+                whisper_transport=whisper_transport,
+                gemini_transport=gemini_transport,
+            )
 
     stripped_caption = re.sub(r"\s+", " ", re.sub(r"#\S+", " ", caption)).strip()
     if len(stripped_caption) < 40 and not transcript:
@@ -447,33 +389,19 @@ async def extract_social_recipe_text(
                 "Configure a Whisper server or switch to Google Gemini in Settings to transcribe spoken audio automatically, "
                 "or paste the recipe text manually."
             )
-        raise ValueError(
-            "Could not extract enough recipe text from this Reel. Try pasting the recipe text manually."
-        )
+        raise ValueError("Could not extract enough recipe text from this Reel. Try pasting the recipe text manually.")
 
-    capped_caption = caption[:MAX_CAPTION_CHARS]
-    parts: list[str] = []
-    if title:
-        parts.append(f"Title: {title}")
-    if uploader:
-        parts.append(f"Creator: {uploader}")
-    if capped_caption:
-        parts.append(f"\nCaption:\n{capped_caption}")
-    if transcript:
-        parts.append(f"\nSpoken Audio Transcript:\n{transcript}")
-
-    combined = "\n".join(parts).strip()
-
+    parts = [
+        *([] if not title else [f"Title: {title}"]),
+        *([] if not uploader else [f"Creator: {uploader}"]),
+        *([] if not caption else [f"\nCaption:\n{caption[:MAX_CAPTION_CHARS]}"]),
+        *([] if not transcript else [f"\nSpoken Audio Transcript:\n{transcript}"]),
+    ]
     audio_tag = "whisper" if audio_backend == "whisper" else "gemini_audio"
-    if caption and transcript:
-        method = f"social_caption+{audio_tag}"
-    elif transcript:
-        method = f"social_{audio_tag}"
-    else:
-        method = "social_caption"
+    method = f"social_caption+{audio_tag}" if (caption and transcript) else (f"social_{audio_tag}" if transcript else "social_caption")
 
     return SocialExtractionResult(
-        text=combined[:MAX_SOCIAL_TEXT_CHARS],
+        text="\n".join(parts).strip()[:MAX_SOCIAL_TEXT_CHARS],
         extraction_method=method,
         caption=caption,
         transcript=transcript,

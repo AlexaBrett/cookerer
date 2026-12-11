@@ -17,15 +17,12 @@ from app.services import image_store
 
 
 def _prune_stale_images() -> None:
-    db = db_module.SessionLocal()
     try:
-        rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
-        referenced = {row[0] for row in rows if row[0]}
-        image_store.prune_orphaned_images(referenced)
+        with db_module.db_session() as db:
+            rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
+            image_store.prune_orphaned_images({row[0] for row in rows if row[0]})
     except Exception:
         pass
-    finally:
-        db.close()
 
 
 @asynccontextmanager

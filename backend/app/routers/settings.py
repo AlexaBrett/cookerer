@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -22,19 +23,20 @@ router = APIRouter(tags=["settings"])
 
 
 def _read_effective_llm_config() -> LLMConfig:
-    db = db_module.SessionLocal()
-    try:
+    with db_module.db_session() as db:
         return get_effective_llm_config(db)
-    finally:
-        db.close()
 
 
 def _read_effective_whisper_config() -> tuple[str, str]:
-    db = db_module.SessionLocal()
-    try:
+    with db_module.db_session() as db:
         return get_effective_whisper_config(db)
-    finally:
-        db.close()
+
+
+def _validate_422(fn: Callable[[str], str], value: str) -> str:
+    try:
+        return fn(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/health/live")
@@ -48,26 +50,10 @@ async def health_check():
     cfg = await asyncio.to_thread(_read_effective_llm_config)
     reachable, models, error = await llm_client.check_connection(cfg)
     active_model = cfg.active_model
-    model_available = False
-    if reachable:
-        if cfg.provider == "ollama":
-            model_available = active_model in models or (
-                ":" not in active_model and f"{active_model}:latest" in models
-            )
-        else:
-            model_available = active_model in models
-
-    target = cfg.ollama_base_url if cfg.provider == "ollama" else "Google Gemini API"
-    llm_payload = {
-        "provider": cfg.provider,
-        "target": target,
-        "model": active_model,
-        "reachable": reachable,
-        "models_count": len(models),
-        "model_available": model_available,
-        "error": error,
-    }
-    # Preserve `ollama` key for backwards compatibility with existing callers/tests
+    model_available = reachable and (
+        active_model in models
+        or (cfg.provider == "ollama" and ":" not in active_model and f"{active_model}:latest" in models)
+    )
     ollama_payload = (
         {
             "base_url": cfg.ollama_base_url,
@@ -89,7 +75,15 @@ async def health_check():
     )
     return {
         "status": "ok",
-        "llm": llm_payload,
+        "llm": {
+            "provider": cfg.provider,
+            "target": cfg.ollama_base_url if cfg.provider == "ollama" else "Google Gemini API",
+            "model": active_model,
+            "reachable": reachable,
+            "models_count": len(models),
+            "model_available": model_available,
+            "error": error,
+        },
         "ollama": ollama_payload,
     }
 
@@ -125,80 +119,42 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
     updates: dict[str, str] = {}
     if payload.llm_provider is not None:
         updates["llm_provider"] = payload.llm_provider
-
     if payload.ollama_base_url is not None:
-        try:
-            updates["ollama_base_url"] = ollama_client.validate_ollama_base_url(
-                payload.ollama_base_url
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
+        updates["ollama_base_url"] = _validate_422(ollama_client.validate_ollama_base_url, payload.ollama_base_url)
     if payload.ollama_model is not None:
-        cleaned_model = payload.ollama_model.strip()
-        if not cleaned_model:
+        cleaned = payload.ollama_model.strip()
+        if not cleaned:
             raise HTTPException(status_code=422, detail="Ollama model name cannot be empty.")
-        updates["ollama_model"] = cleaned_model
-
+        updates["ollama_model"] = cleaned
     if payload.gemini_api_key is not None:
-        cleaned_key = payload.gemini_api_key.strip()
-        if cleaned_key:
-            try:
-                cleaned_key = gemini_client.validate_api_key_format(cleaned_key)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-        updates["gemini_api_key"] = cleaned_key
-
+        cleaned = payload.gemini_api_key.strip()
+        updates["gemini_api_key"] = _validate_422(gemini_client.validate_api_key_format, cleaned) if cleaned else ""
     if payload.gemini_model is not None:
-        try:
-            updates["gemini_model"] = gemini_client.normalize_model_id(payload.gemini_model)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
+        updates["gemini_model"] = _validate_422(gemini_client.normalize_model_id, payload.gemini_model)
     if payload.whisper_base_url is not None:
-        cleaned_whisper_url = payload.whisper_base_url.strip()
-        if not cleaned_whisper_url:
-            updates["whisper_base_url"] = ""
-        else:
-            try:
-                updates["whisper_base_url"] = whisper_client.validate_whisper_base_url(
-                    cleaned_whisper_url
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-
+        cleaned = payload.whisper_base_url.strip()
+        updates["whisper_base_url"] = _validate_422(whisper_client.validate_whisper_base_url, cleaned) if cleaned else ""
     if payload.whisper_model is not None:
-        cleaned_wmodel = payload.whisper_model.strip()
-        if not cleaned_wmodel:
+        cleaned = payload.whisper_model.strip()
+        if not cleaned:
             raise HTTPException(status_code=422, detail="Whisper model name cannot be empty.")
-        updates["whisper_model"] = cleaned_wmodel
+        updates["whisper_model"] = cleaned
 
     for key, val in updates.items():
-        row = db.get(AppSetting, key)
-        if row:
+        if row := db.get(AppSetting, key):
             row.value = val
         else:
             db.add(AppSetting(key=key, value=val))
     db.commit()
-
     return get_settings(db)
 
 
 @router.get("/settings/models")
 async def list_ollama_models(base_url: str | None = None):
-    if base_url is not None:
-        raw_target = base_url
-    else:
-        cfg = await asyncio.to_thread(_read_effective_llm_config)
-        raw_target = cfg.ollama_base_url
+    raw_target = base_url if base_url is not None else (await asyncio.to_thread(_read_effective_llm_config)).ollama_base_url
+    target_url = _validate_422(ollama_client.validate_ollama_base_url, raw_target)
     try:
-        target_url = ollama_client.validate_ollama_base_url(raw_target)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    try:
-        models = await ollama_client.list_models(target_url)
-        return {"base_url": target_url, "models": models}
+        return {"base_url": target_url, "models": await ollama_client.list_models(target_url)}
     except ollama_client.OllamaError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -207,41 +163,26 @@ async def list_ollama_models(base_url: str | None = None):
 async def test_gemini_connection(payload: GeminiTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
-    if provided:
-        target_key = provided
-    else:
-        cfg = await asyncio.to_thread(_read_effective_llm_config)
-        target_key = cfg.gemini_api_key
-
+    target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).gemini_api_key
     if not target_key:
         raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
+    target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
     try:
-        target_key = gemini_client.validate_api_key_format(target_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    try:
-        models = await gemini_client.list_models(target_key)
-        return {"reachable": True, "models": models}
+        return {"reachable": True, "models": await gemini_client.list_models(target_key)}
     except gemini_client.GeminiError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/settings/whisper/test")
 async def test_whisper_connection(base_url: str | None = None):
-    if base_url is not None:
-        raw_target = base_url.strip()
-    else:
-        raw_target, _ = await asyncio.to_thread(_read_effective_whisper_config)
-
+    raw_target = (
+        base_url.strip()
+        if base_url is not None
+        else (await asyncio.to_thread(_read_effective_whisper_config))[0]
+    )
     if not raw_target:
         raise HTTPException(status_code=422, detail="Whisper base URL is not configured.")
-
-    try:
-        target_url = whisper_client.validate_whisper_base_url(raw_target)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
+    target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
     reachable, models, error = await whisper_client.check_connection(target_url)
     if not reachable:
         raise HTTPException(status_code=502, detail=error or "Could not reach Whisper server.")

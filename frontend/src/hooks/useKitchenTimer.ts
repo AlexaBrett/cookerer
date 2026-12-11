@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState } from 'react';
+import type { StepItem } from '../types/recipe';
+
+export interface TimerState {
+  remainingSec: number;
+  endsAt: number | null;
+  finished: boolean;
+  ringing: boolean;
+}
+
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+  addEventListener: (event: 'release', handler: () => void) => void;
+  removeEventListener: (event: 'release', handler: () => void) => void;
+}
+
+export function formatSeconds(totalSec: number): string {
+  const clamped = Math.max(0, totalSec);
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+/** Acquires & re-acquires Screen Wake Lock while mounted (StrictMode-safe). */
+export function useScreenWakeLock(): boolean {
+  const [active, setActive] = useState(false);
+  const sentinelRef = useRef<WakeLockSentinelLike | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    let inFlight = false;
+    const onRelease = () => { if (mounted) setActive(false); };
+
+    const requestLock = async () => {
+      if (inFlight || document.visibilityState !== 'visible') return;
+      const wakeLock = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<WakeLockSentinelLike> } }).wakeLock;
+      if (!wakeLock) return;
+      inFlight = true;
+      try {
+        const lock = await wakeLock.request('screen');
+        if (!mounted) { await lock.release().catch(() => {}); return; }
+        if (sentinelRef.current && sentinelRef.current !== lock) {
+          sentinelRef.current.removeEventListener('release', onRelease);
+          sentinelRef.current.release().catch(() => {});
+        }
+        lock.addEventListener('release', onRelease);
+        sentinelRef.current = lock;
+        setActive(true);
+      } catch {
+        if (mounted) setActive(false);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisibility = () => { if (document.visibilityState === 'visible') void requestLock(); };
+    void requestLock();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const lock = sentinelRef.current;
+      if (lock) {
+        lock.removeEventListener('release', onRelease);
+        lock.release().catch(() => {});
+        sentinelRef.current = null;
+      }
+    };
+  }, []);
+
+  return active;
+}
+
+const makeIdleTimer = (minutes: number): TimerState => ({
+  remainingSec: minutes * 60, endsAt: null, finished: false, ringing: false,
+});
+
+/** Wall-clock step timers with Web Audio kitchen beep alarm + iOS Safari silent-buffer unlock. */
+export function useKitchenTimers(steps: StepItem[]) {
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioUnlockedRef = useRef(false);
+  const activeBeepGainRef = useRef<GainNode | null>(null);
+  const beepSeqRef = useRef(0);
+
+  const stopActiveBeep = (cancelAlarm = true) => {
+    if (cancelAlarm) beepSeqRef.current += 1;
+    const gain = activeBeepGainRef.current;
+    const ctx = audioCtxRef.current;
+    if (gain && ctx && ctx.state !== 'closed') {
+      try {
+        gain.gain.cancelScheduledValues(ctx.currentTime);
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.disconnect();
+      } catch { /* ignore */ }
+    }
+    activeBeepGainRef.current = null;
+    if (cancelAlarm) {
+      try { navigator.vibrate?.(0); } catch { /* ignore */ }
+    }
+  };
+
+  const ensureAudioUnlocked = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+        audioUnlockedRef.current = false;
+      }
+      const ctx = audioCtxRef.current;
+      if ((ctx.state as string) !== 'running') ctx.resume().catch(() => {});
+      if (!audioUnlockedRef.current) {
+        const src = ctx.createBufferSource();
+        src.buffer = ctx.createBuffer(1, 1, 22050);
+        src.connect(ctx.destination);
+        src.start(0);
+        audioUnlockedRef.current = true;
+      }
+    } catch { /* ignore */ }
+  };
+
+  const playBeepPattern = async () => {
+    const seq = ++beepSeqRef.current;
+    try { navigator.vibrate?.([180, 80, 180, 80, 180]); } catch { /* ignore */ }
+    try {
+      ensureAudioUnlocked();
+      const ctx = audioCtxRef.current;
+      if (!ctx || ctx.state === 'closed') return;
+      if ((ctx.state as string) !== 'running') await ctx.resume();
+      if (beepSeqRef.current !== seq || audioCtxRef.current !== ctx || ctx.state !== 'running') return;
+
+      stopActiveBeep(false);
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(1, ctx.currentTime);
+      masterGain.connect(ctx.destination);
+      activeBeepGainRef.current = masterGain;
+
+      const now = ctx.currentTime + 0.01;
+      for (let i = 0; i < 4; i += 1) {
+        const start = now + i * 0.19;
+        const end = start + 0.11;
+        for (const [type, freq, peak] of [['triangle', 1046.5, 0.28], ['sine', 2093, 0.08]] as const) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.linearRampToValueAtTime(peak, start + 0.008);
+          gain.gain.setValueAtTime(peak, end - 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, end);
+          osc.connect(gain);
+          gain.connect(masterGain);
+          osc.start(start);
+          osc.stop(end + 0.01);
+        }
+      }
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => () => {
+    stopActiveBeep();
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    audioUnlockedRef.current = false;
+  }, []);
+
+  const [timers, setTimers] = useState<Record<string, TimerState>>(() =>
+    Object.fromEntries(steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => [s.id, makeIdleTimer(s.timer_minutes!)]))
+  );
+
+  useEffect(() => {
+    setTimers((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const s of steps) {
+        if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
+          next[s.id] = makeIdleTimer(s.timer_minutes);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [steps]);
+
+  const values = Object.values(timers);
+  const runningTimerCount = values.filter((t) => t.endsAt !== null).length;
+  const hasRunningTimer = runningTimerCount > 0;
+  const finishedTimerCount = values.filter((t) => t.finished).length;
+  const ringingIds = Object.entries(timers).filter(([, t]) => t.ringing).map(([k]) => k).sort();
+  const ringingTimerCount = ringingIds.length;
+  const ringingKey = ringingIds.join(',');
+
+  useEffect(() => {
+    if (!hasRunningTimer) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTimers((prev) => {
+        let changed = false;
+        const next: Record<string, TimerState> = {};
+        for (const [k, t] of Object.entries(prev)) {
+          if (t.endsAt === null) { next[k] = t; continue; }
+          const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
+          if (remaining <= 0) {
+            changed = true;
+            next[k] = { remainingSec: 0, endsAt: null, finished: true, ringing: true };
+          } else if (remaining !== t.remainingSec) {
+            changed = true;
+            next[k] = { ...t, remainingSec: remaining };
+          } else {
+            next[k] = t;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [hasRunningTimer]);
+
+  const clearAllRinging = () =>
+    setTimers((prev) => {
+      let changed = false;
+      const next: Record<string, TimerState> = {};
+      for (const [k, t] of Object.entries(prev)) {
+        if (t.ringing) { changed = true; next[k] = { ...t, ringing: false }; }
+        else next[k] = t;
+      }
+      return changed ? next : prev;
+    });
+
+  // Repeating beep while ringing (auto-silences after ~65s)
+  const prevRingingRef = useRef(0);
+  useEffect(() => {
+    const prevCount = prevRingingRef.current;
+    prevRingingRef.current = ringingTimerCount;
+    if (!ringingKey) { stopActiveBeep(); return; }
+    let cycles = 0;
+    if (ringingTimerCount > prevCount) { cycles = 1; void playBeepPattern(); }
+    const id = window.setInterval(() => {
+      if (++cycles > 30) { window.clearInterval(id); stopActiveBeep(); clearAllRinging(); return; }
+      void playBeepPattern();
+    }, 2200);
+    return () => window.clearInterval(id);
+  }, [ringingKey, ringingTimerCount]);
+
+  const dismissRingingTimer = (stepId: string) => {
+    stopActiveBeep();
+    setTimers((prev) => (prev[stepId]?.ringing ? { ...prev, [stepId]: { ...prev[stepId], ringing: false } } : prev));
+  };
+
+  const dismissAllRinging = () => { stopActiveBeep(); clearAllRinging(); };
+
+  const toggleTimer = (stepId: string, defaultMinutes: number) => {
+    ensureAudioUnlocked();
+    setTimers((prev) => {
+      const cur = prev[stepId];
+      if (!cur) return prev;
+      if (cur.endsAt !== null) {
+        return { ...prev, [stepId]: { remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)), endsAt: null, finished: false, ringing: false } };
+      }
+      const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
+      return { ...prev, [stepId]: { remainingSec: startSec, endsAt: Date.now() + startSec * 1000, finished: false, ringing: false } };
+    });
+  };
+
+  const resetTimer = (stepId: string, minutes: number) =>
+    setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
+
+  return {
+    timers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
+    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer,
+  };
+}

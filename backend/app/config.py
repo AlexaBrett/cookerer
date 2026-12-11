@@ -49,72 +49,37 @@ def cookies_file_exists() -> bool:
     return bool(path_str) and Path(path_str).is_file()
 
 
-def get_effective_ollama_config(db: Session) -> tuple[str, str]:
-    """Return (ollama_base_url, ollama_model), letting non-blank DB overrides win over env defaults."""
+def _load_overrides(db: Session, keys: list[str]) -> dict[str, str]:
     from app.models import AppSetting
 
-    rows = db.query(AppSetting).filter(
-        AppSetting.key.in_(["ollama_base_url", "ollama_model"])
-    ).all()
-    overrides = {r.key: r.value.strip() for r in rows if r.value and r.value.strip()}
-
-    base_url = overrides.get("ollama_base_url", settings.ollama_base_url).strip().rstrip("/")
-    model = overrides.get("ollama_model", settings.ollama_model).strip()
-    return base_url, model
+    rows = db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()
+    return {r.key: (r.value or "").strip() for r in rows}
 
 
 def get_effective_llm_config(db: Session) -> LLMConfig:
     """Return full effective LLM configuration (Ollama + Gemini) with DB overrides applied."""
-    from app.models import AppSetting
-
-    rows = db.query(AppSetting).filter(
-        AppSetting.key.in_(
-            ["llm_provider", "ollama_base_url", "ollama_model", "gemini_api_key", "gemini_model"]
-        )
-    ).all()
-    raw_overrides = {r.key: (r.value or "").strip() for r in rows}
-
-    raw_provider = (raw_overrides.get("llm_provider") or settings.llm_provider or "ollama").strip().lower()
-    provider: Literal["ollama", "gemini"] = "gemini" if raw_provider == "gemini" else "ollama"
-
-    ollama_base_url = (
-        raw_overrides.get("ollama_base_url") or settings.ollama_base_url
-    ).strip().rstrip("/")
-    ollama_model = (raw_overrides.get("ollama_model") or settings.ollama_model).strip()
-
-    if "gemini_api_key" in raw_overrides:
-        gemini_api_key = raw_overrides["gemini_api_key"]
-    else:
-        gemini_api_key = settings.gemini_api_key.strip()
-
-    raw_gemini_model = (raw_overrides.get("gemini_model") or settings.gemini_model).strip()
-    if raw_gemini_model.startswith("models/"):
-        raw_gemini_model = raw_gemini_model[len("models/") :]
-    gemini_model = raw_gemini_model or "gemini-2.5-flash"
-
+    ov = _load_overrides(db, ["llm_provider", "ollama_base_url", "ollama_model", "gemini_api_key", "gemini_model"])
+    raw_provider = (ov.get("llm_provider") or settings.llm_provider or "ollama").strip().lower()
+    raw_gemini_model = (ov.get("gemini_model") or settings.gemini_model).strip().removeprefix("models/")
     return LLMConfig(
-        provider=provider,
-        ollama_base_url=ollama_base_url,
-        ollama_model=ollama_model,
-        gemini_api_key=gemini_api_key,
-        gemini_model=gemini_model,
+        provider="gemini" if raw_provider == "gemini" else "ollama",
+        ollama_base_url=(ov.get("ollama_base_url") or settings.ollama_base_url).strip().rstrip("/"),
+        ollama_model=(ov.get("ollama_model") or settings.ollama_model).strip(),
+        gemini_api_key=ov["gemini_api_key"] if "gemini_api_key" in ov else settings.gemini_api_key.strip(),
+        gemini_model=raw_gemini_model or "gemini-2.5-flash",
     )
+
+
+def get_effective_ollama_config(db: Session) -> tuple[str, str]:
+    """Return (ollama_base_url, ollama_model), letting non-blank DB overrides win over env defaults."""
+    cfg = get_effective_llm_config(db)
+    return cfg.ollama_base_url, cfg.ollama_model
 
 
 def get_effective_whisper_config(db: Session) -> tuple[str, str]:
     """Return (whisper_base_url, whisper_model). Explicit empty DB override disables Whisper."""
-    from app.models import AppSetting
-
-    rows = db.query(AppSetting).filter(
-        AppSetting.key.in_(["whisper_base_url", "whisper_model"])
-    ).all()
-    raw_overrides = {r.key: (r.value or "").strip() for r in rows}
-
-    if "whisper_base_url" in raw_overrides:
-        base_url = raw_overrides["whisper_base_url"].rstrip("/")
-    else:
-        base_url = settings.whisper_base_url.strip().rstrip("/")
-
-    model_override = raw_overrides.get("whisper_model", "")
-    model = model_override or settings.whisper_model.strip()
-    return base_url, model
+    ov = _load_overrides(db, ["whisper_base_url", "whisper_model"])
+    base_url = (
+        ov["whisper_base_url"] if "whisper_base_url" in ov else settings.whisper_base_url.strip()
+    ).rstrip("/")
+    return base_url, ov.get("whisper_model") or settings.whisper_model.strip()

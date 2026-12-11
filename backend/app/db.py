@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import create_engine, event, text
@@ -71,6 +72,12 @@ def init_db(target_engine=None) -> None:
 
 
 def get_db() -> Generator[Session, None, None]:
+    with db_session() as db:
+        yield db
+
+
+@contextmanager
+def db_session() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
