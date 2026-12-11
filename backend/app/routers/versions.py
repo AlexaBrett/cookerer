@@ -30,11 +30,7 @@ from app.schemas import (
     ensure_item_ids,
 )
 from app.services import llm_client, mode_parity
-from app.services.context_builder import (
-    build_recipe_system_prompt,
-    format_recipe_markdown,
-    strip_chat_action_tags,
-)
+from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown, strip_chat_action_tags
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
@@ -58,20 +54,14 @@ def _clamp_label(text: str, max_len: int = _MAX_DRAFT_LABEL_LEN) -> str:
     cleaned = re.sub(r"\s+", " ", text).strip()
     if len(cleaned) <= max_len:
         return cleaned
-    if cleaned[max_len] == " ":
-        return cleaned[:max_len].rstrip(" ,;:-—–&(") or cleaned[:max_len]
-    cut = cleaned[:max_len].rstrip()
-    if " " in cut:
-        cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–&(")
-    return cut or cleaned[:max_len]
+    cut = cleaned[:max_len] if cleaned[max_len] == " " else cleaned[:max_len].rstrip().rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-—–&(") or cleaned[:max_len]
 
 
 def _dedupe_names(items: list[str], limit: int = 2) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
+    out, seen = [], set()
     for raw in items:
-        item = raw.strip()
-        if item and item.lower() not in seen:
+        if (item := raw.strip()) and item.lower() not in seen:
             seen.add(item.lower())
             out.append(item)
             if len(out) == limit:
@@ -93,15 +83,15 @@ def _derive_fallback_label(diff: RecipeDiff) -> str:
             return f"Scaled ({inner})" if inner else "Scaled Recipe"
         return _clamp_label(f"Scaled to {after_s} Servings")
 
-    mod_items = _dedupe_names([m.after.item for m in diff.ingredients.modified])
-    add_items = _dedupe_names([i.item for i in diff.ingredients.added])
-    rem_items = _dedupe_names([i.item for i in diff.ingredients.removed])
-    if mod_items or add_items or rem_items:
-        if add_items and not mod_items and not rem_items:
-            return _clamp_label(f"Added {' & '.join(add_items).title()}")
-        if rem_items and not mod_items and not add_items:
-            return _clamp_label(f"Without {' & '.join(rem_items).title()}")
-        if combined := _dedupe_names(mod_items + add_items + rem_items):
+    mod = _dedupe_names([m.after.item for m in diff.ingredients.modified])
+    add = _dedupe_names([i.item for i in diff.ingredients.added])
+    rem = _dedupe_names([i.item for i in diff.ingredients.removed])
+    if mod or add or rem:
+        if add and not mod and not rem:
+            return _clamp_label(f"Added {' & '.join(add).title()}")
+        if rem and not mod and not add:
+            return _clamp_label(f"Without {' & '.join(rem).title()}")
+        if combined := _dedupe_names(mod + add + rem):
             return _clamp_label(f"Tweaked {' & '.join(combined).title()}")
 
     if "cook_time_minutes" in meta or "prep_time_minutes" in meta:
@@ -112,9 +102,7 @@ def _derive_fallback_label(diff: RecipeDiff) -> str:
         return "Refined Method"
     if _section_changed(diff.prep_tasks):
         return "Updated Prep Bowls"
-    if diff.tags.added or diff.tags.removed:
-        return "Updated Tags"
-    return "Recipe Adjustments"
+    return "Updated Tags" if (diff.tags.added or diff.tags.removed) else "Recipe Adjustments"
 
 
 def _normalize_draft_label(raw_label: str, diff: RecipeDiff) -> str:
@@ -140,9 +128,7 @@ class _DraftVersionEnvelope(BaseModel):
     @field_validator("version_label", mode="before")
     @classmethod
     def _coerce_label(cls, v):
-        if v is None or isinstance(v, (bool, list, dict)):
-            return ""
-        return str(v).strip()
+        return "" if v is None or isinstance(v, (bool, list, dict)) else str(v).strip()
 
 
 def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
@@ -153,37 +139,25 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
         system_prompt, _ = build_recipe_system_prompt(
             recipe, versions, recipe.notes if payload.include_notes else [], base_ver
         )
-
-        chat_snippet = ""
         if payload.chat_history is not None:
-            turns = payload.chat_history[-10:]
-            heading = "\n\nRecent update chat discussion:\n"
+            turns, heading = payload.chat_history[-10:], "\n\nRecent update chat discussion:\n"
         elif payload.include_chat:
-            turns = list(
-                reversed(
-                    db.query(ChatMessage)
-                    .filter(ChatMessage.recipe_id == recipe.id)
-                    .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
-                    .limit(10)
-                    .all()
-                )
-            )
+            turns = list(reversed(
+                db.query(ChatMessage)
+                .filter(ChatMessage.recipe_id == recipe.id)
+                .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+                .limit(10)
+                .all()
+            ))
             heading = "\n\nRecent chat discussion:\n"
         else:
             turns, heading = [], ""
 
-        if lines := [
-            f"{t.role.upper()}: {c}" for t in turns if (c := strip_chat_action_tags(t.content))
-        ]:
-            chat_snippet = heading + "\n".join(lines)
-
+        lines = [f"{t.role.upper()}: {c}" for t in turns if (c := strip_chat_action_tags(t.content))]
+        chat_snippet = (heading + "\n".join(lines)) if lines else ""
         return (
-            base_ver.id,
-            base_ver.version_number,
-            RecipeData.model_validate(base_ver.data_json),
-            system_prompt,
-            chat_snippet,
-            get_effective_llm_config(db),
+            base_ver.id, base_ver.version_number, RecipeData.model_validate(base_ver.data_json),
+            system_prompt, chat_snippet, get_effective_llm_config(db),
         )
 
 
@@ -211,11 +185,8 @@ def create_version(recipe_id: str, payload: VersionCreate, db: Session = Depends
     parent_data = RecipeData.model_validate(parent.data_json)
     new_data = ensure_item_ids(payload.data)
     new_version = RecipeVersion(
-        recipe_id=recipe.id,
-        version_number=versions[-1].version_number + 1,
-        label=payload.label.strip(),
-        parent_version_id=parent.id,
-        data_json=new_data.model_dump(),
+        recipe_id=recipe.id, version_number=versions[-1].version_number + 1, label=payload.label.strip(),
+        parent_version_id=parent.id, data_json=new_data.model_dump(),
         diff_from_parent_json=compute_recipe_diff(parent_data, new_data).model_dump(),
         change_summary=payload.change_summary.strip(),
     )
@@ -223,15 +194,12 @@ def create_version(recipe_id: str, payload: VersionCreate, db: Session = Depends
     try:
         db.flush()
         if payload.set_as_current:
-            recipe.current_version_id = new_version.id
-            recipe.title, recipe.description = new_data.title, new_data.description
+            recipe.current_version_id, recipe.title, recipe.description = new_version.id, new_data.title, new_data.description
         recipe.updated_at = utcnow()
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=409, detail="A version was created concurrently. Refresh and try saving again."
-        ) from exc
+        raise HTTPException(status_code=409, detail="A version was created concurrently. Refresh and try saving again.") from exc
     db.refresh(new_version)
     return build_version_detail(new_version)
 
@@ -246,15 +214,11 @@ def get_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
 
 @router.post("/versions/{version_id}/activate", response_model=VersionDetailOut)
 def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
-    recipe = db.get(Recipe, recipe_id)
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
-    version = db.get(RecipeVersion, version_id)
-    if not version or version.recipe_id != recipe.id:
-        raise HTTPException(status_code=404, detail="Recipe version not found.")
+    recipe, _, version = load_recipe_and_version(db, recipe_id, version_id)
     data = RecipeData.model_validate(version.data_json)
-    recipe.current_version_id = version.id
-    recipe.title, recipe.description, recipe.updated_at = data.title, data.description, utcnow()
+    recipe.current_version_id, recipe.title, recipe.description, recipe.updated_at = (
+        version.id, data.title, data.description, utcnow()
+    )
     db.commit()
     return build_version_detail(version)
 
@@ -263,9 +227,7 @@ def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_
 def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
     recipe, versions, target = load_recipe_and_version(db, recipe_id, version_id)
     if len(versions) <= 1:
-        raise HTTPException(
-            status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead."
-        )
+        raise HTTPException(status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead.")
 
     by_id = {v.id: v for v in versions}
     remaining = [v for v in versions if v.id != target.id]
@@ -274,14 +236,12 @@ def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db
 
     for child in remaining:
         if child.parent_version_id == target.id:
-            if grandparent is not None and grandparent_data is not None:
-                child.parent_version_id = grandparent.id
-                child.diff_from_parent_json = compute_recipe_diff(
-                    grandparent_data, RecipeData.model_validate(child.data_json)
-                ).model_dump()
-            else:
-                child.parent_version_id = None
-                child.diff_from_parent_json = None
+            child.parent_version_id = grandparent.id if grandparent else None
+            child.diff_from_parent_json = (
+                compute_recipe_diff(grandparent_data, RecipeData.model_validate(child.data_json)).model_dump()
+                if grandparent_data is not None
+                else None
+            )
 
     if recipe.current_version_id == target.id or recipe.current_version_id not in {v.id for v in remaining}:
         fallback = grandparent if grandparent is not None else remaining[-1]
@@ -314,17 +274,13 @@ def compare_versions(
         .group_by(Note.version_id)
         .all()
     )
-    diff = compute_recipe_diff(
-        RecipeData.model_validate(from_ver.data_json), RecipeData.model_validate(to_ver.data_json)
-    )
+    diff = compute_recipe_diff(RecipeData.model_validate(from_ver.data_json), RecipeData.model_validate(to_ver.data_json))
     return CompareVersionsOut(
         from_version=build_version_summary(from_ver, notes_counts.get(from_ver.id, 0)),
         to_version=build_version_summary(to_ver, notes_counts.get(to_ver.id, 0)),
         diff=diff,
         summary_text=format_diff_for_llm(
-            diff,
-            from_label=f"v{from_ver.version_number}",
-            to_label=f"v{to_ver.version_number}",
+            diff, from_label=f"v{from_ver.version_number}", to_label=f"v{to_ver.version_number}",
             change_summary=to_ver.change_summary if to_ver.parent_version_id == from_ver.id else "",
         ),
     )
@@ -349,38 +305,30 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
     user_goal = payload.instruction.strip() or (
         "Incorporate the cook notes and recent chat suggestions into an improved next version of this recipe."
     )
-
     draft_snippet = ""
-    clean_draft: RecipeData | None = None
-    if payload.draft_data is not None:
-        clean_draft = ensure_item_ids(payload.draft_data)
-        working_diff = compute_recipe_diff(base_data, clean_draft)
-        if working_diff.has_changes:
-            draft_snippet = (
-                "\n\nCurrent unsaved Working Draft (PRESERVE these user edits unless the instruction asks to change them):\n"
-                f"{format_diff_for_llm(working_diff, from_label=f'v{base_ver_num}', to_label='Working Draft')}\n\n"
-                f"{format_recipe_markdown(clean_draft, base_ver_num, 'Working Draft')}"
-            )
+    clean_draft = ensure_item_ids(payload.draft_data) if payload.draft_data is not None else None
+    if clean_draft is not None and (working_diff := compute_recipe_diff(base_data, clean_draft)).has_changes:
+        draft_snippet = (
+            "\n\nCurrent unsaved Working Draft (PRESERVE these user edits unless the instruction asks to change them):\n"
+            f"{format_diff_for_llm(working_diff, from_label=f'v{base_ver_num}', to_label='Working Draft')}\n\n"
+            f"{format_recipe_markdown(clean_draft, base_ver_num, 'Working Draft')}"
+        )
 
     draft_prompt = (
         f"Propose an improved next version of this recipe based on v{base_ver_num}, any current Working Draft edits, "
-        f"the cook notes, and the instruction below.\n\n"
+        "the cook notes, and the instruction below.\n\n"
         "IMPORTANT rules for clean diffs:\n"
         "- Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`, `cstep_*`) for every item you keep or modify! "
         "Leave `id` blank only for brand-new items.\n"
-        "- Keep `prep_tasks` and `steps` aligned:\n"
-        f"{PREP_BOWL_RULES}\n"
-        "- Preserve safe Prep-as-You-Go scheduling (use existing `step_xxxx` IDs for `jit_step_id`):\n"
-        f"{JIT_PREP_RULES}\n"
+        f"- Keep `prep_tasks` and `steps` aligned:\n{PREP_BOWL_RULES}\n"
+        f"- Preserve safe Prep-as-You-Go scheduling (use existing `step_xxxx` IDs for `jit_step_id`):\n{JIT_PREP_RULES}\n"
         f"- {BOWL_STEP_REF_RULE}\n"
-        "- ALSO keep `cookbook_steps` synchronized:\n"
-        f"{COOKBOOK_PROSE_RULES}\n"
+        f"- ALSO keep `cookbook_steps` synchronized:\n{COOKBOOK_PROSE_RULES}\n"
         f'- Provide a short, descriptive 2–5 word `version_label` naming the main change from v{base_ver_num} '
         f'(e.g. "Sweeter Almond Sauce", "6-Serving Scale-Up"). Never use generic labels like "AI-refined", "Updated", or "v{base_ver_num + 1}".\n'
-        "- Provide a concise 1-sentence `change_summary` describing what changed and why.\n\n"
+        f"- Provide a concise 1-sentence `change_summary` describing what changed and why.\n\n"
         f"Instruction: {user_goal}{draft_snippet}{chat_snippet}\n"
     )
-
     try:
         envelope = await llm_client.chat_structured(
             config=llm_cfg,
@@ -397,11 +345,8 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
     diff = compute_recipe_diff(base_data, proposed)
 
     return DraftVersionResponse(
-        base_version_id=base_ver_id,
-        base_version_number=base_ver_num,
-        proposed_data=proposed,
+        base_version_id=base_ver_id, base_version_number=base_ver_num, proposed_data=proposed,
         suggested_label=_normalize_draft_label(envelope.version_label, diff),
-        change_summary=envelope.change_summary.strip(),
-        diff=diff,
+        change_summary=envelope.change_summary.strip(), diff=diff,
         incremental_diff=compute_recipe_diff(clean_draft, proposed) if clean_draft is not None else None,
     )

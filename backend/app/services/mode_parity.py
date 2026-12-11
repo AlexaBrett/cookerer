@@ -21,10 +21,7 @@ AuthoritativeMode = Literal["both", "cookbook", "mise_en_place"]
 
 
 class _ParityAuditEnvelope(BaseModel):
-    matches: bool = Field(
-        default=True,
-        description="True ONLY if View A (Mise en Place) and View B (Cookbook Prose) faithfully match.",
-    )
+    matches: bool = Field(default=True, description="True ONLY if View A (Mise en Place) and View B (Cookbook Prose) faithfully match.")
     discrepancies: list[str] = Field(default_factory=list)
     corrected_prep_tasks: list[PrepTaskItem] | None = None
     corrected_steps: list[StepItem] | None = None
@@ -59,18 +56,15 @@ If everything matches cleanly, return `{"matches": true, "discrepancies": []}` w
 
 _SYNC_TO_COOKBOOK_PROMPT = (
     "Convert this recipe's Ingredients, Mise en Place prep bowls, and cooking steps into `cookbook_steps` "
-    "(array of `{id, text, timer_minutes}`):\n"
-    f"{COOKBOOK_PROSE_RULES}"
+    f"(array of `{{id, text, timer_minutes}}`):\n{COOKBOOK_PROSE_RULES}"
 )
 
 _SYNC_TO_MISE_EN_PLACE_PROMPT = (
-    "Convert this recipe's Ingredients and Cookbook Method into a complete **Mise en Place** plan: "
-    "`prep_tasks` plus bowl-annotated `steps`:\n"
+    f"Convert this recipe's Ingredients and Cookbook Method into a complete **Mise en Place** plan: `prep_tasks` plus bowl-annotated `steps`:\n"
     f"{PREP_BOWL_RULES}\n"
     "- Reference exact ingredient IDs (`ing_xxxx`) in `ingredient_ids` for each task.\n"
     f"{JIT_PREP_RULES}\n"
-    f"- Return `steps` in chronological order with exact `timer_minutes` preserving 100% of cooking actions, "
-    f"temperatures, timers, resting, and garnishes. {BOWL_STEP_REF_RULE}"
+    f"- Return `steps` in chronological order with exact `timer_minutes` preserving 100% of cooking actions, temperatures, timers, resting, and garnishes. {BOWL_STEP_REF_RULE}"
 )
 
 
@@ -80,15 +74,10 @@ def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> lis
         return updated
     existing_ids = {s.id for s in existing if s.id}
     used_ids: set[str] = set()
-    explicit: list[str | None] = []
-    for cand in updated:
-        cid = cand.id.strip()
-        if cid in existing_ids and cid not in used_ids:
-            explicit.append(cid)
-            used_ids.add(cid)
-        else:
-            explicit.append(None)
-
+    explicit = [
+        (cid, used_ids.add(cid))[0] if (cid := cand.id.strip()) in existing_ids and cid not in used_ids else None
+        for cand in updated
+    ]
     out: list[StepItem] = []
     for orig, cand, reserved in zip(existing, updated, explicit):
         if reserved is not None:
@@ -114,9 +103,9 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
     used_ids: set[str] = set()
     out: list[PrepTaskItem] = []
     for cand in updated:
-        matched = by_id.get(cand.id.strip()) if cand.id.strip() else None
-        if matched is None:
-            matched = by_key.get((cand.text.strip().lower(), cand.bowl.strip().lower()))
+        matched = (by_id.get(cand.id.strip()) if cand.id.strip() else None) or by_key.get(
+            (cand.text.strip().lower(), cand.bowl.strip().lower())
+        )
         if matched is not None:
             patch: dict[str, object] = {}
             if not cand.id.strip() and matched.id and matched.id not in used_ids:
@@ -127,7 +116,8 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
                 patch["bowl_color"] = matched.bowl_color
             if cand.estimated_minutes is None and matched.estimated_minutes is not None:
                 patch["estimated_minutes"] = matched.estimated_minutes
-            cand = cand.model_copy(update=patch) if patch else cand
+            if patch:
+                cand = cand.model_copy(update=patch)
         if cand.id:
             used_ids.add(cand.id)
         out.append(cand)
@@ -148,17 +138,12 @@ async def verify_and_reconcile_modes(
 
     user_parts = [f"AUTHORITATIVE = {authoritative}\n", format_recipe_markdown(normalized, 1, "Candidate")]
     if original_source and (snippet := original_source.strip()):
-        if len(snippet) > 5000:
-            snippet = snippet[:5000] + "\n...[truncated]"
-        user_parts.append(f"\n## Original Source\n{snippet}")
+        user_parts.append(f"\n## Original Source\n{snippet[:5000] + chr(10) + '...[truncated]' if len(snippet) > 5000 else snippet}")
 
     try:
         audit = await llm_client.chat_structured(
             config=llm_cfg,
-            messages=[
-                {"role": "system", "content": _PARITY_AUDIT_SYSTEM_PROMPT},
-                {"role": "user", "content": "\n".join(user_parts)},
-            ],
+            messages=[{"role": "system", "content": _PARITY_AUDIT_SYSTEM_PROMPT}, {"role": "user", "content": "\n".join(user_parts)}],
             response_model=_ParityAuditEnvelope,
             temperature=0.1,
         )
@@ -180,9 +165,7 @@ async def verify_and_reconcile_modes(
 
     if not updates:
         return normalized, False, audit.discrepancies
-
-    merged = sanitize_recipe_step_bowls(normalized.model_copy(update=updates))
-    return ensure_item_ids(merged), True, audit.discrepancies
+    return ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates))), True, audit.discrepancies
 
 
 async def sync_recipe_modes(
@@ -192,15 +175,11 @@ async def sync_recipe_modes(
 ) -> tuple[RecipeData, bool, list[str]]:
     """Regenerate the opposite mode from the user-edited authoritative mode and parity-verify."""
     base = ensure_item_ids(data)
-
     if source_mode == "mise_en_place":
         source_md = format_recipe_markdown(base.model_copy(update={"cookbook_steps": []}), 1, "Edited")
         env = await llm_client.chat_structured(
             config=llm_cfg,
-            messages=[
-                {"role": "system", "content": _SYNC_TO_COOKBOOK_PROMPT},
-                {"role": "user", "content": source_md},
-            ],
+            messages=[{"role": "system", "content": _SYNC_TO_COOKBOOK_PROMPT}, {"role": "user", "content": source_md}],
             response_model=_SyncToCookbookEnvelope,
             temperature=0.2,
         )
@@ -213,10 +192,7 @@ async def sync_recipe_modes(
         source_md = format_recipe_markdown(base.model_copy(update={"prep_tasks": [], "steps": []}), 1, "Edited")
         env = await llm_client.chat_structured(
             config=llm_cfg,
-            messages=[
-                {"role": "system", "content": _SYNC_TO_MISE_EN_PLACE_PROMPT},
-                {"role": "user", "content": source_md},
-            ],
+            messages=[{"role": "system", "content": _SYNC_TO_MISE_EN_PLACE_PROMPT}, {"role": "user", "content": source_md}],
             response_model=_SyncToMiseEnPlaceEnvelope,
             temperature=0.2,
         )
@@ -224,11 +200,7 @@ async def sync_recipe_modes(
             raise llm_client.LLMError("AI did not return any cooking steps to sync.")
         candidate = sanitize_recipe_step_bowls(
             base.model_copy(
-                update={
-                    "prep_tasks": env.prep_tasks,
-                    "steps": _preserve_step_ids(base.steps, env.steps),
-                    "mode_sync_stale": "",
-                }
+                update={"prep_tasks": env.prep_tasks, "steps": _preserve_step_ids(base.steps, env.steps), "mode_sync_stale": ""}
             )
         )
 

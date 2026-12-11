@@ -4,7 +4,7 @@ import math
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
@@ -19,23 +19,15 @@ def _strip_if_str(v: Any) -> Any:
 
 
 def _coerce_opt_str(v: Any) -> str | None:
-    if v is None:
-        return None
-    cleaned = str(v).strip()
-    return cleaned or None
+    return (str(v).strip() or None) if v is not None else None
 
 
 def _coerce_optional_int(v: Any) -> Any:
-    if v is None or (isinstance(v, str) and not v.strip()):
-        return None
-    return v
+    return None if v is None or (isinstance(v, str) and not v.strip()) else v
 
 
 def _validate_http_url(v: Any) -> str | None:
-    if v is None:
-        return None
-    cleaned = str(v).strip()
-    if not cleaned:
+    if v is None or not (cleaned := str(v).strip()):
         return None
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -44,13 +36,15 @@ def _validate_http_url(v: Any) -> str | None:
 
 
 def _validate_http_url_or_empty(v: Any) -> str:
-    if v is None or not str(v).strip():
-        return ""
-    return _validate_http_url(v) or ""
+    return "" if (v is None or not str(v).strip()) else (_validate_http_url(v) or "")
 
 
 def _coerce_list(v: Any) -> Any:
     return [] if v is None else v
+
+
+def _scalar_str(v: Any) -> str:
+    return "" if v is None or isinstance(v, (bool, list, dict)) else str(v).strip()
 
 
 TrimmedStr = Annotated[str, BeforeValidator(_coerce_str)]
@@ -89,13 +83,11 @@ _BOWL_COLOR_ALIASES: dict[str, PrepBowlColor] = {
     **{k: "plum" for k in ("plum", "purple", "violet", "lavender")},
     **{k: "rose" for k in ("rose", "pink", "berry", "magenta")},
 }
-
 _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
     "": "",
     **{k: "upfront" for k in ("upfront", "before_cooking", "before_start", "start", "first")},
     **{k: "during_step" for k in ("during_step", "during", "inline", "while_cooking", "in_step")},
 }
-
 _STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
 _STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
 _MUST_BE_UPFRONT_RE = re.compile(
@@ -138,8 +130,7 @@ def sanitize_step_bowl_refs(text: str, valid_letters: set[str]) -> str:
         lambda m: f"(Bowl {m.group(1).upper()})" if m.group(1).upper() in valid_letters else "",
         text,
     )
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    return re.sub(r"\s+([,.;:!?])", r"\1", cleaned).strip()
+    return re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", cleaned)).strip()
 
 
 def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
@@ -157,10 +148,7 @@ def _coerce_estimated_minutes(v: Any) -> int | None:
             return None
         rounded = int(round(v))
         return min(1440, rounded) if rounded >= 1 else None
-    if isinstance(v, str):
-        stripped = v.strip()
-        if not stripped or stripped.startswith("-"):
-            return None
+    if isinstance(v, str) and (stripped := v.strip()) and not stripped.startswith("-"):
         hr = re.search(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", stripped, re.IGNORECASE)
         mn = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b", stripped, re.IGNORECASE)
         if hr or mn:
@@ -175,49 +163,23 @@ def _coerce_estimated_minutes(v: Any) -> int | None:
 
 class PrepTaskItem(BaseModel):
     id: TrimmedStr = ""
-    text: TrimmedStr = Field(
-        ...,
-        min_length=1,
-        description="Single concise prep action/item going into this bowl (no redundant 'place in a bowl' prose).",
-    )
+    text: TrimmedStr = Field(..., min_length=1, description="Concise prep action/item for this bowl.")
     ingredient_ids: list[str] = Field(default_factory=list)
-    bowl: str = Field(
-        default="",
-        max_length=60,
-        description="Concrete name of ONE physical bowl/container whose contents enter the pan together.",
-    )
-    bowl_color: PrepBowlColor = Field(
-        default="",
-        description="Consistent color token for this physical bowl: terracotta, amber, sage, teal, sky, indigo, plum, or rose.",
-    )
-    estimated_minutes: int | None = Field(
-        default=None,
-        ge=1,
-        le=1440,
-        description="Realistic integer minutes to complete this single prep task.",
-    )
-    jit_placement: PrepJitPlacement = Field(
-        default="",
-        description="'upfront' (before heat) or 'during_step' (fits safely inside an earlier passive timed step).",
-    )
-    jit_step_id: str = Field(
-        default="",
-        description="Step ID (or 1-based step number during initial parse) of the earlier passive timed step.",
-    )
+    bowl: str = Field(default="", max_length=60, description="Name of ONE physical bowl/container entering the pan together.")
+    bowl_color: PrepBowlColor = Field(default="", description="Color token: terracotta, amber, sage, teal, sky, indigo, plum, or rose.")
+    estimated_minutes: int | None = Field(default=None, ge=1, le=1440, description="Integer minutes for this single prep task.")
+    jit_placement: PrepJitPlacement = Field(default="", description="'upfront' (before heat) or 'during_step' (fits earlier passive timed step).")
+    jit_step_id: str = Field(default="", description="Step ID (or 1-based step number during parse) of that earlier passive step.")
 
     @field_validator("bowl", mode="before")
     @classmethod
     def _clean_bowl(cls, v: Any) -> str:
-        if v is None or isinstance(v, (bool, list, dict)):
-            return ""
-        return re.sub(r"\s+", " ", str(v)).strip()[:60].strip()
+        return re.sub(r"\s+", " ", _scalar_str(v))[:60].strip()
 
     @field_validator("bowl_color", mode="before")
     @classmethod
     def _coerce_bowl_color(cls, v: Any) -> PrepBowlColor:
-        if v is None or isinstance(v, (bool, list, dict)):
-            return ""
-        return _BOWL_COLOR_ALIASES.get(str(v).strip().lower(), "")
+        return _BOWL_COLOR_ALIASES.get(_scalar_str(v).lower(), "")
 
     @field_validator("estimated_minutes", mode="before")
     @classmethod
@@ -227,14 +189,12 @@ class PrepTaskItem(BaseModel):
     @field_validator("jit_placement", mode="before")
     @classmethod
     def _coerce_jit(cls, v: Any) -> PrepJitPlacement:
-        if v is None or isinstance(v, (bool, list, dict)):
-            return ""
-        return _JIT_PLACEMENT_ALIASES.get(re.sub(r"[\s-]+", "_", str(v).strip().lower()), "")
+        return _JIT_PLACEMENT_ALIASES.get(re.sub(r"[\s-]+", "_", _scalar_str(v).lower()), "")
 
     @field_validator("jit_step_id", mode="before")
     @classmethod
     def _clean_jit_step_id(cls, v: Any) -> str:
-        return "" if v is None or isinstance(v, (bool, list, dict)) else str(v).strip()
+        return _scalar_str(v)
 
     @field_validator("ingredient_ids", mode="before")
     @classmethod
@@ -291,13 +251,15 @@ class RecipeData(BaseModel):
             raw_items = list(v)
         else:
             raise ValueError("tags must be a list of strings or comma-separated string.")
-        seen: set[str] = set()
-        out: list[str] = []
-        for raw in raw_items:
-            if raw is not None and (tag := str(raw).strip().lower()) and tag not in seen:
-                seen.add(tag)
-                out.append(tag)
-        return out
+        return list(dict.fromkeys(tag for raw in raw_items if raw is not None and (tag := str(raw).strip().lower())))
+
+
+def _assign_unique_id(item: Any, used: set[str], prefix: str) -> str:
+    item.id = item.id.strip()
+    if not item.id or item.id in used:
+        item.id = f"{prefix}_{uuid.uuid4().hex[:8]}"
+    used.add(item.id)
+    return item.id
 
 
 def ensure_item_ids(data: RecipeData) -> RecipeData:
@@ -306,10 +268,7 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
 
     used_ing: set[str] = set()
     for ing in cloned.ingredients:
-        ing.id = ing.id.strip()
-        if not ing.id or ing.id in used_ing:
-            ing.id = f"ing_{uuid.uuid4().hex[:8]}"
-        used_ing.add(ing.id)
+        _assign_unique_id(ing, used_ing, "ing")
 
     used_step: set[str] = set()
     step_by_id: dict[str, StepItem] = {}
@@ -317,13 +276,8 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     step_idx_by_id: dict[str, int] = {}
     first_step_idx_by_letter: dict[str, int] = {}
     for idx0, step in enumerate(cloned.steps):
-        step.id = step.id.strip()
-        if not step.id or step.id in used_step:
-            step.id = f"step_{uuid.uuid4().hex[:8]}"
-        used_step.add(step.id)
-        step_by_id[step.id] = step
-        step_by_num[idx0 + 1] = step
-        step_idx_by_id[step.id] = idx0
+        _assign_unique_id(step, used_step, "step")
+        step_by_id[step.id], step_by_num[idx0 + 1], step_idx_by_id[step.id] = step, step, idx0
         for m in _STEP_BOWL_REF_RE.finditer(step.text):
             first_step_idx_by_letter.setdefault(m.group(1).upper(), idx0)
 
@@ -336,23 +290,17 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     bowl_colors: dict[str, PrepBowlColor] = {}
     used_minutes_by_step: dict[str, int] = {}
     for prep in cloned.prep_tasks:
-        prep.id = prep.id.strip()
-        if not prep.id or prep.id in used_prep:
-            prep.id = f"prep_{uuid.uuid4().hex[:8]}"
-        used_prep.add(prep.id)
+        _assign_unique_id(prep, used_prep, "prep")
         prep.ingredient_ids = list(dict.fromkeys(r for r in prep.ingredient_ids if r in used_ing))
-
         if not prep.bowl:
             prep.bowl_color = ""
         elif prep.bowl_color:
             bowl_colors.setdefault(prep.bowl.lower(), prep.bowl_color)
 
-        # Enforce Prep-as-You-Go safety rules (advance prep upfront, strictly earlier passive step, time budget)
         if prep.jit_placement == "during_step":
             bowl_key = prep.bowl.lower() if prep.bowl else ""
             must_be_upfront = bool(
-                (bowl_key and bowl_key in upfront_bowls)
-                or _MUST_BE_UPFRONT_RE.search(f"{prep.bowl} {prep.text}")
+                (bowl_key and bowl_key in upfront_bowls) or _MUST_BE_UPFRONT_RE.search(f"{prep.bowl} {prep.text}")
             )
             target_step = None if must_be_upfront else step_by_id.get(prep.jit_step_id)
             if not must_be_upfront and target_step is None and (m := _STEP_NUM_REF_RE.fullmatch(prep.jit_step_id)):
@@ -360,13 +308,8 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
 
             if target_step is not None:
                 target_idx = step_idx_by_id[target_step.id]
-                bowl_letter = bowl_letters.get(bowl_key) if bowl_key else None
-                first_used_idx = first_step_idx_by_letter.get(bowl_letter) if bowl_letter else None
-                order_ok = (
-                    target_idx < first_used_idx
-                    if first_used_idx is not None
-                    else target_idx < len(cloned.steps) - 1
-                )
+                first_used_idx = first_step_idx_by_letter.get(bowl_letters.get(bowl_key, "")) if bowl_key else None
+                order_ok = (target_idx < first_used_idx) if first_used_idx is not None else (target_idx < len(cloned.steps) - 1)
                 budget = safe_during_step_budget_minutes(target_step.timer_minutes)
                 task_mins = prep.estimated_minutes if prep.estimated_minutes is not None else DEFAULT_PREP_TASK_MINUTES
                 used_mins = used_minutes_by_step.get(target_step.id, 0)
@@ -385,10 +328,7 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
             prep.bowl_color = canonical
 
     for cstep in cloned.cookbook_steps:
-        cstep.id = cstep.id.strip()
-        if not cstep.id or cstep.id in used_step:
-            cstep.id = f"cstep_{uuid.uuid4().hex[:8]}"
-        used_step.add(cstep.id)
+        _assign_unique_id(cstep, used_step, "cstep")
         if cleaned_text := sanitize_step_bowl_refs(cstep.text, set()):
             cstep.text = cleaned_text
 
@@ -411,18 +351,22 @@ class TagDiff(BaseModel):
     removed: list[str] = Field(default_factory=list)
 
 
+_ItemT = TypeVar("_ItemT")
+_ModT = TypeVar("_ModT")
+
+
+class ListDiff(BaseModel, Generic[_ItemT, _ModT]):
+    added: list[_ItemT] = Field(default_factory=list)
+    removed: list[_ItemT] = Field(default_factory=list)
+    modified: list[_ModT] = Field(default_factory=list)
+    reordered: bool = False
+
+
 class IngredientModification(BaseModel):
     id: str
     before: IngredientItem
     after: IngredientItem
     changes: dict[str, dict[str, str]]
-
-
-class IngredientDiff(BaseModel):
-    added: list[IngredientItem] = Field(default_factory=list)
-    removed: list[IngredientItem] = Field(default_factory=list)
-    modified: list[IngredientModification] = Field(default_factory=list)
-    reordered: bool = False
 
 
 class TextDiffToken(BaseModel):
@@ -441,13 +385,6 @@ class PrepTaskModification(BaseModel):
     schedule_changed: dict[str, str] | None = None
 
 
-class PrepTaskDiff(BaseModel):
-    added: list[PrepTaskItem] = Field(default_factory=list)
-    removed: list[PrepTaskItem] = Field(default_factory=list)
-    modified: list[PrepTaskModification] = Field(default_factory=list)
-    reordered: bool = False
-
-
 class StepModification(BaseModel):
     id: str
     before_index: int
@@ -458,11 +395,9 @@ class StepModification(BaseModel):
     timer_changed: dict[str, int | None] | None = None
 
 
-class StepDiff(BaseModel):
-    added: list[StepItem] = Field(default_factory=list)
-    removed: list[StepItem] = Field(default_factory=list)
-    modified: list[StepModification] = Field(default_factory=list)
-    reordered: bool = False
+IngredientDiff = ListDiff[IngredientItem, IngredientModification]
+PrepTaskDiff = ListDiff[PrepTaskItem, PrepTaskModification]
+StepDiff = ListDiff[StepItem, StepModification]
 
 
 class RecipeDiff(BaseModel):
@@ -517,28 +452,24 @@ class NoteUpdate(BaseModel):
     cooked_at: OptTrimmedStr = Field(default=None, max_length=32)
 
 
-class VersionSummaryOut(BaseModel):
+class _VersionBase(BaseModel):
     id: str
     recipe_id: str
     version_number: int
     label: str
     parent_version_id: str | None
     change_summary: str
+    created_at: datetime
+
+
+class VersionSummaryOut(_VersionBase):
     diff_stats: dict[str, int] = Field(default_factory=dict)
     notes_count: int = 0
-    created_at: datetime
 
 
-class VersionDetailOut(BaseModel):
-    id: str
-    recipe_id: str
-    version_number: int
-    label: str
-    parent_version_id: str | None
+class VersionDetailOut(_VersionBase):
     data: RecipeData
     diff_from_parent: RecipeDiff | None = None
-    change_summary: str
-    created_at: datetime
 
 
 class VersionCreate(BaseModel):
@@ -578,13 +509,18 @@ class RecipeUpdate(BaseModel):
     source_url: OptHttpUrl = None
 
 
-class RecipeListItemOut(BaseModel):
+class _RecipeBase(BaseModel):
     id: str
     title: str
     description: str
     source_type: str
     image_url: str | None = None
     current_version_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RecipeListItemOut(_RecipeBase):
     current_version_number: int
     versions_count: int
     notes_count: int
@@ -592,24 +528,14 @@ class RecipeListItemOut(BaseModel):
     tags: list[str]
     prep_time_minutes: int | None
     cook_time_minutes: int | None
-    created_at: datetime
-    updated_at: datetime
 
 
-class RecipeDetailOut(BaseModel):
-    id: str
-    title: str
-    description: str
+class RecipeDetailOut(_RecipeBase):
     source_url: str | None
-    source_type: str
     source_raw: str
-    image_url: str | None = None
-    current_version_id: str | None
     active_version: VersionDetailOut
     versions: list[VersionSummaryOut]
     notes: list[NoteOut]
-    created_at: datetime
-    updated_at: datetime
 
 
 class CompareVersionsOut(BaseModel):
@@ -753,8 +679,7 @@ class SettingsUpdate(BaseModel):
     def _check_whisper_url(cls, v: Any) -> str | None:
         if v is None:
             return None
-        cleaned = str(v).strip()
-        return _validate_http_url(cleaned) if cleaned else ""
+        return _validate_http_url(cleaned) if (cleaned := str(v).strip()) else ""
 
 
 class GeminiTestRequest(BaseModel):

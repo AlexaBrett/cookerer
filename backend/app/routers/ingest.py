@@ -48,31 +48,24 @@ _PARSE_SYSTEM_PROMPT = (
     "structured recipe JSON matching the schema.\n\n"
     "Rules:\n"
     "- Split every ingredient cleanly into `amount`, `unit`, `item`, `notes`, and optional `group`. Leave `id` empty.\n"
-    "- Extract `prep_tasks` for Mise en Place organized by **individual physical Prep Bowls / containers**:\n"
-    f"{PREP_BOWL_RULES}\n"
+    f"- Extract `prep_tasks` for Mise en Place organized by **individual physical Prep Bowls / containers**:\n{PREP_BOWL_RULES}\n"
     "- Also set **Prep-as-You-Go** fields on every prep task (when `jit_placement` is `'during_step'`, set "
-    "`jit_step_id` to that earlier passive step's 1-based step number like `'2'`):\n"
-    f"{JIT_PREP_RULES}\n"
+    f"`jit_step_id` to that earlier passive step's 1-based step number like `'2'`):\n{JIT_PREP_RULES}\n"
     f"- Keep `steps` clear, concise, and actionable with `timer_minutes` on timed steps. {BOWL_STEP_REF_RULE}\n"
-    "- ALSO generate `cookbook_steps`:\n"
-    f"{COOKBOOK_PROSE_RULES}\n"
+    f"- ALSO generate `cookbook_steps`:\n{COOKBOOK_PROSE_RULES}\n"
     "- Generate 2-5 concise lowercase `tags`. Do not invent ingredients absent from the source."
 )
 
 _GENERATE_PREP_PROMPT = (
     "Generate a practical Mise en Place checklist organized by **individual physical Prep Bowls / containers** "
     "(chopping, mincing, measuring, marinating, soaking, preheating) to complete BEFORE active cooking.\n"
-    "CRITICAL BOWL RULES:\n"
-    f"{PREP_BOWL_RULES}\n"
+    f"CRITICAL BOWL RULES:\n{PREP_BOWL_RULES}\n"
     "- Reference exact ingredient IDs (`ing_xxxx`) in `ingredient_ids` for each task.\n"
     "- ALSO return `steps`: copy EVERY existing step in the exact same order, keeping each step's exact `id` "
-    "(`step_xxxx`), `timer_minutes`, and instructions, updating ONLY the `(Bowl A)`, `(Bowl B)` markers. "
-    f"{BOWL_STEP_REF_RULE}\n"
+    f"(`step_xxxx`), `timer_minutes`, and instructions, updating ONLY the `(Bowl A)`, `(Bowl B)` markers. {BOWL_STEP_REF_RULE}\n"
     "- Also set **Prep-as-You-Go** timing on every task (when `jit_placement` is `'during_step'`, set `jit_step_id` "
-    "to that earlier passive step's exact `step_xxxx` ID):\n"
-    f"{JIT_PREP_RULES}\n"
-    "- ALSO return `cookbook_steps`:\n"
-    f"{COOKBOOK_PROSE_RULES}"
+    f"to that earlier passive step's exact `step_xxxx` ID):\n{JIT_PREP_RULES}\n"
+    f"- ALSO return `cookbook_steps`:\n{COOKBOOK_PROSE_RULES}"
 )
 
 
@@ -125,13 +118,12 @@ async def parse_recipe(payload: IngestParseRequest):
     jsonld_node: dict | None = None
     social_method: str | None = None
     candidate_image_url: str | None = None
-
     llm_cfg, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
 
     if url and not raw_text:
         source_type = "url"
-        if social_extractor.is_social_video_url(url):
-            try:
+        try:
+            if social_extractor.is_social_video_url(url):
                 social_res = await social_extractor.extract_social_recipe_text(
                     url,
                     whisper_base_url=whisper_base_url,
@@ -142,28 +134,21 @@ async def parse_recipe(payload: IngestParseRequest):
                     cookies_path=settings.ytdlp_cookies_path,
                 )
                 raw_text, social_method, candidate_image_url = (
-                    social_res.text,
-                    social_res.extraction_method,
-                    social_res.thumbnail_url,
+                    social_res.text, social_res.extraction_method, social_res.thumbnail_url,
                 )
-            except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-        else:
-            try:
+            else:
                 raw_text, jsonld_node, candidate_image_url = await scraper.fetch_url_with_image(url)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     async def _fetch_thumbnail_best_effort() -> str | None:
         img_url = candidate_image_url
         if not img_url and source_url and source_type == "paste":
             try:
                 img_url = (
-                    await social_extractor.extract_social_thumbnail_url(
-                        source_url, cookies_path=settings.ytdlp_cookies_path
-                    )
+                    await social_extractor.extract_social_thumbnail_url(source_url, cookies_path=settings.ytdlp_cookies_path)
                     if social_extractor.is_social_video_url(source_url)
                     else await scraper.fetch_image_url_from_page(source_url)
                 )
@@ -172,17 +157,23 @@ async def parse_recipe(payload: IngestParseRequest):
         return await image_store.download_and_store_image(img_url, referer=source_url) if img_url else None
 
     thumb_task = asyncio.create_task(_fetch_thumbnail_best_effort()) if (candidate_image_url or source_url) else None
-
-    async def _resolve_thumbnail() -> tuple[str | None, str | None]:
-        if thumb_task is None:
-            return None, None
-        try:
-            fname = await thumb_task
-        except Exception:
-            fname = None
-        return fname, image_store.image_url_for(fname)
-
     returned_image = False
+
+    async def _build_response(method: str, data: RecipeData) -> IngestParseResponse:
+        nonlocal returned_image
+        fname: str | None = None
+        if thumb_task is not None:
+            try:
+                fname = await thumb_task
+            except Exception:
+                fname = None
+        returned_image = True
+        return IngestParseResponse(
+            source_type="url" if source_type == "url" else "paste",
+            source_url=source_url, source_raw=raw_text, extraction_method=method,
+            image_filename=fname, image_url=image_store.image_url_for(fname), data=data,
+        )
+
     try:
         parsed = await llm_client.chat_structured(
             config=llm_cfg,
@@ -191,37 +182,15 @@ async def parse_recipe(payload: IngestParseRequest):
             temperature=0.1,
         )
         prefix = social_method or ("jsonld" if jsonld_node else "")
-        extraction_method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
-        normalized = sanitize_recipe_step_bowls(ensure_item_ids(parsed))
+        method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
         reconciled, _, _ = await mode_parity.verify_and_reconcile_modes(
-            llm_cfg, normalized, original_source=raw_text, authoritative="both"
+            llm_cfg, sanitize_recipe_step_bowls(ensure_item_ids(parsed)), original_source=raw_text, authoritative="both"
         )
-        image_filename, image_url = await _resolve_thumbnail()
-        returned_image = True
-        return IngestParseResponse(
-            source_type="url" if source_type == "url" else "paste",
-            source_url=source_url,
-            source_raw=raw_text,
-            extraction_method=extraction_method,
-            image_filename=image_filename,
-            image_url=image_url,
-            data=reconciled.model_copy(update={"mode_sync_stale": ""}),
-        )
+        return await _build_response(method, reconciled.model_copy(update={"mode_sync_stale": ""}))
     except llm_client.LLMError as exc:
         if jsonld_node is not None:
             try:
-                fallback = scraper.jsonld_to_recipe_data(jsonld_node)
-                image_filename, image_url = await _resolve_thumbnail()
-                returned_image = True
-                return IngestParseResponse(
-                    source_type="url",
-                    source_url=source_url,
-                    source_raw=raw_text,
-                    extraction_method="jsonld_fallback",
-                    image_filename=image_filename,
-                    image_url=image_url,
-                    data=fallback,
-                )
+                return await _build_response("jsonld_fallback", scraper.jsonld_to_recipe_data(jsonld_node))
             except Exception as fb_exc:
                 raise HTTPException(
                     status_code=422, detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}"
@@ -237,11 +206,10 @@ async def parse_recipe(payload: IngestParseRequest):
                     pass
             if not returned_image and thumb_task.done() and not thumb_task.cancelled():
                 try:
-                    orphan = thumb_task.result()
+                    if orphan := thumb_task.result():
+                        await asyncio.to_thread(image_store.delete_image_file, orphan)
                 except Exception:
-                    orphan = None
-                if orphan:
-                    await asyncio.to_thread(image_store.delete_image_file, orphan)
+                    pass
 
 
 @router.post("/recipes/{recipe_id}/mise-en-place/generate", response_model=MiseEnPlaceGenerateResponse)
@@ -259,8 +227,7 @@ async def generate_mise_en_place(recipe_id: str, payload: MiseEnPlaceGenerateReq
 
     base = ensure_item_ids(data)
     effective_prep = envelope.prep_tasks or base.prep_tasks
-    valid_letters = set(get_bowl_letter_map(effective_prep).values())
-    merged_steps = _merge_bowl_annotated_steps(base.steps, envelope.steps, valid_letters)
+    merged_steps = _merge_bowl_annotated_steps(base.steps, envelope.steps, set(get_bowl_letter_map(effective_prep).values()))
     candidate = ensure_item_ids(
         base.model_copy(
             update={

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
-import re
 import socket
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
@@ -11,6 +10,8 @@ from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
+
+from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -40,9 +41,7 @@ def validate_ollama_base_url(raw_url: str) -> str:
     """Validate and canonicalize an Ollama base URL as a clean http(s) origin."""
     cleaned = (raw_url or "").strip()
     if any(ch in cleaned for ch in ("?", "#", ";", "@", "\\")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError(
-            "Ollama base URL must not contain credentials, whitespace, backslashes, query strings, or fragments."
-        )
+        raise ValueError("Ollama base URL must not contain credentials, whitespace, backslashes, query strings, or fragments.")
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Ollama base URL must be a valid http:// or https:// URL.")
@@ -50,9 +49,7 @@ def validate_ollama_base_url(raw_url: str) -> str:
         raise ValueError("Ollama base URL must not contain credentials.")
     if parsed.path not in ("", "/"):
         raise ValueError("Ollama base URL should be an origin only (e.g. http://192.168.1.50:11434).")
-
-    port = parsed.port
-    if port is not None and not (1 <= port <= 65535):
+    if parsed.port is not None and not (1 <= parsed.port <= 65535):
         raise ValueError("Ollama base URL port must be between 1 and 65535.")
 
     hostname = parsed.hostname
@@ -65,8 +62,7 @@ def validate_ollama_base_url(raw_url: str) -> str:
             raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
         if _check_not_blocked_ip(host_part) and ":" in host_part:
             host_part = f"[{host_part}]"
-
-    return f"{parsed.scheme}://{host_part}{f':{port}' if port is not None else ''}"
+    return f"{parsed.scheme}://{host_part}{f':{parsed.port}' if parsed.port is not None else ''}"
 
 
 async def _ensure_ollama_host_safe(safe_url: str) -> None:
@@ -94,20 +90,7 @@ async def _prepare_request(
         raise OllamaError(str(exc)) from exc
     if transport is None:
         await _ensure_ollama_host_safe(safe_url)
-    kwargs: dict[str, Any] = {"timeout": timeout}
-    if transport is not None:
-        kwargs["transport"] = transport
-    return safe_url, kwargs
-
-
-def _extract_json_block(raw: str) -> str:
-    text = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
-    return fence.group(1).strip() if fence else text
-
-
-def _err_detail(exc: Exception) -> str:
-    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    return safe_url, make_client_kwargs(timeout, transport, follow_redirects=False)
 
 
 async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
@@ -130,21 +113,18 @@ async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | No
     except Exception as exc:
         raise OllamaError(f"Could not reach Ollama at {safe_url}: {type(exc).__name__}") from exc
 
-    out: list[dict] = []
-    for m in raw_models:
-        if not isinstance(m, dict) or not m.get("name"):
-            continue
-        details = m.get("details") if isinstance(m.get("details"), dict) else {}
-        out.append(
-            {
-                "name": str(m["name"]),
-                "size": m.get("size"),
-                "modified_at": m.get("modified_at"),
-                "parameter_size": details.get("parameter_size"),
-                "quantization_level": details.get("quantization_level"),
-            }
-        )
-    return out
+    return [
+        {
+            "name": str(m["name"]),
+            "size": m.get("size"),
+            "modified_at": m.get("modified_at"),
+            "parameter_size": details.get("parameter_size"),
+            "quantization_level": details.get("quantization_level"),
+        }
+        for m in raw_models
+        if isinstance(m, dict) and m.get("name")
+        for details in (m.get("details") if isinstance(m.get("details"), dict) else {},)
+    ]
 
 
 async def check_connection(base_url: str) -> tuple[bool, list[str], str | None]:
@@ -168,11 +148,8 @@ async def chat_structured(
         base_url, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     payload = {
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "format": response_model.model_json_schema(),
-        "options": {"temperature": temperature},
+        "model": model, "messages": messages, "stream": False,
+        "format": response_model.model_json_schema(), "options": {"temperature": temperature},
     }
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
@@ -182,19 +159,17 @@ async def chat_structured(
     except httpx.HTTPStatusError as exc:
         raise OllamaError(f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:300]}") from exc
     except Exception as exc:
-        raise OllamaError(f"Failed calling Ollama at {safe_url}: {_err_detail(exc)}") from exc
+        raise OllamaError(f"Failed calling Ollama at {safe_url}: {err_detail(exc)}") from exc
 
     if not isinstance(data, dict):
         raise OllamaError("Ollama returned a non-object JSON payload.")
     if data.get("error"):
         raise OllamaError(f"Ollama error: {data['error']}")
-    msg = data.get("message")
-    content = msg.get("content", "") if isinstance(msg, dict) else ""
+    content = data["message"].get("content", "") if isinstance(data.get("message"), dict) else ""
     if not content:
         raise OllamaError("Ollama returned an empty response.")
-
     try:
-        return response_model.model_validate(json.loads(_extract_json_block(content)))
+        return response_model.model_validate(json.loads(extract_json_block(content, strip_think=True)))
     except Exception as exc:
         raise OllamaError(f"Ollama output did not match expected schema: {exc}") from exc
 
@@ -221,15 +196,11 @@ async def chat_stream(
                     body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                     raise OllamaError(f"Ollama returned HTTP {resp.status_code}: {body}")
                 async for line in resp.aiter_lines():
-                    if not line.strip():
-                        continue
-                    chunk = json.loads(line)
-                    if not isinstance(chunk, dict):
+                    if not line.strip() or not isinstance(chunk := json.loads(line), dict):
                         continue
                     if chunk.get("error"):
                         raise OllamaError(f"Ollama error: {chunk['error']}")
-                    msg = chunk.get("message")
-                    if isinstance(msg, dict) and (token := msg.get("content", "")):
+                    if isinstance(msg := chunk.get("message"), dict) and (token := msg.get("content", "")):
                         yield token
                     if chunk.get("done"):
                         saw_done = True
@@ -237,7 +208,7 @@ async def chat_stream(
     except OllamaError:
         raise
     except Exception as exc:
-        raise OllamaError(f"Streaming error from Ollama at {safe_url}: {_err_detail(exc)}") from exc
+        raise OllamaError(f"Streaming error from Ollama at {safe_url}: {err_detail(exc)}") from exc
 
     if not saw_done:
         raise OllamaError("Ollama stream terminated unexpectedly before completion.")
