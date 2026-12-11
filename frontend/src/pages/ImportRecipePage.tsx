@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ClipboardPaste, FilePenLine, Globe, Image as ImageIcon, Loader2, Mic, Sparkles, X } from 'lucide-react';
+import {
+  ClipboardPaste,
+  FilePenLine,
+  Globe,
+  Image as ImageIcon,
+  ImagePlus,
+  Link2,
+  Loader2,
+  Mic,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 import { api } from '../api/client';
 import { RecipeEditor } from '../components/RecipeEditor';
 import type { RecipeData } from '../types/recipe';
@@ -77,8 +89,27 @@ export function ImportRecipePage() {
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
+  const [photoAction, setPhotoAction] = useState<'upload' | 'url' | null>(null);
+  const photoBusy = photoAction !== null;
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [showPhotoUrlForm, setShowPhotoUrlForm] = useState(false);
+  const [photoUrlValue, setPhotoUrlValue] = useState('');
   const mountedRef = useRef(true);
   const parseAbortRef = useRef<AbortController | null>(null);
+  const photoAbortRef = useRef<AbortController | null>(null);
+  const photoSessionRef = useRef(0);
+  const photoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetPhotoState = useCallback(() => {
+    photoSessionRef.current += 1;
+    photoAbortRef.current?.abort();
+    photoAbortRef.current = null;
+    setPhotoAction(null);
+    setPhotoError(null);
+    setShowPhotoUrlForm(false);
+    setPhotoUrlValue('');
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -86,6 +117,8 @@ export function ImportRecipePage() {
       mountedRef.current = false;
       parseAbortRef.current?.abort();
       parseAbortRef.current = null;
+      photoAbortRef.current?.abort();
+      photoAbortRef.current = null;
     };
   }, []);
 
@@ -107,6 +140,7 @@ export function ImportRecipePage() {
       targetTranscribeMode: 'auto' | 'always' | 'never'
     ) => {
       parseAbortRef.current?.abort();
+      resetPhotoState();
       const controller = new AbortController();
       parseAbortRef.current = controller;
 
@@ -141,7 +175,7 @@ export function ImportRecipePage() {
         }
       }
     },
-    []
+    [resetPhotoState]
   );
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
@@ -155,6 +189,7 @@ export function ImportRecipePage() {
       extractFirstHttpUrl(urlParam) || extractFirstHttpUrl(textParam) || extractFirstHttpUrl(titleParam);
 
     if (sharedUrl) {
+      resetPhotoState();
       setMode('url');
       setScrapeUrl(sharedUrl);
       setTranscribeMode('auto');
@@ -168,6 +203,7 @@ export function ImportRecipePage() {
       const combinedText = [titleParam, textParam, safeFallbackUrlText].filter(Boolean).join('\n\n');
       if (combinedText) {
         parseAbortRef.current?.abort();
+        resetPhotoState();
         setPendingAutoUrl(null);
         setParsing(false);
         setMode('paste');
@@ -177,7 +213,7 @@ export function ImportRecipePage() {
       }
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, resetPhotoState]);
 
   useEffect(() => {
     if (!pendingAutoUrl) return;
@@ -195,6 +231,127 @@ export function ImportRecipePage() {
     );
   };
 
+  const activeImportImage = parsedDraft
+    ? parsedDraft.imageFilename && parsedDraft.imageUrl
+      ? { filename: parsedDraft.imageFilename, url: parsedDraft.imageUrl }
+      : null
+    : manualImage;
+
+  const setImportImage = (next: { filename: string; url: string } | null) => {
+    if (parsedDraft) {
+      setParsedDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              imageFilename: next?.filename ?? null,
+              imageUrl: next?.url ?? null,
+            }
+          : prev
+      );
+    } else {
+      setManualImage(next);
+    }
+  };
+
+  const handleImportPhotoUpload = async (file: File) => {
+    if (photoBusy) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError('Photo must be 5 MB or smaller.');
+      return;
+    }
+    photoAbortRef.current?.abort();
+    const controller = new AbortController();
+    photoAbortRef.current = controller;
+    const session = photoSessionRef.current;
+    const targetDraft = parsedDraft;
+
+    setPhotoAction('upload');
+    setPhotoError(null);
+    try {
+      const res = await api.uploadStandaloneImage(file, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        photoSessionRef.current !== session
+      ) {
+        return;
+      }
+      if (targetDraft) {
+        setParsedDraft((prev) =>
+          prev === targetDraft
+            ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url }
+            : prev
+        );
+      } else {
+        setManualImage({ filename: res.image_filename, url: res.image_url });
+      }
+      setShowPhotoUrlForm(false);
+      setPhotoUrlValue('');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        photoSessionRef.current === session
+      ) {
+        setPhotoError(err instanceof Error ? err.message : 'Could not upload photo.');
+      }
+    } finally {
+      if (mountedRef.current && photoAbortRef.current === controller) {
+        photoAbortRef.current = null;
+        setPhotoAction(null);
+      }
+    }
+  };
+
+  const handleImportPhotoFetchUrl = async (targetUrl: string) => {
+    const trimmed = targetUrl.trim();
+    if (!trimmed || photoBusy) return;
+    photoAbortRef.current?.abort();
+    const controller = new AbortController();
+    photoAbortRef.current = controller;
+    const session = photoSessionRef.current;
+    const targetDraft = parsedDraft;
+
+    setPhotoAction('url');
+    setPhotoError(null);
+    try {
+      const res = await api.fetchStandaloneImage(trimmed, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        photoSessionRef.current !== session
+      ) {
+        return;
+      }
+      if (targetDraft) {
+        setParsedDraft((prev) =>
+          prev === targetDraft
+            ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url }
+            : prev
+        );
+      } else {
+        setManualImage({ filename: res.image_filename, url: res.image_url });
+      }
+      setShowPhotoUrlForm(false);
+      setPhotoUrlValue('');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        photoSessionRef.current === session
+      ) {
+        setPhotoError(err instanceof Error ? err.message : 'Could not grab photo from URL.');
+      }
+    } finally {
+      if (mountedRef.current && photoAbortRef.current === controller) {
+        photoAbortRef.current = null;
+        setPhotoAction(null);
+      }
+    }
+  };
+
   const handleSave = async ({ data, label }: { data: RecipeData; label: string }) => {
     setSaving(true);
     try {
@@ -202,7 +359,7 @@ export function ImportRecipePage() {
         source_type: parsedDraft?.sourceType ?? 'manual',
         source_url: parsedDraft ? parsedDraft.sourceUrl : null,
         source_raw: parsedDraft ? parsedDraft.sourceRaw : '',
-        image_filename: parsedDraft ? parsedDraft.imageFilename : null,
+        image_filename: activeImportImage?.filename ?? null,
         label: label || 'Original',
         data,
       });
@@ -239,6 +396,7 @@ export function ImportRecipePage() {
                 aria-pressed={active}
                 onClick={() => {
                   parseAbortRef.current?.abort();
+                  resetPhotoState();
                   setPendingAutoUrl(null);
                   setParsing(false);
                   setMode(tab.id as 'paste' | 'url' | 'manual');
@@ -378,6 +536,7 @@ export function ImportRecipePage() {
               type="button"
               onClick={() => {
                 parseAbortRef.current?.abort();
+                resetPhotoState();
                 setPendingAutoUrl(null);
                 setParsing(false);
                 setParseError(null);
@@ -421,7 +580,10 @@ export function ImportRecipePage() {
               </span>
               <button
                 type="button"
-                onClick={() => setParsedDraft(null)}
+                onClick={() => {
+                  resetPhotoState();
+                  setParsedDraft(null);
+                }}
                 className="font-semibold underline hover:text-[#1F1B18]"
               >
                 {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
@@ -429,39 +591,141 @@ export function ImportRecipePage() {
             </div>
           )}
 
-          {parsedDraft?.imageUrl && (
-            <div className="flex items-center gap-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3">
+          <input
+            ref={photoFileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            className="hidden"
+            aria-label="Upload recipe photo"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) {
+                void handleImportPhotoUpload(file);
+              }
+            }}
+          />
+
+          {activeImportImage ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3">
               <img
-                src={parsedDraft.imageUrl}
-                alt={parsedDraft.data.title || 'Recipe thumbnail preview'}
-                onError={() =>
-                  setParsedDraft((prev) =>
-                    prev ? { ...prev, imageFilename: null, imageUrl: null } : prev
-                  )
-                }
+                src={activeImportImage.url}
+                alt={parsedDraft?.data.title || 'Recipe thumbnail preview'}
+                onError={() => setImportImage(null)}
                 className="h-16 w-24 shrink-0 rounded-lg border border-[#E5DDD2] object-cover"
               />
               <div className="min-w-0 flex-1">
                 <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]">
                   <ImageIcon className="h-3.5 w-3.5 text-[#3D6B56]" />
-                  Thumbnail grabbed from link
+                  Recipe photo ready
                 </p>
                 <p className="mt-0.5 text-[11px] text-[#6B6056]">
                   Saved locally so it works offline on your cookbook grid.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setParsedDraft((prev) =>
-                    prev ? { ...prev, imageFilename: null, imageUrl: null } : prev
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
-              >
-                <X className="h-3.5 w-3.5" />
-                Remove
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => photoFileInputRef.current?.click()}
+                  disabled={photoBusy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+                >
+                  {photoAction === 'upload' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportImage(null)}
+                  disabled={photoBusy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5 rounded-xl border border-dashed border-[#DFD5C7] bg-[#FAF7F2]/60 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B6056]">
+                  <ImagePlus className="h-3.5 w-3.5 text-[#C8553D]" />
+                  Optional dish photo
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => photoFileInputRef.current?.click()}
+                    disabled={photoBusy}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+                  >
+                    {photoAction === 'upload' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Upload className="h-3 w-3 text-[#C8553D]" />
+                    )}
+                    Upload photo
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={showPhotoUrlForm}
+                    onClick={() => setShowPhotoUrlForm((v) => !v)}
+                    disabled={photoBusy}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1 text-xs font-medium text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18] disabled:opacity-50"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    From URL
+                  </button>
+                </div>
+              </div>
+
+              {showPhotoUrlForm && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleImportPhotoFetchUrl(photoUrlValue);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="url"
+                    required
+                    aria-label="Recipe page or direct image URL"
+                    value={photoUrlValue}
+                    onChange={(e) => setPhotoUrlValue(e.target.value)}
+                    disabled={photoBusy}
+                    placeholder="https://... (recipe page, Reel, or direct image URL)"
+                    className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] bg-white px-3 py-1.5 text-xs focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={photoBusy || !photoUrlValue.trim()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#C8553D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#A9422D] disabled:opacity-50"
+                  >
+                    {photoAction === 'url' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                    Grab
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetPhotoState}
+                    className="rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-[#F2ECE3]"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {photoError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
+            >
+              {photoError}
             </div>
           )}
 
@@ -481,6 +745,7 @@ export function ImportRecipePage() {
             }}
             onSubmit={handleSave}
             onCancel={() => {
+              resetPhotoState();
               if (parsedDraft) {
                 setParsedDraft(null);
               } else {

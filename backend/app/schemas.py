@@ -716,6 +716,11 @@ class ThumbnailFetchRequest(BaseModel):
         return _validate_http_url(v)
 
 
+class ImageUploadOut(BaseModel):
+    image_filename: str
+    image_url: str
+
+
 class RecipeUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None

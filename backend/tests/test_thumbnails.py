@@ -435,3 +435,118 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
         json={"source_url": "https://recipes.example.com/lemon-pasta"},
     )
     assert r_ssrf.status_code == 422
+
+
+def test_photo_upload_and_direct_image_url_endpoints(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+
+    # 1) Standalone image upload before saving a recipe
+    r_up = client.post(
+        "/api/images/upload",
+        content=SAMPLE_WEBP,
+        headers={"Content-Type": "image/webp"},
+    )
+    assert r_up.status_code == 201
+    up_body = r_up.json()
+    first_fname = up_body["image_filename"]
+    assert first_fname.endswith(".webp")
+    assert up_body["image_url"] == f"/api/images/{first_fname}"
+    assert (img_dir / first_fname).is_file()
+
+    # Reject SVG and empty uploads on standalone upload
+    r_svg = client.post(
+        "/api/images/upload",
+        content=b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+        headers={"Content-Type": "image/svg+xml"},
+    )
+    assert r_svg.status_code == 422
+    assert client.post("/api/images/upload", content=b"").status_code == 422
+
+    # Reject oversize upload with 413 (both Content-Length fast-reject and chunked stream cap)
+    monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 32)
+    r_big = client.post("/api/images/upload", content=SAMPLE_JPEG + b"\x00" * 50)
+    assert r_big.status_code == 413
+
+    def chunked_oversize():
+        yield SAMPLE_JPEG
+        yield b"\x00" * 50
+
+    r_stream_big = client.post("/api/images/upload", content=chunked_oversize())
+    assert r_stream_big.status_code == 413
+    monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 5 * 1024 * 1024)
+
+    # Standalone fetch validation: missing URL -> 400
+    assert client.post("/api/images/fetch", json={}).status_code == 400
+
+    # 2) Create manual recipe using standalone uploaded photo, then replace via recipe upload
+    r_create = client.post(
+        "/api/recipes",
+        json={
+            "source_type": "manual",
+            "source_raw": "",
+            "image_filename": first_fname,
+            "data": {
+                "title": "Homemade Focaccia",
+                "ingredients": [{"id": "", "item": "flour", "amount": "500", "unit": "g"}],
+                "steps": [{"id": "", "text": "Bake until golden."}],
+            },
+        },
+    )
+    assert r_create.status_code == 201
+    recipe_id = r_create.json()["id"]
+    assert r_create.json()["image_url"] == f"/api/images/{first_fname}"
+
+    r_replace = client.post(
+        f"/api/recipes/{recipe_id}/thumbnail/upload",
+        content=SAMPLE_PNG,
+        headers={"Content-Type": "image/png"},
+    )
+    assert r_replace.status_code == 200
+    second_url = r_replace.json()["image_url"]
+    assert second_url is not None and second_url.endswith(".png")
+    second_fname = second_url.rsplit("/", 1)[-1]
+    assert (img_dir / second_fname).is_file()
+    assert not (img_dir / first_fname).exists()
+
+    # Unknown recipe upload returns 404 without writing to disk
+    before_files = set(img_dir.iterdir())
+    assert (
+        client.post(
+            "/api/recipes/does-not-exist/thumbnail/upload",
+            content=SAMPLE_JPEG,
+            headers={"Content-Type": "image/jpeg"},
+        ).status_code
+        == 404
+    )
+    assert set(img_dir.iterdir()) == before_files
+
+    # 3) Direct image URL (non-HTML Content-Type: image/jpeg) works on both /thumbnail/fetch and /images/fetch
+    async def fake_direct_image_page(url: str, transport=None):
+        raise ValueError("Unsupported content type 'image/jpeg'. Expected an HTML recipe page.")
+
+    async def fake_download_direct(image_url: str, *, referer=None, transport=None, raise_on_error=False):
+        fname = f"{'d' * 32}.jpg"
+        (img_dir / fname).write_bytes(SAMPLE_JPEG)
+        return fname
+
+    monkeypatch.setattr(scraper, "fetch_image_url_from_page", fake_direct_image_page)
+    monkeypatch.setattr(image_store, "download_and_store_image", fake_download_direct)
+
+    r_direct = client.post(
+        f"/api/recipes/{recipe_id}/thumbnail/fetch",
+        json={"source_url": "https://images.example.com/focaccia-direct"},
+    )
+    assert r_direct.status_code == 200
+    assert r_direct.json()["image_url"] == f"/api/images/{'d' * 32}.jpg"
+    assert not (img_dir / second_fname).exists()
+
+    r_standalone_fetch = client.post(
+        "/api/images/fetch",
+        json={"source_url": "https://images.example.com/focaccia-direct"},
+    )
+    assert r_standalone_fetch.status_code == 201
+    assert r_standalone_fetch.json()["image_url"] == f"/api/images/{'d' * 32}.jpg"
