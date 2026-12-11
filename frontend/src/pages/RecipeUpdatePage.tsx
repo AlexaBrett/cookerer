@@ -214,7 +214,11 @@ export function RecipeUpdatePage() {
   }, [id, activeVer, draftSeedData, draftSeedSummary]);
 
   const handleApplyAiUpdate = useCallback(
-    async (opts: { source: 'instruction' | 'chat' | 'notes'; customInstruction?: string }) => {
+    async (opts: {
+      source: 'instruction' | 'chat' | 'notes';
+      customInstruction?: string;
+      clearInstructionInput?: boolean;
+    }) => {
       if (!id || !activeVer || savingVersion) return;
       draftAbortRef.current?.abort();
       diffAbortRef.current?.abort();
@@ -272,7 +276,7 @@ export function RecipeUpdatePage() {
           changeSummary: nextSummary,
           isDirty: false,
         };
-        if (opts.source === 'instruction') {
+        if (opts.clearInstructionInput) {
           setAiInstruction('');
         }
       } catch (err) {
@@ -776,6 +780,7 @@ export function RecipeUpdatePage() {
                     handleApplyAiUpdate({
                       source: aiInstruction.trim() ? 'instruction' : 'chat',
                       customInstruction: aiInstruction,
+                      clearInstructionInput: Boolean(aiInstruction.trim()),
                     });
                   }}
                   className="flex gap-1.5"

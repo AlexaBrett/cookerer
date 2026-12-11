@@ -338,6 +338,36 @@ export function CookModeView({
     onCloseRef.current();
   };
 
+  const handleDraftFromCookChat = (instruction?: string) => {
+    if (!chat?.onDraftFromChat) return;
+    if (hasRunningTimerRef.current && prepUnsaved) {
+      if (
+        !window.confirm(
+          'You have an active cooking timer and unsaved prep changes. Leave Cook Mode to open the Update screen?'
+        )
+      ) {
+        return;
+      }
+    } else if (hasRunningTimerRef.current) {
+      if (
+        !window.confirm(
+          'You have an active cooking timer running. Leave Cook Mode to open the Update screen?'
+        )
+      ) {
+        return;
+      }
+    } else if (prepUnsaved) {
+      if (
+        !window.confirm(
+          'You have unsaved prep changes in Cook Mode. Leave Cook Mode to open the Update screen?'
+        )
+      ) {
+        return;
+      }
+    }
+    chat.onDraftFromChat(instruction);
+  };
+
   const handleBack = () => {
     if (miseEnPlaceEnabled && stage === 'cook') {
       onStageChange('prep');
@@ -1681,7 +1711,7 @@ export function CookModeView({
                   error={chat.error}
                   onSend={chat.onSend}
                   onClear={chat.onClear}
-                  onDraftFromChat={chat.onDraftFromChat}
+                  onDraftFromChat={chat.onDraftFromChat ? handleDraftFromCookChat : undefined}
                   draftSuggestionTitle={chat.draftSuggestionTitle}
                   draftSuggestionActionLabel={chat.draftSuggestionActionLabel}
                   fillHeight

@@ -759,6 +759,8 @@ def test_update_studio_diff_preview_draft_chat_and_draft_on_draft(client: TestCl
 def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypatch):
     from app.services.context_builder import strip_chat_action_tags
 
+    # Basic, backtick-wrapped, multiline, multiple tags, nested brackets, adjacent inline code,
+    # empty tags, and unclosed/truncated trailing tags.
     assert (
         strip_chat_action_tags(
             "Key changes:\n* Sugar: 2 tbsp\n\n[[DRAFT_VERSION: Increase sugar to 2 tbsp]]"
@@ -769,6 +771,33 @@ def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypa
         strip_chat_action_tags("Try this:\n`[[draft_version: Add 45 g ground almonds]]`")
         == "Try this:"
     )
+    assert (
+        strip_chat_action_tags(
+            "Use `180°C`[[DRAFT_VERSION: Bake at 180°C for 20 min]] for crisp edges."
+        )
+        == "Use `180°C` for crisp edges."
+    )
+    assert (
+        strip_chat_action_tags(
+            "Summary:\n[[DRAFT_VERSION: Increase sugar [2 tbsp]\nfor balance]]"
+        )
+        == "Summary:"
+    )
+    assert (
+        strip_chat_action_tags(
+            "Step 1 [[DRAFT_VERSION: First]] and step 2 [[DRAFT_VERSION: Second]]"
+        )
+        == "Step 1  and step 2"
+    )
+    assert strip_chat_action_tags("[[DRAFT_VERSION:   ]]") == ""
+    assert (
+        strip_chat_action_tags("Bump heat to `190°C`[[DRAFT_VERSION: Increase temp to 190°C]")
+        == "Bump heat to `190°C`"
+    )
+    assert (
+        strip_chat_action_tags("Cut passata\n[[DRAFT_VERSION: Cut passata to 350 g")
+        == "Cut passata"
+    )
 
     created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
     recipe_id = created["id"]
@@ -776,13 +805,16 @@ def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypa
     v1_data = created["active_version"]["data"]
 
     captured_system_prompts: list[str] = []
+    chat_replies = iter(
+        [
+            "- **Sugar:** 1 tbsp -> 2 tbsp\n\n[[DRAFT_VERSION: Increase sugar to 2 tbsp for a sweeter finish]]",
+            "[[DRAFT_VERSION: Add 2 extra cloves of garlic]]",
+        ]
+    )
 
     async def fake_chat_stream(base_url, model, messages, temperature=0.6):
         captured_system_prompts.append(messages[0]["content"])
-        yield (
-            "- **Sugar:** 1 tbsp -> 2 tbsp\n\n"
-            "[[DRAFT_VERSION: Increase sugar to 2 tbsp for a sweeter finish]]"
-        )
+        yield next(chat_replies)
 
     monkeypatch.setattr(ollama_client, "chat_stream", fake_chat_stream)
 
@@ -795,7 +827,7 @@ def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypa
     assert "[[DRAFT_VERSION:" in captured_system_prompts[-1]
     assert "Open Update Screen & Draft" in captured_system_prompts[-1]
 
-    # 2) Update page chat switches action guidance to Apply to Draft
+    # 2) Update page chat switches action guidance to Apply to Draft (and returns a tag-only reply)
     r_update_chat = client.post(
         f"/api/recipes/{recipe_id}/chat",
         json={
@@ -808,7 +840,8 @@ def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypa
     assert "[[DRAFT_VERSION:" in captured_system_prompts[-1]
     assert "Apply to Draft" in captured_system_prompts[-1]
 
-    # 3) Draft endpoint strips [[DRAFT_VERSION:...]] from chat history and omits chat action instructions
+    # 3) Draft endpoint strips [[DRAFT_VERSION:...]] from chat history, omits tag-only assistant
+    # messages, and does not inject chat action instructions into structured draft system_prompt
     captured_draft_messages: list[dict] = []
 
     async def fake_draft_structured(base_url, model, messages, response_model, temperature=0.2):
@@ -833,3 +866,6 @@ def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypa
     assert "[[DRAFT_VERSION:" not in captured_draft_messages[0]["content"]
     assert "[[DRAFT_VERSION:" not in captured_draft_messages[-1]["content"]
     assert "Sugar:** 1 tbsp -> 2 tbsp" in captured_draft_messages[-1]["content"]
+    # Tag-only assistant turn should be omitted rather than leaving an empty "ASSISTANT: " line
+    assert "ASSISTANT: \n" not in captured_draft_messages[-1]["content"]
+    assert not captured_draft_messages[-1]["content"].rstrip().endswith("ASSISTANT:")

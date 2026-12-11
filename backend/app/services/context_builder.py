@@ -10,8 +10,13 @@ from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
 
-_CHAT_ACTION_TAG_RE = re.compile(
-    r"`?\[\[\s*DRAFT_VERSION\s*:\s*[\s\S]*?\s*\]\]`?",
+_COMPLETE_CHAT_ACTION_TAG_RE = re.compile(
+    r"(?:`\[\[\s*DRAFT_VERSION\s*:[\s\S]*?\]\](?!\])`|\[\[\s*DRAFT_VERSION\s*:[\s\S]*?\]\](?!\]))",
+    re.IGNORECASE,
+)
+
+_UNCLOSED_TRAILING_ACTION_TAG_RE = re.compile(
+    r"(?:(?:^|(?<=\s))`\[\[\s*DRAFT_VERSION\s*:[\s\S]*|\[\[\s*DRAFT_VERSION\s*:[\s\S]*)$",
     re.IGNORECASE,
 )
 
@@ -20,7 +25,8 @@ def strip_chat_action_tags(text: str) -> str:
     """Remove internal UI action tags (e.g. [[DRAFT_VERSION: ...]]) from chat text."""
     if not text:
         return ""
-    cleaned = _CHAT_ACTION_TAG_RE.sub("", text)
+    cleaned = _COMPLETE_CHAT_ACTION_TAG_RE.sub("", text)
+    cleaned = _UNCLOSED_TRAILING_ACTION_TAG_RE.sub("", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
 
