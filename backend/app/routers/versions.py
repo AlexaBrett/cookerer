@@ -29,7 +29,11 @@ from app.schemas import (
     sanitize_step_bowl_refs,
 )
 from app.services import llm_client, mode_parity
-from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown
+from app.services.context_builder import (
+    build_recipe_system_prompt,
+    format_recipe_markdown,
+    strip_chat_action_tags,
+)
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
 router = APIRouter(prefix="/recipes/{recipe_id}", tags=["versions"])
@@ -84,8 +88,13 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
             )
             if recent_chat:
                 recent_chat.reverse()
-                lines = [f"{m.role.upper()}: {m.content}" for m in recent_chat]
-                chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
+                lines = []
+                for m in recent_chat:
+                    cleaned = strip_chat_action_tags(m.content)
+                    if cleaned:
+                        lines.append(f"{m.role.upper()}: {cleaned}")
+                if lines:
+                    chat_snippet = "\n\nRecent chat discussion:\n" + "\n".join(lines)
 
         base_data = RecipeData.model_validate(base_ver.data_json)
         llm_cfg = get_effective_llm_config(db)

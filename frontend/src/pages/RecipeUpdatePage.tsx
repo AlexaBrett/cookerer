@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bot,
@@ -27,7 +27,8 @@ import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
 export function RecipeUpdatePage() {
   const { id } = useParams<{ id: string }>();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
 
@@ -302,11 +303,36 @@ export function RecipeUpdatePage() {
       return;
     }
     autoDraftFiredRef.current = true;
-    // Strip ?draft= from URL so refreshing the page doesn't re-trigger an AI draft
+
+    const rawState =
+      location.state && typeof location.state === 'object'
+        ? (location.state as Record<string, unknown>)
+        : null;
+    const incomingInstruction =
+      typeof rawState?.draftInstruction === 'string' && rawState.draftInstruction.trim()
+        ? rawState.draftInstruction.trim()
+        : undefined;
+
+    // Strip ?draft= and draftInstruction state so refreshing the page never re-triggers an AI draft
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete('draft');
-    setSearchParams(nextParams, { replace: true });
-    handleApplyAiUpdate({ source: initialDraftTrigger });
+    const nextQs = nextParams.toString();
+    let nextState: Record<string, unknown> | null = null;
+    if (rawState) {
+      const { draftInstruction: _ignored, ...rest } = rawState;
+      if (Object.keys(rest).length > 0) {
+        nextState = rest;
+      }
+    }
+    navigate(`${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`, {
+      replace: true,
+      state: nextState,
+    });
+
+    handleApplyAiUpdate({
+      source: incomingInstruction ? 'instruction' : initialDraftTrigger,
+      customInstruction: incomingInstruction,
+    });
   }, [
     loading,
     detail,
@@ -315,7 +341,10 @@ export function RecipeUpdatePage() {
     requestedBaseId,
     initialDraftTrigger,
     searchParams,
-    setSearchParams,
+    location.pathname,
+    location.hash,
+    location.state,
+    navigate,
     handleApplyAiUpdate,
   ]);
 
@@ -796,8 +825,15 @@ export function RecipeUpdatePage() {
                   error={chatError}
                   onSend={handleSendChat}
                   onClear={handleClearChat}
-                  onDraftFromChat={() => handleApplyAiUpdate({ source: 'chat' })}
+                  onDraftFromChat={(instruction) =>
+                    handleApplyAiUpdate({
+                      source: instruction ? 'instruction' : 'chat',
+                      customInstruction: instruction,
+                    })
+                  }
                   draftButtonLabel="Apply chat to draft"
+                  draftSuggestionTitle="Suggested edit for your draft"
+                  draftSuggestionActionLabel="Apply to Draft"
                   drafting={draftingAi || savingVersion}
                   fillHeight
                 />

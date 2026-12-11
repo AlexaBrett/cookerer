@@ -13,7 +13,11 @@ from app.db import get_db
 from app.models import ChatMessage, Recipe
 from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, ensure_item_ids
 from app.services import llm_client
-from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown
+from app.services.context_builder import (
+    build_chat_draft_action_instructions,
+    build_recipe_system_prompt,
+    format_recipe_markdown,
+)
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
 router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
@@ -89,6 +93,9 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
                     f"The user is currently on the Update Recipe page preparing a new version from "
                     f"v{active_ver.version_number} (no unsaved edits yet)."
                 )
+        system_prompt += build_chat_draft_action_instructions(
+            in_update_mode=payload.draft_data is not None
+        )
         llm_cfg = get_effective_llm_config(db)
         active_model = llm_cfg.active_model
 

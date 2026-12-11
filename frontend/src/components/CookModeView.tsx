@@ -51,6 +51,9 @@ export interface CookModeChatProps {
   error: string | null;
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
+  onDraftFromChat?: (instruction?: string) => void;
+  draftSuggestionTitle?: string;
+  draftSuggestionActionLabel?: string;
 }
 
 interface CookModeViewProps {
@@ -1678,6 +1681,9 @@ export function CookModeView({
                   error={chat.error}
                   onSend={chat.onSend}
                   onClear={chat.onClear}
+                  onDraftFromChat={chat.onDraftFromChat}
+                  draftSuggestionTitle={chat.draftSuggestionTitle}
+                  draftSuggestionActionLabel={chat.draftSuggestionActionLabel}
                   fillHeight
                 />
               </div>

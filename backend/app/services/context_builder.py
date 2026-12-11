@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from pydantic import ValidationError
 
 from app.models import Note, Recipe, RecipeVersion
@@ -7,6 +9,49 @@ from app.schemas import ChatContextSummary, RecipeData, RecipeDiff, get_bowl_let
 from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
+
+_CHAT_ACTION_TAG_RE = re.compile(
+    r"`?\[\[\s*DRAFT_VERSION\s*:\s*[\s\S]*?\s*\]\]`?",
+    re.IGNORECASE,
+)
+
+
+def strip_chat_action_tags(text: str) -> str:
+    """Remove internal UI action tags (e.g. [[DRAFT_VERSION: ...]]) from chat text."""
+    if not text:
+        return ""
+    cleaned = _CHAT_ACTION_TAG_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def build_chat_draft_action_instructions(*, in_update_mode: bool) -> str:
+    """Return system-prompt guidance enabling inline 1-click Draft / Apply buttons in chat."""
+    if in_update_mode:
+        surface_note = (
+            "The user is currently on the dedicated Update Recipe screen, where they can review a live diff "
+            "and edit before saving a new version. The app renders the tag below as a one-click "
+            "'Apply to Draft' button directly under your message."
+        )
+    else:
+        surface_note = (
+            "Cookerer has a dedicated Update Recipe screen where the user can review a live side-by-side diff, "
+            "edit the recipe, and commit a new version. The app renders the tag below as a one-click "
+            "'Open Update Screen & Draft' button directly under your message."
+        )
+
+    return (
+        "\n\n## Suggesting Recipe Updates (Action Tag)\n"
+        f"{surface_note}\n"
+        "- Whenever the user asks to draft, apply, save, or create a new version — OR whenever you recommend "
+        "concrete recipe changes worth saving as a new version (ingredient swaps, quantity tweaks, timing/temp "
+        "fixes, flavor balancing) — do NOT paste a full rewritten recipe into chat.\n"
+        "- Instead, give a concise bullet list of the exact key changes and append ONE action tag on its own "
+        "final line in this exact format:\n"
+        "  [[DRAFT_VERSION: <short 1-sentence instruction summarizing the exact changes to apply>]]\n"
+        "- Omit the tag for pure Q&A, timing checks, or general cooking tips that do not change the saved recipe.\n"
+        "- Never mention or explain the [[DRAFT_VERSION: ...]] syntax to the user — it is hidden and turned into a button."
+    )
 
 
 def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "") -> str:

@@ -754,3 +754,82 @@ def test_update_studio_diff_preview_draft_chat_and_draft_on_draft(client: TestCl
     meta_fields = {m["field"] for m in draft_body["diff"]["metadata"]}
     assert {"servings", "cook_time_minutes"}.issubset(meta_fields)
     assert draft_body["diff"]["stats"]["ingredients_modified"] == 1
+
+
+def test_chat_draft_action_tag_prompt_and_stripping(client: TestClient, monkeypatch):
+    from app.services.context_builder import strip_chat_action_tags
+
+    assert (
+        strip_chat_action_tags(
+            "Key changes:\n* Sugar: 2 tbsp\n\n[[DRAFT_VERSION: Increase sugar to 2 tbsp]]"
+        )
+        == "Key changes:\n* Sugar: 2 tbsp"
+    )
+    assert (
+        strip_chat_action_tags("Try this:\n`[[draft_version: Add 45 g ground almonds]]`")
+        == "Try this:"
+    )
+
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    recipe_id = created["id"]
+    v1_id = created["active_version"]["id"]
+    v1_data = created["active_version"]["data"]
+
+    captured_system_prompts: list[str] = []
+
+    async def fake_chat_stream(base_url, model, messages, temperature=0.6):
+        captured_system_prompts.append(messages[0]["content"])
+        yield (
+            "- **Sugar:** 1 tbsp -> 2 tbsp\n\n"
+            "[[DRAFT_VERSION: Increase sugar to 2 tbsp for a sweeter finish]]"
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_stream", fake_chat_stream)
+
+    # 1) Recipe detail chat includes Open Update Screen action guidance
+    r_detail_chat = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={"message": "Draft the next version with more sugar", "version_id": v1_id},
+    )
+    assert r_detail_chat.status_code == 200
+    assert "[[DRAFT_VERSION:" in captured_system_prompts[-1]
+    assert "Open Update Screen & Draft" in captured_system_prompts[-1]
+
+    # 2) Update page chat switches action guidance to Apply to Draft
+    r_update_chat = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={
+            "message": "Also bump garlic",
+            "version_id": v1_id,
+            "draft_data": v1_data,
+        },
+    )
+    assert r_update_chat.status_code == 200
+    assert "[[DRAFT_VERSION:" in captured_system_prompts[-1]
+    assert "Apply to Draft" in captured_system_prompts[-1]
+
+    # 3) Draft endpoint strips [[DRAFT_VERSION:...]] from chat history and omits chat action instructions
+    captured_draft_messages: list[dict] = []
+
+    async def fake_draft_structured(base_url, model, messages, response_model, temperature=0.2):
+        captured_draft_messages.extend(messages)
+        proposed = json.loads(json.dumps(v1_data))
+        return response_model(
+            change_summary="Increased sugar to 2 tbsp.",
+            proposed_data=RecipeData.model_validate(proposed),
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_draft_structured)
+    r_draft = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={
+            "base_version_id": v1_id,
+            "instruction": "Increase sugar to 2 tbsp",
+            "include_notes": True,
+            "include_chat": True,
+        },
+    )
+    assert r_draft.status_code == 200
+    assert "[[DRAFT_VERSION:" not in captured_draft_messages[0]["content"]
+    assert "[[DRAFT_VERSION:" not in captured_draft_messages[-1]["content"]
+    assert "Sugar:** 1 tbsp -> 2 tbsp" in captured_draft_messages[-1]["content"]
