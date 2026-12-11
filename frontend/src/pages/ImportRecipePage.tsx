@@ -434,6 +434,11 @@ export function ImportRecipePage() {
               <img
                 src={parsedDraft.imageUrl}
                 alt={parsedDraft.data.title || 'Recipe thumbnail preview'}
+                onError={() =>
+                  setParsedDraft((prev) =>
+                    prev ? { ...prev, imageFilename: null, imageUrl: null } : prev
+                  )
+                }
                 className="h-16 w-24 shrink-0 rounded-lg border border-[#E5DDD2] object-cover"
               />
               <div className="min-w-0 flex-1">

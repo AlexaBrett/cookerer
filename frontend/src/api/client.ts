@@ -175,8 +175,11 @@ export const api = {
       signal,
     }),
 
-  deleteRecipeThumbnail: (recipeId: string) =>
-    request<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail`, { method: 'DELETE' }),
+  deleteRecipeThumbnail: (recipeId: string, signal?: AbortSignal) =>
+    request<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail`, {
+      method: 'DELETE',
+      signal,
+    }),
 
   createVersion: (
     recipeId: string,

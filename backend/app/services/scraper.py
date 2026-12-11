@@ -4,6 +4,7 @@ import asyncio
 import html
 import ipaddress
 import json
+import math
 import re
 import socket
 from typing import Any
@@ -287,7 +288,11 @@ def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | No
             if url:
                 width_raw = val.get("width")
                 width = 0
-                if isinstance(width_raw, (int, float)) and not isinstance(width_raw, bool):
+                if (
+                    isinstance(width_raw, (int, float))
+                    and not isinstance(width_raw, bool)
+                    and math.isfinite(width_raw)
+                ):
                     width = int(width_raw)
                 elif isinstance(width_raw, str) and width_raw.strip().isdigit():
                     width = int(width_raw.strip())
@@ -319,7 +324,11 @@ def _extract_meta_image_url(soup: BeautifulSoup, base_url: str = "") -> str | No
             url = _normalize_candidate_image_url(tag.get("content"), base_url)
             if url:
                 return url
-    link_tag = soup.find("link", rel=lambda v: v and "image_src" in ([v] if isinstance(v, str) else v))
+    link_tag = soup.find(
+        "link",
+        rel=lambda v: v
+        and any(str(tok).lower() == "image_src" for tok in ([v] if isinstance(v, str) else v)),
+    )
     if link_tag:
         url = _normalize_candidate_image_url(link_tag.get("href"), base_url)
         if url:

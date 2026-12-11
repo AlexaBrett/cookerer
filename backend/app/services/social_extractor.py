@@ -82,7 +82,11 @@ def _pick_thumbnail_url(info: dict) -> str | None:
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 continue
             w = entry.get("width")
-            width = int(w) if isinstance(w, (int, float)) and not isinstance(w, bool) else 0
+            width = (
+                int(w)
+                if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w)
+                else 0
+            )
             candidates.append((width, cleaned))
         if candidates:
             best_w, best_url = max(candidates, key=lambda pair: pair[0])

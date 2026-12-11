@@ -296,13 +296,13 @@ async def parse_recipe(payload: IngestParseRequest):
                     await thumb_task
                 except (asyncio.CancelledError, Exception):
                     pass
-            elif not returned_image and not thumb_task.cancelled():
+            if not returned_image and thumb_task.done() and not thumb_task.cancelled():
                 try:
                     orphan_name = thumb_task.result()
                 except Exception:
                     orphan_name = None
                 if orphan_name:
-                    image_store.delete_image_file(orphan_name)
+                    await asyncio.to_thread(image_store.delete_image_file, orphan_name)
 
 
 @router.post(

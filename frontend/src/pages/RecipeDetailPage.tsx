@@ -109,6 +109,7 @@ export function RecipeDetailPage() {
   const [generatingPrep, setGeneratingPrep] = useState(false);
   const [syncingModes, setSyncingModes] = useState(false);
   const [updatingThumb, setUpdatingThumb] = useState(false);
+  const [thumbLoadFailed, setThumbLoadFailed] = useState(false);
 
   // Arbitrary Version Comparison Panel
   const [compareOpen, setCompareOpen] = useState(false);
@@ -340,6 +341,7 @@ export function RecipeDetailPage() {
     setGeneratingPrep(false);
     setSyncingModes(false);
     setUpdatingThumb(false);
+    setThumbLoadFailed(false);
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
@@ -403,7 +405,6 @@ export function RecipeDetailPage() {
     setStreamingText('');
     setGeneratingPrep(false);
     setSyncingModes(false);
-    setUpdatingThumb(false);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
   };
 
@@ -417,7 +418,6 @@ export function RecipeDetailPage() {
     setStreamingText('');
     setGeneratingPrep(false);
     setSyncingModes(false);
-    setUpdatingThumb(false);
     try {
       await api.activateVersion(targetRecipeId, versionId);
       if (activeRecipeIdRef.current !== targetRecipeId) return;
@@ -799,6 +799,7 @@ export function RecipeDetailPage() {
     try {
       const updated = await api.fetchRecipeThumbnail(targetRecipeId, {}, controller.signal);
       if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+      setThumbLoadFailed(false);
       setDetail((prev) =>
         prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : updated
       );
@@ -816,21 +817,27 @@ export function RecipeDetailPage() {
 
   const handleRemoveThumbnail = async () => {
     if (!id || !detail || updatingThumb) return;
+    thumbAbortRef.current?.abort();
+    const controller = new AbortController();
+    thumbAbortRef.current = controller;
+
     const targetRecipeId = id;
     setUpdatingThumb(true);
     setError(null);
     try {
-      const updated = await api.deleteRecipeThumbnail(targetRecipeId);
-      if (activeRecipeIdRef.current !== targetRecipeId) return;
+      const updated = await api.deleteRecipeThumbnail(targetRecipeId, controller.signal);
+      if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+      setThumbLoadFailed(false);
       setDetail((prev) =>
         prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : updated
       );
     } catch (err) {
-      if (activeRecipeIdRef.current === targetRecipeId) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
         setError(err instanceof Error ? err.message : 'Could not remove recipe photo.');
       }
     } finally {
-      if (activeRecipeIdRef.current === targetRecipeId) {
+      if (thumbAbortRef.current === controller) {
         setUpdatingThumb(false);
       }
     }
@@ -1124,20 +1131,28 @@ export function RecipeDetailPage() {
         {/* Left: Recipe Content */}
         <div className="space-y-6 lg:col-span-7">
           {/* Cover Thumbnail */}
-          {detail.image_url && (
+          {detail.image_url && !thumbLoadFailed && (
             <div className="group relative overflow-hidden rounded-2xl border border-[#E5DDD2] bg-[#F2ECE3] shadow-2xs">
               <img
                 src={detail.image_url}
                 alt={data.title}
+                onError={() => setThumbLoadFailed(true)}
                 className="h-56 w-full object-cover sm:h-64"
               />
-              <div className="absolute right-3 top-3 flex items-center gap-1.5 opacity-95 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+              <div
+                className={`absolute right-3 top-3 flex items-center gap-1.5 transition ${
+                  updatingThumb
+                    ? 'opacity-100'
+                    : 'opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100'
+                }`}
+              >
                 {safeSourceUrl && (
                   <button
                     type="button"
                     onClick={handleFetchThumbnail}
                     disabled={updatingThumb}
                     title="Refresh thumbnail from source URL"
+                    aria-label="Refresh recipe thumbnail"
                     className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#1F1B18] shadow-xs backdrop-blur-xs hover:bg-white disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${updatingThumb ? 'animate-spin' : ''}`} />
@@ -1182,7 +1197,7 @@ export function RecipeDetailPage() {
               )}
               {safeSourceUrl && (
                 <div className="ml-auto flex items-center gap-3">
-                  {!detail.image_url && (
+                  {(!detail.image_url || thumbLoadFailed) && (
                     <button
                       type="button"
                       onClick={handleFetchThumbnail}

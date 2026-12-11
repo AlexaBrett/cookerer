@@ -325,7 +325,12 @@ def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut
         old_image_path = recipe.image_path
         recipe.image_path = new_filename
         recipe.updated_at = utcnow()
-        db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            image_store.delete_image_file(new_filename)
+            raise
         if old_image_path and old_image_path != new_filename:
             _cleanup_unused_image(db, old_image_path)
         return load_recipe_detail(db, recipe.id)
@@ -363,7 +368,11 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
     if not filename:
         raise HTTPException(status_code=422, detail="Could not save recipe image.")
 
-    return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
+    try:
+        return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
+    except BaseException:
+        await asyncio.to_thread(image_store.delete_image_file, filename)
+        raise
 
 
 @router.delete("/{recipe_id}/thumbnail", response_model=RecipeDetailOut)

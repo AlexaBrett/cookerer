@@ -10,6 +10,7 @@ export function CookbookPage() {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const isFirstMount = useRef(true);
 
   useEffect(() => {
@@ -132,18 +133,24 @@ export function CookbookPage() {
           {recipes.map((recipe) => {
             const totalTime =
               (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
+            const showCover = Boolean(recipe.image_url && !failedImages[recipe.image_url]);
             return (
               <Link
                 key={recipe.id}
                 to={`/recipes/${recipe.id}`}
                 className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E5DDD2] bg-white shadow-2xs transition hover:-translate-y-0.5 hover:border-[#C8553D]/45 hover:shadow-md"
               >
-                {recipe.image_url && (
+                {showCover && recipe.image_url && (
                   <div className="relative h-40 w-full overflow-hidden bg-[#F2ECE3]">
                     <img
                       src={recipe.image_url}
-                      alt={recipe.title}
+                      alt=""
                       loading="lazy"
+                      onError={() =>
+                        setFailedImages((prev) =>
+                          recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev
+                        )
+                      }
                       className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                     />
                     <span className="absolute right-3 top-3 rounded-md border border-white/60 bg-[#FAF7F2]/90 px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D] shadow-xs backdrop-blur-xs">
@@ -158,7 +165,7 @@ export function CookbookPage() {
                       <h2 className="font-display text-lg font-semibold leading-snug text-[#1F1B18] transition group-hover:text-[#C8553D]">
                         {recipe.title}
                       </h2>
-                      {!recipe.image_url && (
+                      {!showCover && (
                         <span className="shrink-0 rounded-md border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D]">
                           v{recipe.current_version_number}
                         </span>

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ from app.services import scraper
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
 MAX_IMAGE_REDIRECTS = 5
+IMAGE_DOWNLOAD_WALL_TIMEOUT = 20.0
+_ALLOWED_IMAGE_PORTS = (80, 443)
 
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp|gif)$")
 
@@ -29,17 +33,19 @@ _EXT_TO_MEDIA_TYPE: dict[str, str] = {
 _MEMORY_FALLBACK_DIR: Path | None = None
 
 
-def get_images_dir() -> Path:
+def get_images_dir(*, create: bool = True) -> Path:
     """Return the persistent directory for cached recipe thumbnails beside the SQLite DB."""
     global _MEMORY_FALLBACK_DIR
     db_file = db_module.engine.url.database or settings.database_path
     if db_file and db_file != ":memory:":
         img_dir = Path(db_file).resolve().parent / "images"
-        img_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            img_dir.mkdir(parents=True, exist_ok=True)
         return img_dir
     if _MEMORY_FALLBACK_DIR is None:
         _MEMORY_FALLBACK_DIR = Path(tempfile.mkdtemp(prefix="cookerer_images_"))
-    _MEMORY_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
+    if create:
+        _MEMORY_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
     return _MEMORY_FALLBACK_DIR
 
 
@@ -61,7 +67,9 @@ def image_url_for(filename: str | None) -> str | None:
 def resolve_image_file(filename: str | None) -> Path | None:
     if not is_safe_image_filename(filename):
         return None
-    img_dir = get_images_dir().resolve()
+    img_dir = get_images_dir(create=False).resolve()
+    if not img_dir.is_dir():
+        return None
     try:
         candidate = (img_dir / filename).resolve()  # type: ignore[operator]
         if candidate.is_relative_to(img_dir) and candidate.is_file():
@@ -81,6 +89,31 @@ def delete_image_file(filename: str | None) -> None:
         pass
 
 
+def prune_orphaned_images(referenced_filenames: set[str], max_age_seconds: int = 3600) -> int:
+    """Remove unreferenced image files older than max_age_seconds (e.g., abandoned ingest drafts)."""
+    img_dir = get_images_dir(create=False)
+    if not img_dir.is_dir():
+        return 0
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    try:
+        for entry in img_dir.iterdir():
+            if not entry.is_file():
+                continue
+            name = entry.name
+            if not is_safe_image_filename(name) or name in referenced_filenames:
+                continue
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        return removed
+    return removed
+
+
 def detect_image_extension(raw_bytes: bytes) -> str | None:
     """Validate image binary format from magic bytes (never trust URL extension or SVG)."""
     if len(raw_bytes) < 12:
@@ -96,13 +129,45 @@ def detect_image_extension(raw_bytes: bytes) -> str | None:
     return None
 
 
-def _referer_origin(referer_url: str | None) -> str | None:
+def _safe_referer_origin(referer_url: str | None, target_url: str) -> str | None:
+    """Build credential-free Referer origin, suppressing HTTPS->HTTP downgrades."""
     if not referer_url:
         return None
-    parsed = urlparse(referer_url.strip())
-    if parsed.scheme in ("http", "https") and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}/"
-    return None
+    ref_parsed = urlparse(referer_url.strip())
+    if ref_parsed.scheme not in ("http", "https") or not ref_parsed.hostname:
+        return None
+    target_parsed = urlparse(target_url.strip())
+    if ref_parsed.scheme == "https" and target_parsed.scheme == "http":
+        return None
+    try:
+        ascii_host = ref_parsed.hostname.encode("idna").decode("ascii")
+        port = ref_parsed.port
+    except (UnicodeError, ValueError):
+        return None
+    host_part = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
+    if port is not None and not (
+        (ref_parsed.scheme == "http" and port == 80)
+        or (ref_parsed.scheme == "https" and port == 443)
+    ):
+        return f"{ref_parsed.scheme}://{host_part}:{port}/"
+    return f"{ref_parsed.scheme}://{host_part}/"
+
+
+def _write_image_atomic(raw_bytes: bytes, ext: str) -> str:
+    img_dir = get_images_dir(create=True)
+    filename = f"{uuid.uuid4().hex}.{ext}"
+    tmp_path = img_dir / f".{filename}.tmp"
+    final_path = img_dir / filename
+    try:
+        tmp_path.write_bytes(raw_bytes)
+        os.replace(tmp_path, final_path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return filename
 
 
 async def download_and_store_image(
@@ -112,29 +177,27 @@ async def download_and_store_image(
     transport: httpx.AsyncBaseTransport | None = None,
     raise_on_error: bool = False,
 ) -> str | None:
-    """Download a public image URL safely (IP-pinned, size-capped, magic-byte checked) into local storage."""
+    """Download a public image URL safely (IP-pinned, wall-timed, size-capped, magic-byte checked)."""
     current_url = (image_url or "").strip()
     if not current_url:
         if raise_on_error:
             raise ValueError("No image URL found on this page.")
         return None
 
+    # Never advertise image/avif or image/* so CDNs serve supported JPEG/PNG/WebP/GIF formats
     base_headers: dict[str, str] = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
         ),
-        "Accept": "image/avif,image/webp,image/apng,image/jpeg,image/png,image/*,*/*;q=0.8",
+        "Accept": "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
     }
-    ref_origin = _referer_origin(referer)
-    if ref_origin:
-        base_headers["Referer"] = ref_origin
 
     client_kwargs: dict[str, Any] = {
         "follow_redirects": False,
         "trust_env": False,
-        "timeout": httpx.Timeout(15.0),
+        "timeout": httpx.Timeout(12.0),
     }
     if transport is not None:
         client_kwargs["transport"] = transport
@@ -142,56 +205,75 @@ async def download_and_store_image(
         client_kwargs["limits"] = httpx.Limits(max_keepalive_connections=0)
 
     raw_bytes: bytes | None = None
+    active_referer: str | None = referer
+
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            for _ in range(MAX_IMAGE_REDIRECTS + 1):
-                orig_url, pinned_urls, host_header, ascii_sni = (
-                    await scraper._resolve_and_pin_public_url(current_url)
-                )
-                req_headers = {**base_headers, "Host": host_header}
-                extensions = {"sni_hostname": ascii_sni}
-
-                last_connect_err: Exception | None = None
-                redirect_target: str | None = None
-                fetched: bytes | None = None
-
-                for pinned_url in pinned_urls:
+        async with asyncio.timeout(IMAGE_DOWNLOAD_WALL_TIMEOUT):
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                for _ in range(MAX_IMAGE_REDIRECTS + 1):
+                    parsed_hop = urlparse(current_url)
                     try:
-                        async with client.stream(
-                            "GET", pinned_url, headers=req_headers, extensions=extensions
-                        ) as resp:
-                            if resp.status_code in (301, 302, 303, 307, 308):
-                                location = resp.headers.get("location")
-                                if not location:
-                                    raise ValueError("Image redirect missing Location header.")
-                                redirect_target = urljoin(orig_url, location)
+                        hop_port = parsed_hop.port
+                    except ValueError as exc:
+                        raise ValueError("Invalid port in image URL.") from exc
+                    if hop_port is not None and hop_port not in _ALLOWED_IMAGE_PORTS:
+                        raise ValueError("Image URLs must use standard HTTP/HTTPS ports (80 or 443).")
+
+                    orig_url, pinned_urls, host_header, ascii_sni = (
+                        await scraper._resolve_and_pin_public_url(current_url)
+                    )
+                    req_headers = {**base_headers, "Host": host_header}
+                    safe_ref = _safe_referer_origin(active_referer, orig_url)
+                    if safe_ref:
+                        req_headers["Referer"] = safe_ref
+                    extensions = {"sni_hostname": ascii_sni}
+
+                    last_connect_err: Exception | None = None
+                    redirect_target: str | None = None
+                    fetched: bytes | None = None
+
+                    for pinned_url in pinned_urls:
+                        try:
+                            async with client.stream(
+                                "GET", pinned_url, headers=req_headers, extensions=extensions
+                            ) as resp:
+                                if resp.status_code in (301, 302, 303, 307, 308):
+                                    location = resp.headers.get("location")
+                                    if not location:
+                                        raise ValueError("Image redirect missing Location header.")
+                                    redirect_target = urljoin(orig_url, location)
+                                    break
+
+                                resp.raise_for_status()
+                                chunks: list[bytes] = []
+                                total_bytes = 0
+                                async for chunk in resp.aiter_bytes(chunk_size=65536):
+                                    total_bytes += len(chunk)
+                                    if total_bytes > MAX_IMAGE_BYTES:
+                                        raise ValueError("Recipe image exceeds the 5 MB limit.")
+                                    chunks.append(chunk)
+                                fetched = b"".join(chunks)
                                 break
+                        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                            last_connect_err = exc
+                            continue
 
-                            resp.raise_for_status()
-                            chunks: list[bytes] = []
-                            total_bytes = 0
-                            async for chunk in resp.aiter_bytes(chunk_size=65536):
-                                total_bytes += len(chunk)
-                                if total_bytes > MAX_IMAGE_BYTES:
-                                    raise ValueError("Recipe image exceeds the 5 MB limit.")
-                                chunks.append(chunk)
-                            fetched = b"".join(chunks)
-                            break
-                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                        last_connect_err = exc
+                    if redirect_target is not None:
+                        client.cookies.clear()
+                        active_referer = None
+                        current_url = redirect_target
                         continue
-
-                if redirect_target is not None:
-                    client.cookies.clear()
-                    current_url = redirect_target
-                    continue
-                if fetched is not None:
-                    raw_bytes = fetched
-                    break
-                if last_connect_err is not None:
-                    raise last_connect_err
-            else:
-                raise ValueError("Too many redirects while downloading image.")
+                    if fetched is not None:
+                        raw_bytes = fetched
+                        break
+                    if last_connect_err is not None:
+                        raise last_connect_err
+                else:
+                    raise ValueError("Too many redirects while downloading image.")
+    except TimeoutError as exc:
+        if raise_on_error:
+            raise ValueError("Timed out while downloading recipe image.") from exc
+        return None
     except ValueError:
         if raise_on_error:
             raise
@@ -212,20 +294,9 @@ async def download_and_store_image(
             raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).")
         return None
 
-    img_dir = get_images_dir()
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    tmp_path = img_dir / f".{filename}.tmp"
-    final_path = img_dir / filename
     try:
-        tmp_path.write_bytes(raw_bytes)
-        os.replace(tmp_path, final_path)
+        return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
     except OSError as exc:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
         if raise_on_error:
             raise ValueError(f"Could not save recipe image ({type(exc).__name__}).") from exc
         return None
-
-    return filename

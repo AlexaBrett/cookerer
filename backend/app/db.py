@@ -4,6 +4,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -58,8 +59,14 @@ def init_db(target_engine=None) -> None:
     with eng.begin() as conn:
         cols = {row[1] for row in conn.execute(text("PRAGMA table_info(recipes)")).fetchall()}
         if "image_path" not in cols:
-            conn.execute(text("ALTER TABLE recipes ADD COLUMN image_path VARCHAR(255)"))
-        if db_file and db_file != ":memory:":
+            try:
+                conn.execute(text("ALTER TABLE recipes ADD COLUMN image_path VARCHAR(255)"))
+            except OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+    if db_file and db_file != ":memory:":
+        with eng.begin() as conn:
             conn.execute(text("PRAGMA journal_mode=WAL;"))
 
 
