@@ -216,6 +216,7 @@ export interface DraftVersionResponse {
   base_version_id: string;
   base_version_number: number;
   proposed_data: RecipeData;
+  suggested_label?: string;
   change_summary: string;
   diff: RecipeDiff;
   incremental_diff?: RecipeDiff | null;

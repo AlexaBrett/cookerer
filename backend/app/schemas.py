@@ -800,6 +800,7 @@ class DraftVersionResponse(BaseModel):
     base_version_id: str
     base_version_number: int
     proposed_data: RecipeData
+    suggested_label: str = ""
     change_summary: str
     diff: RecipeDiff
     incremental_diff: RecipeDiff | None = None
