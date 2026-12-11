@@ -105,8 +105,7 @@ export function VersionTimeline({
                 {canDelete && onDeleteVersion && (
                   <Button
                     variant="danger"
-                    size="xs"
-                    className="p-1.5"
+                    size="iconSm"
                     disabled={deletingVersionId !== null}
                     onClick={() => onDeleteVersion(ver)}
                     aria-label={`Delete v${ver.version_number}`}

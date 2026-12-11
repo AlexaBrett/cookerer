@@ -175,9 +175,11 @@ export function CookModeView({
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
-        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => !el.closest('[inert]'));
         if (focusables.length === 0) return;
         const [first, last] = [focusables[0], focusables[focusables.length - 1]];
         if (!dialogRef.current.contains(document.activeElement)) {
@@ -410,7 +412,7 @@ export function CookModeView({
             })}
           </div>
         ) : (
-          <Badge tone="terracotta" className="rounded-xl px-3 py-1.5 text-xs">
+          <Badge tone="terracotta" size="md">
             <Flame className="h-3.5 w-3.5" />
             {useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'}
             <span className="rounded-full bg-[#C8553D]/15 px-1.5 py-0.5 font-mono text-[11px]">
@@ -443,7 +445,7 @@ export function CookModeView({
 
           <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={onToggleMiseEnPlace} surface="cream" />
 
-          <Button variant="secondary" size="sm" className="h-9 text-sm" onClick={requestClose} aria-label="Exit cook mode" icon={<X className="h-4 w-4" />}>
+          <Button variant="secondary" size="md" className="h-9" onClick={requestClose} aria-label="Exit cook mode" icon={<X className="h-4 w-4" />}>
             <span className="hidden sm:inline">Exit</span>
           </Button>
         </div>
@@ -453,7 +455,7 @@ export function CookModeView({
         <main ref={mainRef} inert={Boolean(chat && showChatDrawer)} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <div className="mx-auto max-w-4xl space-y-6">
-              <Card tone="sage" className="bg-[#EFF5F2]">
+              <Card tone="sageSolid">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display text-xl font-semibold text-[#1F1B18]">Prepare First</h3>
@@ -615,7 +617,7 @@ export function CookModeView({
               {useCookbookProse && prepUnsaved && onSaveMiseEnPlace && (
                 <Alert
                   tone="sage"
-                  className="text-xs"
+                  size="sm"
                   action={
                     <Button variant="sage" size="xs" onClick={() => void handleSavePrep()} disabled={savingPrep} icon={<Save className="h-3.5 w-3.5" />}>
                       {savingPrep ? 'Saving...' : 'Save to recipe'}
@@ -627,7 +629,7 @@ export function CookModeView({
               )}
 
               {useCookbookProse && data.mode_sync_stale === 'cookbook' && !prepUnsaved && (
-                <Alert tone="warning" className="text-xs">
+                <Alert tone="warning" size="sm">
                   This recipe was edited in Prepare mode — exit Cook Mode and click <strong>Sync with AI</strong> on the recipe page to refresh Cookbook steps.
                 </Alert>
               )}

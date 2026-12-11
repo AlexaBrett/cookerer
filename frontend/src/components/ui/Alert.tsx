@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 export type AlertTone = 'error' | 'warning' | 'success' | 'sage' | 'info';
+export type AlertSize = 'sm' | 'md' | 'lg';
 
 const TONE_CLASSES: Record<AlertTone, string> = {
   error: 'border-rose-200 bg-rose-50 text-rose-800',
@@ -10,18 +11,35 @@ const TONE_CLASSES: Record<AlertTone, string> = {
   info: 'border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18]',
 };
 
+const SIZE_CLASSES: Record<AlertSize, string> = {
+  sm: 'rounded-xl px-3.5 py-2.5 text-xs',
+  md: 'rounded-xl px-4 py-2.5 text-sm',
+  lg: 'rounded-2xl p-6 text-sm',
+};
+
 interface AlertProps {
   tone?: AlertTone;
+  size?: AlertSize;
+  live?: boolean;
   action?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-export function Alert({ tone = 'error', action, className = '', children }: AlertProps) {
+export function Alert({
+  tone = 'error',
+  size = 'md',
+  live = false,
+  action,
+  className = '',
+  children,
+}: AlertProps) {
+  const role = tone === 'error' ? 'alert' : live ? 'status' : undefined;
   return (
     <div
-      role={tone === 'error' ? 'alert' : 'status'}
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-sm ${TONE_CLASSES[tone]} ${className}`}
+      role={role}
+      aria-live={live ? 'polite' : undefined}
+      className={`flex flex-wrap items-center justify-between gap-2 border ${TONE_CLASSES[tone]} ${SIZE_CLASSES[size]} ${className}`}
     >
       <div className="min-w-0 flex-1">{children}</div>
       {action && <div className="shrink-0">{action}</div>}

@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 
-export const INPUT_CLS =
-  'w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-2 text-sm text-[#1F1B18] focus:border-[#C8553D] focus:bg-white focus:outline-none disabled:opacity-50';
+export const INPUT_BASE_CLS =
+  'w-full rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18] focus:border-[#C8553D] focus:bg-white focus:outline-none disabled:opacity-50';
+
+export const INPUT_CLS = `${INPUT_BASE_CLS} px-3 py-2 text-sm`;
 
 export const LABEL_CLS = 'mb-1 block text-xs font-semibold uppercase tracking-wider text-[#6B6056]';
 

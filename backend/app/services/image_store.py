@@ -178,11 +178,13 @@ async def store_image_bytes(raw_bytes: bytes) -> str:
 async def read_limited_upload_bytes(request: Request) -> bytes:
     """Stream raw upload bytes from a FastAPI Request with a hard 5 MB cap and wall-clock timeout."""
     if (raw_len := request.headers.get("content-length")) is not None:
+        parsed_len: int | None = None
         try:
-            if int(raw_len) > MAX_IMAGE_BYTES:
-                raise ImageTooLargeError("Image exceeds the 5 MB limit.")
+            parsed_len = int(raw_len)
         except ValueError:
-            pass
+            parsed_len = None
+        if parsed_len is not None and parsed_len > MAX_IMAGE_BYTES:
+            raise ImageTooLargeError("Image exceeds the 5 MB limit.")
 
     chunks: list[bytes] = []
     total = 0

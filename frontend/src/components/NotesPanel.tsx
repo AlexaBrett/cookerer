@@ -78,7 +78,7 @@ export function NotesPanel({
 
   return (
     <div className="flex h-full flex-col gap-4">
-      {noteError && <Alert tone="error" className="text-xs">{noteError}</Alert>}
+      {noteError && <Alert tone="error" size="sm">{noteError}</Alert>}
 
       <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3.5">
         <div className="flex items-center justify-between text-xs">
@@ -133,9 +133,9 @@ export function NotesPanel({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
+          size="sm"
           value={filterMode}
           onChange={setFilterMode}
-          className="p-0.5"
           items={[
             { id: 'all', label: `All versions (${notes.length})` },
             { id: 'current', label: `Only v${activeVersionNumber}` },

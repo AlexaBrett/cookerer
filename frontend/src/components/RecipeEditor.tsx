@@ -16,7 +16,7 @@ import {
   getBowlTheme,
   stripStepBowlRefs,
 } from '../utils/prepBowls';
-import { Alert, Button, Field, INPUT_CLS } from './ui';
+import { Alert, Button, Field, INPUT_BASE_CLS, INPUT_CLS } from './ui';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
@@ -445,7 +445,7 @@ export function RecipeEditor({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Spicy Chili Garlic Noodles"
-            className={`${INPUT_CLS} bg-white py-2.5 text-base font-medium`}
+            className={`${INPUT_BASE_CLS} bg-white px-3.5 py-2.5 text-base font-medium`}
             required
           />
         </Field>
@@ -566,7 +566,7 @@ export function RecipeEditor({
         {editMode === 'cookbook' ? (
           <div className="space-y-2.5">
             {!hadInitialCookbookSteps && hadInitialMiseSteps && !cookbookChanged && (
-              <Alert tone="sage" className="text-xs">
+              <Alert tone="sage" size="sm">
                 No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to generate them from your existing Prepare &amp; Bowls steps, or write your own below.
               </Alert>
             )}

@@ -297,23 +297,14 @@ async def chat_stream(
     saw_finish = False
     yielded_any = False
 
-    def _consume_event(data_lines: list[str]) -> str | None:
-        nonlocal saw_finish, yielded_any
+    def _parse_event(data_lines: list[str]) -> tuple[str, str | None] | None:
         data_str = "\n".join(data_lines).strip()
         if not data_str or data_str == "[DONE]":
             return None
         chunk = json.loads(data_str)
         if not isinstance(chunk, dict):
             return None
-        token_text, finish_reason = _extract_candidate_text(chunk)
-        if finish_reason:
-            saw_finish = True
-            if finish_reason not in ("STOP", "MAX_TOKENS"):
-                raise GeminiError(f"Gemini stopped early ({finish_reason}).")
-        if token_text:
-            yielded_any = True
-            return token_text
-        return None
+        return _extract_candidate_text(chunk)
 
     try:
         async with httpx.AsyncClient(**_client_kwargs(timeout, transport)) as client:
@@ -327,13 +318,28 @@ async def chat_stream(
                 async for line in resp.aiter_lines():
                     if line == "":
                         if event_lines:
-                            if token := _consume_event(event_lines):
-                                yield token
+                            parsed = _parse_event(event_lines)
                             event_lines = []
+                            if parsed is not None:
+                                token_text, finish_reason = parsed
+                                if token_text:
+                                    yielded_any = True
+                                    yield token_text
+                                if finish_reason:
+                                    saw_finish = True
+                                    if finish_reason not in ("STOP", "MAX_TOKENS"):
+                                        raise GeminiError(f"Gemini stopped early ({finish_reason}).")
                     elif line.startswith("data:"):
                         event_lines.append(line[5:].lstrip(" "))
-                if event_lines and (token := _consume_event(event_lines)):
-                    yield token
+                if event_lines and (parsed := _parse_event(event_lines)) is not None:
+                    token_text, finish_reason = parsed
+                    if token_text:
+                        yielded_any = True
+                        yield token_text
+                    if finish_reason:
+                        saw_finish = True
+                        if finish_reason not in ("STOP", "MAX_TOKENS"):
+                            raise GeminiError(f"Gemini stopped early ({finish_reason}).")
     except GeminiError:
         raise
     except Exception as exc:

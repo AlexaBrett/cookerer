@@ -629,7 +629,7 @@ export function RecipeDetailPage() {
 
   if (!detail || !activeVer) {
     return (
-      <Alert tone="error" className="p-6">
+      <Alert tone="error" size="lg">
         <p className="font-medium">{error || 'Recipe not found.'}</p>
         <Link to="/" className="mt-3 inline-block text-sm underline">
           Back to Cookbook
@@ -930,7 +930,7 @@ export function RecipeDetailPage() {
                 {data.mode_sync_stale === 'mise_en_place' && (
                   <Alert
                     tone="warning"
-                    className="text-xs"
+                    size="sm"
                     action={
                       <Button
                         variant="amber"
@@ -981,7 +981,7 @@ export function RecipeDetailPage() {
               {useCookbookProse && data.mode_sync_stale === 'cookbook' && (
                 <Alert
                   tone="warning"
-                  className="text-xs"
+                  size="sm"
                   action={
                     <Button
                       variant="amber"

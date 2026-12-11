@@ -98,13 +98,15 @@ export function PrepBowlGrid({
                 ) : (
                   <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${grp.theme.dot}`} />
                 )}
-                <h5
-                  className={`truncate font-semibold ${
-                    interactive ? 'text-sm' : 'text-xs'
-                  } ${grp.theme.headerText}`}
-                >
-                  {grp.name}
-                </h5>
+                {interactive ? (
+                  <h5 className={`truncate text-sm font-semibold ${grp.theme.headerText}`}>
+                    {grp.name}
+                  </h5>
+                ) : (
+                  <h3 className={`truncate text-xs font-semibold ${grp.theme.headerText}`}>
+                    {grp.name}
+                  </h3>
+                )}
                 {interactive && (
                   <span
                     className={`rounded-full bg-white/75 px-2 py-0.5 font-mono text-[11px] font-semibold ${grp.theme.headerText}`}

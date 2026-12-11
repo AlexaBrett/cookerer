@@ -39,6 +39,7 @@ from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
+    JIT_PREP_RULES,
     PREP_BOWL_RULES,
     sanitize_recipe_step_bowls,
 )
@@ -147,7 +148,7 @@ class _DraftVersionEnvelope(BaseModel):
 def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
     with db_module.db_session() as db:
         recipe, versions, base_ver = load_recipe_and_version(
-            db, recipe_id, payload.base_version_id, include_notes=True, missing_version_detail="Base version not found."
+            db, recipe_id, payload.base_version_id or None, include_notes=True, missing_version_detail="Base version not found."
         )
         system_prompt, _ = build_recipe_system_prompt(
             recipe, versions, recipe.notes if payload.include_notes else [], base_ver
@@ -205,7 +206,7 @@ def list_versions(recipe_id: str, db: Session = Depends(get_db)):
 @router.post("/versions", response_model=VersionDetailOut, status_code=201)
 def create_version(recipe_id: str, payload: VersionCreate, db: Session = Depends(get_db)):
     recipe, versions, parent = load_recipe_and_version(
-        db, recipe_id, payload.parent_version_id, missing_version_detail="Parent version not found."
+        db, recipe_id, payload.parent_version_id or None, missing_version_detail="Parent version not found."
     )
     parent_data = RecipeData.model_validate(parent.data_json)
     new_data = ensure_item_ids(payload.data)
@@ -333,7 +334,7 @@ def compare_versions(
 def preview_version_diff(recipe_id: str, payload: DiffPreviewRequest, db: Session = Depends(get_db)):
     """Compute a stateless structured diff between a saved base version and an unsaved draft."""
     _, _, base_ver = load_recipe_and_version(
-        db, recipe_id, payload.base_version_id, missing_version_detail="Base version not found."
+        db, recipe_id, payload.base_version_id or None, missing_version_detail="Base version not found."
     )
     diff = compute_recipe_diff(RecipeData.model_validate(base_ver.data_json), ensure_item_ids(payload.proposed_data))
     return DiffPreviewResponse(base_version_id=base_ver.id, base_version_number=base_ver.version_number, diff=diff)
@@ -369,6 +370,8 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
         "Leave `id` blank only for brand-new items.\n"
         "- Keep `prep_tasks` and `steps` aligned:\n"
         f"{PREP_BOWL_RULES}\n"
+        "- Preserve safe Prep-as-You-Go scheduling (use existing `step_xxxx` IDs for `jit_step_id`):\n"
+        f"{JIT_PREP_RULES}\n"
         f"- {BOWL_STEP_REF_RULE}\n"
         "- ALSO keep `cookbook_steps` synchronized:\n"
         f"{COOKBOOK_PROSE_RULES}\n"

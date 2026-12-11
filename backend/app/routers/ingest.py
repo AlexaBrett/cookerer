@@ -110,7 +110,7 @@ def _read_ingest_configs() -> tuple[LLMConfig, str, str]:
 
 def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[RecipeData, str, LLMConfig]:
     with db_module.db_session() as db:
-        _, _, version = load_recipe_and_version(db, recipe_id, version_id)
+        _, _, version = load_recipe_and_version(db, recipe_id, version_id or None)
         data = RecipeData.model_validate(version.data_json)
         return data, format_recipe_markdown(data, version.version_number, version.label), get_effective_llm_config(db)
 

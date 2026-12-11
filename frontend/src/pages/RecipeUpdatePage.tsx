@@ -489,7 +489,7 @@ export function RecipeUpdatePage() {
 
   if (!detail || !activeVer || !draftSeedData) {
     return (
-      <Alert tone="error" className="p-6">
+      <Alert tone="error" size="lg">
         <p className="font-medium">{error || 'Recipe not found.'}</p>
         <div className="mt-3 flex items-center gap-4 text-sm">
           {id && <Link to={`/recipes/${encodeURIComponent(id)}`} className="underline">Back to Recipe</Link>}
@@ -514,7 +514,7 @@ export function RecipeUpdatePage() {
             <h1 className="font-display text-2xl font-semibold text-[#1F1B18] sm:text-3xl">
               Update: {detail.title}
             </h1>
-            <Badge tone="terracotta" mono className="rounded-xl px-2.5 py-1 text-xs">
+            <Badge tone="terracotta" size="md" mono>
               v{activeVer.version_number} → v{nextVersionNumber}
             </Badge>
             {hasUnsavedChanges && <Badge tone="amber">Unsaved draft</Badge>}

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { HEALTH_REFRESH_EVENT } from '../App';
-import { Alert, Badge, Button, Card, Field, INPUT_CLS, MiseEnPlaceToggle } from '../components/ui';
+import { Alert, Badge, Button, Card, Field, INPUT_BASE_CLS, INPUT_CLS, MiseEnPlaceToggle } from '../components/ui';
 import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from '../types/recipe';
 import { hasStepBowlRefs } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
@@ -26,7 +26,7 @@ type StatusMsg = { ok: boolean; msg: string } | null;
 function StatusBanner({ status }: { status: StatusMsg }) {
   if (!status) return null;
   return (
-    <Alert tone={status.ok ? 'success' : 'error'} className="px-3.5 py-2.5 text-xs">
+    <Alert tone={status.ok ? 'success' : 'error'} size="sm" live>
       <div className="flex items-start gap-2">
         {status.ok ? (
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -568,7 +568,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {saveError && <Alert tone="error" className="text-xs">{saveError}</Alert>}
+          {saveError && <Alert tone="error" size="sm">{saveError}</Alert>}
 
           {provider === 'ollama' ? (
             <div className="space-y-4">
@@ -588,7 +588,7 @@ export function SettingsPage() {
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
                     placeholder="http://192.168.1.50:11434"
-                    className={`${INPUT_CLS} min-w-0 flex-1 py-2.5 font-mono`}
+                    className={`${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`}
                     required
                   />
                   <Button
@@ -630,7 +630,7 @@ export function SettingsPage() {
                       {geminiApiKeySet ? 'API key saved' : 'No key saved'}
                     </Badge>
                     {geminiApiKeySet && (
-                      <Button variant="ghost" size="xs" onClick={() => void handleClearGeminiKey()} disabled={saving} className="text-rose-700 hover:bg-rose-50" icon={<Trash2 className="h-3 w-3" />}>
+                      <Button variant="ghost" size="xs" onClick={() => void handleClearGeminiKey()} disabled={saving} className="text-rose-700 hover:bg-rose-50 hover:text-rose-700" icon={<Trash2 className="h-3 w-3" />}>
                         Clear key
                       </Button>
                     )}
@@ -645,7 +645,7 @@ export function SettingsPage() {
                     value={geminiApiKeyInput}
                     onChange={(e) => setGeminiApiKeyInput(e.target.value)}
                     placeholder={geminiApiKeySet ? 'Saved (enter a new key only to replace it)' : 'AIza... (from Google AI Studio)'}
-                    className={`${INPUT_CLS} min-w-0 flex-1 py-2.5 font-mono`}
+                    className={`${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`}
                   />
                   <Button
                     variant="secondary"

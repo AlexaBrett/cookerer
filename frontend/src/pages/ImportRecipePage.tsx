@@ -4,7 +4,7 @@ import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react'
 import { api } from '../api/client';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
-import { Alert, Button, Card, Field, INPUT_CLS } from '../components/ui';
+import { Alert, Button, Card, Field, INPUT_BASE_CLS, INPUT_CLS } from '../components/ui';
 import type { RecipeData } from '../types/recipe';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 
@@ -324,7 +324,7 @@ export function ImportRecipePage() {
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
                     placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
-                    className={`${INPUT_CLS} p-3.5 leading-relaxed`}
+                    className={`${INPUT_BASE_CLS} p-3.5 text-sm leading-relaxed`}
                     required
                   />
                 </Field>
@@ -357,7 +357,7 @@ export function ImportRecipePage() {
                     value={scrapeUrl}
                     onChange={(e) => setScrapeUrl(e.target.value)}
                     placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
-                    className={`${INPUT_CLS} py-3`}
+                    className={`${INPUT_BASE_CLS} px-3.5 py-3 text-sm`}
                     required
                   />
                 </Field>
@@ -419,7 +419,7 @@ export function ImportRecipePage() {
           {parsedDraft && (
             <Alert
               tone="sage"
-              className="text-xs"
+              size="sm"
               action={
                 <button
                   type="button"
@@ -456,10 +456,13 @@ export function ImportRecipePage() {
               void runPhotoTask('url', (sig) => api.fetchStandaloneImage(url, sig), 'Could not grab photo from URL.')
             }
             onCancelUrlFetch={resetPhotoState}
-            onRemove={() => setImportImage(null)}
+            onRemove={() => {
+              setPhotoError(null);
+              setImportImage(null);
+            }}
           />
 
-          {photoError && <Alert tone="error" className="text-xs">{photoError}</Alert>}
+          {photoError && <Alert tone="error" size="sm">{photoError}</Alert>}
 
           <RecipeEditor
             key={parsedDraft ? `draft-${parsedDraft.extractionMethod}-${parsedDraft.data.title}` : 'manual'}

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { BowlColorTheme } from '../../utils/prepBowls';
 
 export type BadgeTone = 'neutral' | 'terracotta' | 'sage' | 'amber' | 'rose' | 'emerald';
+export type BadgeSize = 'sm' | 'md';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056]',
@@ -12,17 +13,29 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   emerald: 'border-emerald-300 bg-emerald-50 text-emerald-800',
 };
 
+const SIZE_CLASSES: Record<BadgeSize, string> = {
+  sm: 'rounded-full px-2 py-0.5 text-[11px]',
+  md: 'rounded-xl px-3 py-1.5 text-xs',
+};
+
 interface BadgeProps {
   tone?: BadgeTone;
+  size?: BadgeSize;
   mono?: boolean;
   className?: string;
   children: ReactNode;
 }
 
-export function Badge({ tone = 'neutral', mono = false, className = '', children }: BadgeProps) {
+export function Badge({
+  tone = 'neutral',
+  size = 'sm',
+  mono = false,
+  className = '',
+  children,
+}: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+      className={`inline-flex items-center gap-1 border font-semibold ${SIZE_CLASSES[size]} ${
         mono ? 'font-mono' : ''
       } ${TONE_CLASSES[tone]} ${className}`}
     >

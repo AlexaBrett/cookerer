@@ -169,8 +169,8 @@ export function ChatPanel({
             )}
             <Button
               variant="ghost"
-              size="xs"
-              className="p-1 hover:bg-rose-50 hover:text-rose-700"
+              size="iconXs"
+              className="hover:bg-rose-50 hover:text-rose-700"
               onClick={() => window.confirm(clearConfirmText) && void onClear()}
               disabled={effectiveInputDisabled}
               title="Clear chat history"
@@ -292,7 +292,7 @@ export function ChatPanel({
         )}
 
         {statusBanner}
-        {error && <Alert tone="error" className="px-3 py-2 text-xs">{error}</Alert>}
+        {error && <Alert tone="error" size="sm">{error}</Alert>}
       </div>
 
       <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-[#E5DDD2] pt-3">
