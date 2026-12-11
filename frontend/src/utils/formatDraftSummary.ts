@@ -116,8 +116,10 @@ export function formatDraftUpdateMessage(opts: {
     bullets.push(...ingBullets.slice(0, MAX_INGREDIENT_BULLETS));
     const extra = ingBullets.length - MAX_INGREDIENT_BULLETS;
     bullets.push(`- *+${extra} more ingredient ${extra === 1 ? 'change' : 'changes'}*`);
-  } else {
+  } else if (ingBullets.length > 0) {
     bullets.push(...ingBullets);
+  } else if (diff.ingredients.reordered) {
+    bullets.push('- **Ingredients:** reordered');
   }
 
   const prepSummary = formatCountSummary(

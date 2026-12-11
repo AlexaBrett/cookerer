@@ -12,6 +12,7 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
       draftSuggestion: 'Increase sugar to 2 tbsp',
       applyDraftInstruction: null,
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: true,
     }
   );
@@ -21,6 +22,7 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
     draftSuggestion: 'Add 45 g ground almonds',
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: true,
   });
 });
@@ -33,6 +35,7 @@ test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION s
       draftSuggestion: null,
       applyDraftInstruction: 'Bump sugar to 3 tbsp and simmer 10 min',
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: true,
     }
   );
@@ -42,6 +45,7 @@ test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION s
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: true,
+    pendingDraftKind: 'apply',
     hadDraftTag: false,
   });
 
@@ -51,6 +55,7 @@ test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION s
     draftSuggestion: null,
     applyDraftInstruction: 'Use 35 g butter',
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: true,
   });
 });
@@ -63,6 +68,7 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
       draftSuggestion: 'Increase sugar [2 tbsp]',
       applyDraftInstruction: null,
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: true,
     }
   );
@@ -74,6 +80,7 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
       draftSuggestion: 'First',
       applyDraftInstruction: 'Second',
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: true,
     }
   );
@@ -83,6 +90,7 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: false,
   });
 });
@@ -95,34 +103,35 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
       draftSuggestion: 'Second edit',
       applyDraftInstruction: null,
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: true,
     }
   );
 
-  // Empty tag sets hadDraftTag so UI does not fall back to raw tag text
   assert.deepEqual(parseChatMessage('[[DRAFT_VERSION:   ]]'), {
     displayText: '',
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: true,
   });
 
-  // Single missing closing bracket recovers suggestion without leaking raw syntax
   assert.deepEqual(parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g]'), {
     displayText: 'Tweak sauce',
     draftSuggestion: 'Cut passata to 350 g',
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: true,
   });
 
-  // Fully truncated trailing tag is stripped cleanly
   assert.deepEqual(parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g'), {
     displayText: 'Tweak sauce',
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: true,
   });
 });
@@ -133,6 +142,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: false,
   });
 
@@ -141,6 +151,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: false,
   });
 
@@ -149,6 +160,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: true,
+    pendingDraftKind: 'draft',
     hadDraftTag: false,
   });
 
@@ -157,6 +169,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: true,
+    pendingDraftKind: 'draft',
     hadDraftTag: false,
   });
 
@@ -165,6 +178,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: true,
+    pendingDraftKind: 'draft',
     hadDraftTag: false,
   });
 
@@ -173,6 +187,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
     draftSuggestion: null,
     applyDraftInstruction: null,
     pendingDraftTag: false,
+    pendingDraftKind: null,
     hadDraftTag: false,
   });
 });
@@ -245,6 +260,19 @@ test('formatDraftUpdateMessage renders concise bulleted explanations for initial
   });
   assert.match(noChangeText, /\*\*Updated the draft\*\*/);
   assert.match(noChangeText, /No recipe fields changed/);
+
+  const reorderedOnly = formatDraftUpdateMessage({
+    changeSummary: 'Reordered ingredients by use.',
+    diff: {
+      ...emptyDiff,
+      has_changes: true,
+      ingredients: { ...emptyDiff.ingredients, reordered: true },
+    },
+    baseVersionNumber: 2,
+    nextVersionNumber: 3,
+    isInitialDraft: false,
+  });
+  assert.match(reorderedOnly, /- \*\*Ingredients:\*\* reordered/);
 
   const richDiff = {
     ...emptyDiff,

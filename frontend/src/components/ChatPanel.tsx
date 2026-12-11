@@ -279,6 +279,7 @@ export function ChatPanel({
                     draftSuggestion: null,
                     applyDraftInstruction: null,
                     pendingDraftTag: false,
+                    pendingDraftKind: null,
                     hadDraftTag: false,
                   };
               const showDraftCard = !isUserMsg && Boolean(parsed.draftSuggestion && onDraftFromChat);
@@ -374,7 +375,8 @@ export function ChatPanel({
                             aria-hidden="true"
                           />
                           <span>
-                            {parsedStream.applyDraftInstruction
+                            {parsedStream.applyDraftInstruction ||
+                            parsedStream.pendingDraftKind === 'apply'
                               ? 'Preparing draft update...'
                               : 'Preparing update shortcut...'}
                           </span>

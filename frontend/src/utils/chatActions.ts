@@ -3,6 +3,7 @@ export interface ParsedChatMessage {
   draftSuggestion: string | null;
   applyDraftInstruction: string | null;
   pendingDraftTag: boolean;
+  pendingDraftKind: 'draft' | 'apply' | null;
   hadDraftTag: boolean;
 }
 
@@ -39,6 +40,7 @@ export function parseChatMessage(raw: string, isStreaming = false): ParsedChatMe
       draftSuggestion: null,
       applyDraftInstruction: null,
       pendingDraftTag: false,
+      pendingDraftKind: null,
       hadDraftTag: false,
     };
   }
@@ -71,12 +73,14 @@ export function parseChatMessage(raw: string, isStreaming = false): ParsedChatMe
   );
 
   let pendingDraftTag = false;
+  let pendingDraftKind: 'draft' | 'apply' | null = null;
 
   if (isStreaming) {
-    const trimmedDouble = displayText.replace(STREAMING_PARTIAL_DOUBLE_BRACKET_RE, '');
-    if (trimmedDouble.length !== displayText.length) {
-      displayText = trimmedDouble;
+    const partialMatch = displayText.match(STREAMING_PARTIAL_DOUBLE_BRACKET_RE);
+    if (partialMatch) {
+      displayText = displayText.slice(0, displayText.length - partialMatch[0].length);
       pendingDraftTag = true;
+      pendingDraftKind = /\[\[\s*A/i.test(partialMatch[0]) ? 'apply' : 'draft';
     } else {
       displayText = displayText.replace(STREAMING_TRAILING_SINGLE_BRACKET_RE, '');
     }
@@ -119,6 +123,7 @@ export function parseChatMessage(raw: string, isStreaming = false): ParsedChatMe
     draftSuggestion,
     applyDraftInstruction,
     pendingDraftTag,
+    pendingDraftKind,
     hadDraftTag,
   };
 }
