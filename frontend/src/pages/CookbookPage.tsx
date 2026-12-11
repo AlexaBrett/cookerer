@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed } from 'lucide-react';
 import { api } from '../api/client';
+import { Alert, Button } from '../components/ui';
 import type { RecipeListItemOut } from '../types/recipe';
 
 export function CookbookPage() {
@@ -46,15 +47,11 @@ export function CookbookPage() {
 
   return (
     <div className="space-y-6">
-      {/* Hero & Search */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#1F1B18]">
-            Your Cookbook
-          </h1>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#1F1B18]">Your Cookbook</h1>
           <p className="mt-1 text-sm text-[#6B6056]">
-            Save recipes from anywhere, iterate versions with diffs, and cook alongside your local
-            LLM.
+            Save recipes from anywhere, iterate versions with diffs, and cook alongside your local LLM.
           </p>
         </div>
         <Link
@@ -65,7 +62,6 @@ export function CookbookPage() {
         </Link>
       </div>
 
-      {/* Search */}
       <div className="relative">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6056]" />
         <input
@@ -78,20 +74,12 @@ export function CookbookPage() {
         />
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          {error}
-        </div>
-      )}
+      {error && <Alert tone="error">{error}</Alert>}
 
-      {/* Recipe Grid */}
       {initialLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((n) => (
-            <div
-              key={n}
-              className="h-44 animate-pulse rounded-2xl border border-[#E5DDD2] bg-white/70 p-5"
-            />
+            <div key={n} className="h-44 animate-pulse rounded-2xl border border-[#E5DDD2] bg-white/70 p-5" />
           ))}
         </div>
       ) : recipes.length === 0 && !error ? (
@@ -108,13 +96,9 @@ export function CookbookPage() {
               : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
           </p>
           {hasFilters ? (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#1F1B18] hover:bg-[#F2ECE3]"
-            >
+            <Button variant="secondary" onClick={() => setQuery('')} className="mt-5">
               Clear search
-            </button>
+            </Button>
           ) : (
             <Link
               to="/import"
@@ -125,14 +109,9 @@ export function CookbookPage() {
           )}
         </div>
       ) : (
-        <div
-          className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${
-            fetching ? 'opacity-60' : 'opacity-100'
-          }`}
-        >
+        <div className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${fetching ? 'opacity-60' : 'opacity-100'}`}>
           {recipes.map((recipe) => {
-            const totalTime =
-              (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
+            const totalTime = (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
             const showCover = Boolean(recipe.image_url && !failedImages[recipe.image_url]);
             return (
               <Link
@@ -147,9 +126,7 @@ export function CookbookPage() {
                       alt=""
                       loading="lazy"
                       onError={() =>
-                        setFailedImages((prev) =>
-                          recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev
-                        )
+                        setFailedImages((prev) => (recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev))
                       }
                       className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                     />
@@ -171,18 +148,11 @@ export function CookbookPage() {
                         </span>
                       )}
                     </div>
-
-                    {recipe.description && (
-                      <p className="line-clamp-2 text-sm text-[#6B6056]">{recipe.description}</p>
-                    )}
-
+                    {recipe.description && <p className="line-clamp-2 text-sm text-[#6B6056]">{recipe.description}</p>}
                     {recipe.tags.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         {recipe.tags.slice(0, 4).map((t) => (
-                          <span
-                            key={t}
-                            className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-medium text-[#6B6056]"
-                          >
+                          <span key={t} className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-medium text-[#6B6056]">
                             #{t}
                           </span>
                         ))}
@@ -194,24 +164,19 @@ export function CookbookPage() {
                     <div className="flex items-center gap-3">
                       {totalTime > 0 && (
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" />
-                          {totalTime}m
+                          <Clock className="h-3.5 w-3.5" /> {totalTime}m
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1">
-                        <GitBranch className="h-3.5 w-3.5" />
-                        {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}
+                        <GitBranch className="h-3.5 w-3.5" /> {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <MessageSquareText className="h-3.5 w-3.5" />
-                        {recipe.notes_count}
+                        <MessageSquareText className="h-3.5 w-3.5" /> {recipe.notes_count}
                       </span>
                     </div>
-
                     {recipe.latest_rating != null && (
                       <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600">
-                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                        {recipe.latest_rating}/5
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" /> {recipe.latest_rating}/5
                       </span>
                     )}
                   </div>
