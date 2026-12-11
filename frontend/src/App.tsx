@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
+import { Button, Card, MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
 import { ImportRecipePage } from './pages/ImportRecipePage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
@@ -13,12 +14,51 @@ import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHea
 
 export const HEALTH_REFRESH_EVENT = 'cookerer:health-refresh';
 
+function getLlmStatus(health: HealthResponse | null) {
+  if (!health) return null;
+  const llm = health.llm ?? {
+    provider: 'ollama' as const,
+    target: health.ollama.base_url,
+    model: health.ollama.model,
+    reachable: health.ollama.reachable,
+    models_count: health.ollama.models_count,
+    model_available: health.ollama.model_available,
+    error: health.ollama.error,
+  };
+  const providerName = llm.provider === 'gemini' ? 'Gemini' : 'Ollama';
+  if (!llm.reachable) {
+    const missingKey = llm.provider === 'gemini' && Boolean(llm.error?.toLowerCase().includes('not configured'));
+    return {
+      healthy: false,
+      dot: 'bg-rose-500',
+      pill: 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100',
+      label: missingKey ? 'Gemini key needed' : `${providerName} offline`,
+      title: llm.error ?? `${providerName} unreachable`,
+    };
+  }
+  if (!llm.model_available) {
+    return {
+      healthy: false,
+      dot: 'bg-amber-500',
+      pill: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100',
+      label: 'Model missing',
+      title: `Connected to ${llm.target}, but '${llm.model}' is not available`,
+    };
+  }
+  return {
+    healthy: true,
+    dot: 'bg-emerald-500',
+    pill: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    label: llm.provider === 'gemini' ? `Gemini · ${llm.model}` : llm.model,
+    title: `${providerName} (${llm.model}) — Connected`,
+  };
+}
+
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [recipeActions, setRecipeActions] = useState<RecipeHeaderActions | null>(null);
-
   const healthAbortRef = useRef<AbortController | null>(null);
 
   const refreshHealth = useCallback(() => {
@@ -27,67 +67,20 @@ function Layout({ children }: { children: React.ReactNode }) {
     healthAbortRef.current = controller;
     api
       .health(controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) setHealth(res);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHealth(null);
-      });
+      .then((res) => !controller.signal.aborted && setHealth(res))
+      .catch(() => !controller.signal.aborted && setHealth(null));
   }, []);
 
   useEffect(() => {
     refreshHealth();
-
-    const onRefresh = () => refreshHealth();
-    window.addEventListener(HEALTH_REFRESH_EVENT, onRefresh);
+    window.addEventListener(HEALTH_REFRESH_EVENT, refreshHealth);
     return () => {
       healthAbortRef.current?.abort();
-      window.removeEventListener(HEALTH_REFRESH_EVENT, onRefresh);
+      window.removeEventListener(HEALTH_REFRESH_EVENT, refreshHealth);
     };
   }, [location.pathname, refreshHealth]);
 
-  const llmStatus = (() => {
-    if (!health) return null;
-    const llm = health.llm ?? {
-      provider: 'ollama' as const,
-      target: health.ollama.base_url,
-      model: health.ollama.model,
-      reachable: health.ollama.reachable,
-      models_count: health.ollama.models_count,
-      model_available: health.ollama.model_available,
-      error: health.ollama.error,
-    };
-    const providerName = llm.provider === 'gemini' ? 'Gemini' : 'Ollama';
-
-    if (!llm.reachable) {
-      const missingKey =
-        llm.provider === 'gemini' && Boolean(llm.error?.toLowerCase().includes('not configured'));
-      return {
-        healthy: false,
-        dot: 'bg-rose-500',
-        pill: 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100',
-        label: missingKey ? 'Gemini key needed' : `${providerName} offline`,
-        title: llm.error ?? `${providerName} unreachable`,
-      };
-    }
-    if (!llm.model_available) {
-      return {
-        healthy: false,
-        dot: 'bg-amber-500',
-        pill: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100',
-        label: `Model missing`,
-        title: `Connected to ${llm.target}, but '${llm.model}' is not available`,
-      };
-    }
-    return {
-      healthy: true,
-      dot: 'bg-emerald-500',
-      pill: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-      label: llm.provider === 'gemini' ? `Gemini · ${llm.model}` : llm.model,
-      title: `${llm.provider === 'gemini' ? 'Gemini' : 'Ollama'} (${llm.model}) — Connected`,
-    };
-  })();
-
+  const llmStatus = getLlmStatus(health);
   const isImportPage = location.pathname === '/import';
   const isSettingsPage = location.pathname === '/settings';
 
@@ -122,54 +115,26 @@ function Layout({ children }: { children: React.ReactNode }) {
                 </Link>
               )}
 
-              <button
-                type="button"
-                role="switch"
-                aria-label="Mise en Place mode"
-                aria-checked={miseEnPlaceEnabled}
-                onClick={() => setMiseEnPlaceEnabled(!miseEnPlaceEnabled)}
-                title={
-                  miseEnPlaceEnabled
-                    ? 'Mise en Place On — prep bowls first & (Bowl A) tags in steps. Click to switch to Cookbook mode.'
-                    : 'Cookbook mode — flowing cookbook-style steps without bowl tags. Click to enable Mise en Place.'
-                }
-                className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
-                  miseEnPlaceEnabled
-                    ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
-                    : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
-                }`}
-              >
-                <span className="whitespace-nowrap">Mise en Place</span>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
-                    miseEnPlaceEnabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition ${
-                      miseEnPlaceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
+              <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={setMiseEnPlaceEnabled} />
 
               {recipeActions ? (
-                <button
-                  type="button"
+                <Button
+                  variant="sage"
+                  size="sm"
                   onClick={recipeActions.onStartCooking}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3D6B56] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#2E5443]"
+                  icon={
+                    miseEnPlaceEnabled ? (
+                      <ChefHat className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Flame className="h-4 w-4" aria-hidden="true" />
+                    )
+                  }
                 >
-                  {miseEnPlaceEnabled ? (
-                    <ChefHat className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Flame className="h-4 w-4" aria-hidden="true" />
-                  )}
                   <span className="hidden sm:inline">
                     {miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}
                   </span>
                   <span className="sm:hidden">Cook</span>
-                </button>
+                </Button>
               ) : (
                 <Link
                   to="/import"
@@ -218,7 +183,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 
 function NotFoundPage() {
   return (
-    <div className="mx-auto max-w-md rounded-2xl border border-[#E5DDD2] bg-white p-8 text-center">
+    <Card padding="lg" className="mx-auto max-w-md text-center">
       <h1 className="font-display text-2xl font-semibold text-[#1F1B18]">Page not found</h1>
       <p className="mt-2 text-sm text-[#6B6056]">The page you requested does not exist.</p>
       <Link
@@ -227,7 +192,7 @@ function NotFoundPage() {
       >
         Back to Cookbook
       </Link>
-    </div>
+    </Card>
   );
 }
 

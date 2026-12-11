@@ -1,0 +1,52 @@
+import type { ReactNode } from 'react';
+import type { BowlColorTheme } from '../../utils/prepBowls';
+
+export type BadgeTone = 'neutral' | 'terracotta' | 'sage' | 'amber' | 'rose' | 'emerald';
+
+const TONE_CLASSES: Record<BadgeTone, string> = {
+  neutral: 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056]',
+  terracotta: 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]',
+  sage: 'border-[#3D6B56]/25 bg-[#EFF5F2] text-[#2E5443]',
+  amber: 'border-amber-300 bg-amber-50 text-amber-900',
+  rose: 'border-rose-200 bg-rose-50 text-rose-800',
+  emerald: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+};
+
+interface BadgeProps {
+  tone?: BadgeTone;
+  mono?: boolean;
+  className?: string;
+  children: ReactNode;
+}
+
+export function Badge({ tone = 'neutral', mono = false, className = '', children }: BadgeProps) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+        mono ? 'font-mono' : ''
+      } ${TONE_CLASSES[tone]} ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+interface BowlPillProps {
+  name: string;
+  bowlLetter?: string | null;
+  theme: BowlColorTheme;
+  compact?: boolean;
+}
+
+export function BowlPill({ name, bowlLetter, theme, compact = false }: BowlPillProps) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border font-medium ${
+        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+      } ${theme.pill}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />
+      {bowlLetter != null ? `${bowlLetter} · ${name}` : name}
+    </span>
+  );
+}
