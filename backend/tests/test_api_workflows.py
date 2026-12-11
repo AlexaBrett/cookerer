@@ -967,3 +967,66 @@ def test_isolated_update_chat_and_incremental_diff(client: TestClient, monkeypat
     assert "Bumped servings to 6." in captured_draft_msgs[-1]["content"]
     assert "[[APPLY_DRAFT:" not in captured_draft_msgs[-1]["content"]
     assert "Cooking question: how hot?" not in captured_draft_msgs[-1]["content"]
+
+
+def test_draft_version_returns_descriptive_suggested_label_and_fallback(
+    client: TestClient, monkeypatch
+):
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    recipe_id = created["id"]
+    v1_id = created["active_version"]["id"]
+    v1_data = created["active_version"]["data"]
+
+    # 1) LLM returns a descriptive label with a v-prefix and punctuation -> cleaned cleanly
+    async def fake_draft_with_label(base_url, model, messages, response_model, temperature=0.2):
+        proposed = json.loads(json.dumps(v1_data))
+        proposed["ingredients"][0]["amount"] = "6"
+        return response_model(
+            version_label='v2 — "Extra Garlicky Broth."',
+            change_summary="Increased garlic for a punchier broth.",
+            proposed_data=RecipeData.model_validate(proposed),
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_draft_with_label)
+    r1 = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={"base_version_id": v1_id, "instruction": "Add more garlic", "include_chat": False},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["suggested_label"] == "Extra Garlicky Broth"
+
+    # 2) LLM returns generic "AI-refined" -> rejected and falls back to diff-derived label
+    async def fake_draft_generic_label(base_url, model, messages, response_model, temperature=0.2):
+        proposed = json.loads(json.dumps(v1_data))
+        proposed["servings"] = "6"
+        return response_model(
+            version_label="AI-refined",
+            change_summary="Scaled recipe up to 6 servings.",
+            proposed_data=RecipeData.model_validate(proposed),
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_draft_generic_label)
+    r2 = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={"base_version_id": v1_id, "instruction": "Scale to 6", "include_chat": False},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["suggested_label"] == "Scaled to 6 Servings"
+
+    # 3) LLM returns None for version_label -> gracefully falls back to ingredient diff label
+    async def fake_draft_null_label(base_url, model, messages, response_model, temperature=0.2):
+        proposed = json.loads(json.dumps(v1_data))
+        proposed["ingredients"][0]["amount"] = "8"
+        return response_model(
+            version_label=None,
+            change_summary="Doubled garlic.",
+            proposed_data=RecipeData.model_validate(proposed),
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_draft_null_label)
+    r3 = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={"base_version_id": v1_id, "instruction": "Double garlic", "include_chat": False},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["suggested_label"] == "Tweaked Garlic"

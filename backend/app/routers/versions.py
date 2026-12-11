@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -20,6 +21,7 @@ from app.schemas import (
     DraftVersionRequest,
     DraftVersionResponse,
     RecipeData,
+    RecipeDiff,
     VersionCreate,
     VersionDeleteOut,
     VersionDetailOut,
@@ -39,9 +41,123 @@ from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 router = APIRouter(prefix="/recipes/{recipe_id}", tags=["versions"])
 
 
+_MAX_DRAFT_LABEL_LEN = 60
+_GENERIC_DRAFT_LABELS = {
+    "ai-refined",
+    "ai refined",
+    "ai update",
+    "ai updated",
+    "updated",
+    "update",
+    "recipe update",
+    "updated recipe",
+    "new version",
+    "next version",
+    "revised",
+    "improved",
+}
+_LEADING_VERSION_PREFIX_RE = re.compile(r"^v\d+\s*[-—–:]\s*", re.IGNORECASE)
+
+
+def _clamp_label(text: str, max_len: int = _MAX_DRAFT_LABEL_LEN) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = cleaned[:max_len].rstrip()
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+    return cut or cleaned[:max_len]
+
+
+def _derive_fallback_label(diff: RecipeDiff) -> str:
+    if not diff.has_changes:
+        return ""
+
+    # Prioritize ingredient changes (usually the clearest culinary signal)
+    mod_items = [m.after.item.strip() for m in diff.ingredients.modified if m.after.item.strip()]
+    add_items = [i.item.strip() for i in diff.ingredients.added if i.item.strip()]
+    rem_items = [i.item.strip() for i in diff.ingredients.removed if i.item.strip()]
+
+    if mod_items or add_items or rem_items:
+        if add_items and not mod_items and not rem_items:
+            names = " & ".join(add_items[:2])
+            return _clamp_label(f"Added {names.title()}")
+        if rem_items and not mod_items and not add_items:
+            names = " & ".join(rem_items[:2])
+            return _clamp_label(f"Without {names.title()}")
+        combined: list[str] = []
+        for item in mod_items + add_items + rem_items:
+            if item.lower() not in {c.lower() for c in combined}:
+                combined.append(item)
+            if len(combined) == 2:
+                break
+        if combined:
+            names = " & ".join(combined)
+            return _clamp_label(f"Tweaked {names.title()}")
+
+    # Next check metadata (servings, timings, title)
+    meta_by_field = {m.field: m for m in diff.metadata}
+    if "servings" in meta_by_field and meta_by_field["servings"].after:
+        after_s = str(meta_by_field["servings"].after).strip()
+        if after_s:
+            if re.search(r"serv|portion|yield", after_s, re.IGNORECASE):
+                return _clamp_label(f"Scaled ({after_s})")
+            return _clamp_label(f"Scaled to {after_s} Servings")
+    if "cook_time_minutes" in meta_by_field or "prep_time_minutes" in meta_by_field:
+        return "Adjusted Timings"
+    if "title" in meta_by_field:
+        return "Renamed Recipe"
+
+    # Method / prep / tags fallback
+    steps_changed = bool(
+        diff.steps.added or diff.steps.removed or diff.steps.modified or diff.steps.reordered
+    )
+    cookbook_changed = bool(
+        diff.cookbook_steps.added
+        or diff.cookbook_steps.removed
+        or diff.cookbook_steps.modified
+        or diff.cookbook_steps.reordered
+    )
+    prep_changed = bool(
+        diff.prep_tasks.added
+        or diff.prep_tasks.removed
+        or diff.prep_tasks.modified
+        or diff.prep_tasks.reordered
+    )
+    if steps_changed or cookbook_changed:
+        return "Refined Method"
+    if prep_changed:
+        return "Updated Prep Bowls"
+    if diff.tags.added or diff.tags.removed:
+        return "Updated Tags"
+    return "Recipe Adjustments"
+
+
+def _normalize_draft_label(raw_label: str, diff: RecipeDiff) -> str:
+    cleaned = re.sub(r"\s+", " ", (raw_label or "")).strip()
+    cleaned = cleaned.strip("\"'`“”‘’").strip()
+    cleaned = _LEADING_VERSION_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = cleaned.strip("\"'`“”‘’").strip()
+    cleaned = cleaned.rstrip(".!;:,")
+    cleaned = _clamp_label(cleaned)
+    if cleaned and cleaned.lower() not in _GENERIC_DRAFT_LABELS and not re.fullmatch(
+        r"v\d+", cleaned, re.IGNORECASE
+    ):
+        return cleaned
+    return _derive_fallback_label(diff)
+
+
 class _DraftVersionEnvelope(BaseModel):
+    version_label: str = Field(default="")
     change_summary: str = Field(..., min_length=1)
     proposed_data: RecipeData
+
+    @field_validator("version_label", mode="before")
+    @classmethod
+    def _coerce_label(cls, v):
+        if v is None:
+            return ""
+        return v.strip() if isinstance(v, str) else str(v).strip()
 
     @field_validator("change_summary", mode="before")
     @classmethod
@@ -399,6 +515,7 @@ IMPORTANT rules for clean diffs:
 - Only leave `id` blank for genuinely brand-new items you add.
 - Update `prep_tasks` to stay consistent with any ingredient or step changes, keeping 1 literal physical container per `bowl` name (short scannable items, never bundling separate containers into one bowl), consistent `bowl_color` (`terracotta`, `amber`, `sage`, `teal`, `sky`, `indigo`, `plum`, `rose`), realistic `estimated_minutes`, and safe Prep-as-You-Go `jit_placement` (`upfront` for mandatory ahead-of-time work like marinating/soaking/preheating and Step 1 prep; `during_step` ONLY on a strictly earlier passive timed `jit_step_id` whose timer comfortably fits the combined prep minutes). Keep `(Bowl A)`, `(Bowl B)`, etc. references in `steps` aligned with the sequential letter of each distinct `bowl` in `prep_tasks`.
 - ALSO keep `cookbook_steps` synchronized as flowing cookbook-style prose (NO `(Bowl A)` markers) containing 100% of the same ingredients, advance prep (marinating/soaking/preheating), timings, and garnishes.
+- Provide a short, descriptive 2–5 word `version_label` naming the main change from v{base_ver_num} (e.g. "Sweeter Almond Sauce", "Spicier & Crispy Skin", "6-Serving Scale-Up", "Middle-Shelf Grill"). Never use generic labels like "AI-refined", "Updated", or "v{base_ver_num + 1}".
 - Provide a concise 1-sentence `change_summary` describing what changed and why.
 
 Instruction: {user_goal}{draft_snippet}{chat_snippet}
@@ -441,10 +558,13 @@ Instruction: {user_goal}{draft_snippet}{chat_snippet}
         compute_recipe_diff(clean_draft, proposed_data) if clean_draft is not None else None
     )
 
+    suggested_label = _normalize_draft_label(envelope.version_label, diff)
+
     return DraftVersionResponse(
         base_version_id=base_ver_id,
         base_version_number=base_ver_num,
         proposed_data=proposed_data,
+        suggested_label=suggested_label,
         change_summary=envelope.change_summary.strip(),
         diff=diff,
         incremental_diff=incremental_diff,

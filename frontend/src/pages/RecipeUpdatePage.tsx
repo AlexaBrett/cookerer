@@ -102,6 +102,7 @@ export function RecipeUpdatePage() {
   const draftAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
   const pendingReplaceMsgIdRef = useRef<string | null>(null);
+  const lastAutoLabelRef = useRef('');
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const autoDraftFiredRef = useRef(false);
@@ -115,6 +116,7 @@ export function RecipeUpdatePage() {
         if (seq !== loadSeqRef.current) return;
         setDetail(res);
         if (!opts?.preserveWorkingDraft) {
+          lastAutoLabelRef.current = '';
           setDraftSeedData(res.active_version.data);
           setDraftSeedLabel('');
           setDraftSeedSummary('');
@@ -148,6 +150,7 @@ export function RecipeUpdatePage() {
     diffAbortRef.current?.abort();
     diffSeqRef.current += 1;
     pendingReplaceMsgIdRef.current = null;
+    lastAutoLabelRef.current = '';
     autoDraftFiredRef.current = false;
     setDetail(null);
     setDraftSeedData(null);
@@ -291,10 +294,18 @@ export function RecipeUpdatePage() {
         if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
 
         const latestSnapshot = liveDraftRef.current;
-        const nextLabel =
-          latestSnapshot !== null
-            ? latestSnapshot.label || 'AI-refined'
-            : draftSeedLabel || 'AI-refined';
+        const currentLabel = (
+          latestSnapshot !== null ? latestSnapshot.label : draftSeedLabel
+        ).trim();
+        const userCustomizedLabel =
+          currentLabel.length > 0 && currentLabel !== lastAutoLabelRef.current;
+        const suggestedLabel = (draft.suggested_label ?? '').trim();
+        const nextLabel = userCustomizedLabel
+          ? currentLabel
+          : suggestedLabel || currentLabel;
+        if (!userCustomizedLabel) {
+          lastAutoLabelRef.current = nextLabel;
+        }
         const nextSummary = draft.change_summary || latestSnapshot?.changeSummary || '';
 
         setDraftSeedData(draft.proposed_data);
@@ -494,6 +505,7 @@ export function RecipeUpdatePage() {
     setStreamingText('');
     setDraftingAi(false);
     setDiffLoading(false);
+    lastAutoLabelRef.current = '';
     setDraftSeedData(activeVer.data);
     setDraftSeedLabel('');
     setDraftSeedSummary('');
