@@ -49,8 +49,11 @@ def _parse_iso_duration_minutes(raw: Any) -> int | None:
 
 def _is_type(node_type: Any, expected: str) -> bool:
     exp = expected.lower()
-    matches = lambda v: isinstance(v, str) and v.strip().lower().rsplit("/", 1)[-1].rsplit(":", 1)[-1] == exp
-    return any(matches(t) for t in node_type) if isinstance(node_type, list) else matches(node_type)
+
+    def _matches(v: Any) -> bool:
+        return isinstance(v, str) and v.strip().lower().rsplit("/", 1)[-1].rsplit(":", 1)[-1] == exp
+
+    return any(_matches(t) for t in node_type) if isinstance(node_type, list) else _matches(node_type)
 
 
 def _find_recipe_jsonld(data: Any) -> dict | None:

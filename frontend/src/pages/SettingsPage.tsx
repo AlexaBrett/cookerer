@@ -391,7 +391,7 @@ export function SettingsPage() {
                   <div className="flex items-center gap-2">
                     <Badge tone={geminiApiKeySet ? 'emerald' : 'amber'}>{geminiApiKeySet ? 'API key saved' : 'No key saved'}</Badge>
                     {geminiApiKeySet && (
-                      <Button variant="ghost" size="xs" onClick={() => void handleClearGeminiKey()} disabled={saving} className="text-rose-700 hover:bg-rose-50 hover:text-rose-700" icon={<Trash2 className="h-3 w-3" />}>
+                      <Button variant="textDanger" size="xs" onClick={() => void handleClearGeminiKey()} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
                         Clear key
                       </Button>
                     )}
@@ -565,7 +565,7 @@ export function SettingsPage() {
       </Card>
 
       {settings && (
-        <Card className="space-y-2 bg-white/80 text-xs text-[#6B6056]">
+        <Card tone="translucent" className="space-y-2 text-xs text-[#6B6056]">
           <div className="flex items-center gap-2 font-semibold text-[#1F1B18]">
             <Database className="h-4 w-4 text-[#3D6B56]" /> Storage &amp; Container Environment
           </div>

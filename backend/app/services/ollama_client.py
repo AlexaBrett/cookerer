@@ -113,18 +113,19 @@ async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | No
     except Exception as exc:
         raise OllamaError(f"Could not reach Ollama at {safe_url}: {type(exc).__name__}") from exc
 
-    return [
-        {
+    out: list[dict] = []
+    for m in raw_models:
+        if not isinstance(m, dict) or not m.get("name"):
+            continue
+        details = m.get("details") if isinstance(m.get("details"), dict) else {}
+        out.append({
             "name": str(m["name"]),
             "size": m.get("size"),
             "modified_at": m.get("modified_at"),
             "parameter_size": details.get("parameter_size"),
             "quantization_level": details.get("quantization_level"),
-        }
-        for m in raw_models
-        if isinstance(m, dict) and m.get("name")
-        for details in (m.get("details") if isinstance(m.get("details"), dict) else {},)
-    ]
+        })
+    return out
 
 
 async def check_connection(base_url: str) -> tuple[bool, list[str], str | None]:

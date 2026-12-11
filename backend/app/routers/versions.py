@@ -326,7 +326,7 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
         f"- ALSO keep `cookbook_steps` synchronized:\n{COOKBOOK_PROSE_RULES}\n"
         f'- Provide a short, descriptive 2–5 word `version_label` naming the main change from v{base_ver_num} '
         f'(e.g. "Sweeter Almond Sauce", "6-Serving Scale-Up"). Never use generic labels like "AI-refined", "Updated", or "v{base_ver_num + 1}".\n'
-        f"- Provide a concise 1-sentence `change_summary` describing what changed and why.\n\n"
+        "- Provide a concise 1-sentence `change_summary` describing what changed and why.\n\n"
         f"Instruction: {user_goal}{draft_snippet}{chat_snippet}\n"
     )
     try:

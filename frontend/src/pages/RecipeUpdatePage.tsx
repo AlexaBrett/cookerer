@@ -381,9 +381,10 @@ export function RecipeUpdatePage() {
   }
 
   const refreshNotesPreserveDraft = async () => {
-    if (!id || activeRecipeIdRef.current !== id) return;
+    const targetId = id;
+    if (!targetId || activeRecipeIdRef.current !== targetId) return;
     await loadRecipe(activeVer.id, true);
-    chat.setContextSummary(null);
+    if (activeRecipeIdRef.current === targetId) chat.setContextSummary(null);
   };
 
   return (

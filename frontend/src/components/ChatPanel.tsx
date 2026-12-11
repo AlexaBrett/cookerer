@@ -122,7 +122,7 @@ export function ChatPanel({
               </Button>
             )}
             <Button
-              variant="ghost" size="iconXs" className="hover:bg-rose-50 hover:text-rose-700"
+              variant="ghostDanger" size="iconXs"
               onClick={() => window.confirm(clearConfirmText) && void onClear()}
               disabled={effectiveInputDisabled} title="Clear chat history" aria-label="Clear chat history"
               icon={<Trash2 className="h-3.5 w-3.5" />}

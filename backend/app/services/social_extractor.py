@@ -352,7 +352,8 @@ async def extract_social_recipe_text(
     with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
         tmpdir = Path(tmp_str)
         info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
-        assert info is not None
+        if info is None:
+            raise ValueError("yt-dlp returned unexpected metadata format.")
 
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()

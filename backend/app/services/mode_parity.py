@@ -60,7 +60,7 @@ _SYNC_TO_COOKBOOK_PROMPT = (
 )
 
 _SYNC_TO_MISE_EN_PLACE_PROMPT = (
-    f"Convert this recipe's Ingredients and Cookbook Method into a complete **Mise en Place** plan: `prep_tasks` plus bowl-annotated `steps`:\n"
+    "Convert this recipe's Ingredients and Cookbook Method into a complete **Mise en Place** plan: `prep_tasks` plus bowl-annotated `steps`:\n"
     f"{PREP_BOWL_RULES}\n"
     "- Reference exact ingredient IDs (`ing_xxxx`) in `ingredient_ids` for each task.\n"
     f"{JIT_PREP_RULES}\n"
@@ -74,10 +74,14 @@ def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> lis
         return updated
     existing_ids = {s.id for s in existing if s.id}
     used_ids: set[str] = set()
-    explicit = [
-        (cid, used_ids.add(cid))[0] if (cid := cand.id.strip()) in existing_ids and cid not in used_ids else None
-        for cand in updated
-    ]
+    explicit: list[str | None] = []
+    for cand in updated:
+        cid = cand.id.strip()
+        if cid in existing_ids and cid not in used_ids:
+            used_ids.add(cid)
+            explicit.append(cid)
+        else:
+            explicit.append(None)
     out: list[StepItem] = []
     for orig, cand, reserved in zip(existing, updated, explicit):
         if reserved is not None:
@@ -138,7 +142,9 @@ async def verify_and_reconcile_modes(
 
     user_parts = [f"AUTHORITATIVE = {authoritative}\n", format_recipe_markdown(normalized, 1, "Candidate")]
     if original_source and (snippet := original_source.strip()):
-        user_parts.append(f"\n## Original Source\n{snippet[:5000] + chr(10) + '...[truncated]' if len(snippet) > 5000 else snippet}")
+        if len(snippet) > 5000:
+            snippet = snippet[:5000] + "\n...[truncated]"
+        user_parts.append(f"\n## Original Source\n{snippet}")
 
     try:
         audit = await llm_client.chat_structured(

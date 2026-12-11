@@ -420,7 +420,7 @@ export function CookModeView({
               </div>
 
               {showIngredientsDrawer && (
-                <Card padding="sm" className="shadow-sm">
+                <Card padding="sm" shadow="sm">
                   <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
                     {data.ingredients.map((ing) => {
                       const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');

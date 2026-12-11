@@ -20,6 +20,7 @@ export function useStreamingChat() {
   const isStreamingRef = useRef(false);
   isStreamingRef.current = isStreaming;
   const abortRef = useRef<AbortController | null>(null);
+  const optimisticSeqRef = useRef(0);
 
   const abort = useCallback(() => {
     abortRef.current?.abort();
@@ -35,7 +36,7 @@ export function useStreamingChat() {
     setError(null);
   }, [abort]);
 
-  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => () => { abortRef.current?.abort(); abortRef.current = null; }, []);
 
   const sendTurn = useCallback(
     async (
@@ -52,7 +53,7 @@ export function useStreamingChat() {
       setIsStreaming(true);
       setStreamingText('');
 
-      const optimisticId = `temp-${Date.now()}`;
+      const optimisticId = `temp-${Date.now()}-${++optimisticSeqRef.current}`;
       setMessages((prev) => [
         ...prev,
         {
@@ -91,6 +92,9 @@ export function useStreamingChat() {
           controller.signal
         );
       } finally {
+        if (!confirmed && controller.signal.aborted) {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        }
         if (abortRef.current === controller) {
           setIsStreaming(false);
           setStreamingText('');

@@ -368,13 +368,14 @@ export function RecipeDetailPage() {
 
   const handleClearChat = async () => {
     if (!id) return;
+    const targetId = id;
     chat.abort();
     chat.setError(null);
     try {
-      await api.clearChatHistory(id);
-      chat.setMessages([]);
+      await api.clearChatHistory(targetId);
+      if (activeRecipeIdRef.current === targetId) chat.setMessages([]);
     } catch (err) {
-      chat.setError(errMsg(err, 'Failed to clear chat history.'));
+      if (activeRecipeIdRef.current === targetId) chat.setError(errMsg(err, 'Failed to clear chat history.'));
     }
   };
 
@@ -527,7 +528,7 @@ export function RecipeDetailPage() {
         {error && <Alert tone="error">{error}</Alert>}
 
         {compareOpen && (
-          <Card ref={compareContainerRef} className="space-y-4 shadow-md">
+          <Card ref={compareContainerRef} shadow="md" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DDD2] pb-3">
               <div className="flex flex-wrap items-center gap-2">
                 <GitCompare className="h-4 w-4 text-[#C8553D]" />
@@ -741,7 +742,7 @@ export function RecipeDetailPage() {
             </Card>
 
             {detail.source_raw && (
-              <Card padding="none" className="bg-white/70 px-5 py-3">
+              <Card tone="translucent" padding="none" className="px-5 py-3">
                 <button type="button" aria-expanded={showRawSource} onClick={() => setShowRawSource((v) => !v)} className="text-xs font-semibold text-[#6B6056] hover:text-[#1F1B18]">
                   {showRawSource ? 'Hide original pasted source' : 'View original pasted source'}
                 </button>

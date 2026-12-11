@@ -395,9 +395,16 @@ class StepModification(BaseModel):
     timer_changed: dict[str, int | None] | None = None
 
 
-IngredientDiff = ListDiff[IngredientItem, IngredientModification]
-PrepTaskDiff = ListDiff[PrepTaskItem, PrepTaskModification]
-StepDiff = ListDiff[StepItem, StepModification]
+class IngredientDiff(ListDiff[IngredientItem, IngredientModification]):
+    pass
+
+
+class PrepTaskDiff(ListDiff[PrepTaskItem, PrepTaskModification]):
+    pass
+
+
+class StepDiff(ListDiff[StepItem, StepModification]):
+    pass
 
 
 class RecipeDiff(BaseModel):

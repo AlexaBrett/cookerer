@@ -36,7 +36,7 @@ export function CheckRow({
 
   return (
     <button type="button" aria-pressed={checked} onClick={onToggle} className={`${rowCls} ${className}`}>
-      <span className={`mt-0.5 flex shrink-0 items-center justify-center border ${boxSize} ${checked ? checkedBoxClassName : uncheckedBoxClassName}`}>
+      <span aria-hidden="true" className={`mt-0.5 flex shrink-0 items-center justify-center border ${boxSize} ${checked ? checkedBoxClassName : uncheckedBoxClassName}`}>
         {checked && <Check className={size === 'sm' ? 'h-3 w-3' : 'h-3.5 w-3.5'} />}
       </span>
       <span className="min-w-0 flex-1">{children}</span>
