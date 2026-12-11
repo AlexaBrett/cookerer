@@ -10,8 +10,9 @@ interface ChatPanelProps {
   error: string | null;
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
-  onDraftFromChat: () => void;
+  onDraftFromChat?: () => void;
   drafting?: boolean;
+  fillHeight?: boolean;
 }
 
 const STARTER_PROMPTS = [
@@ -87,6 +88,7 @@ export function ChatPanel({
   onClear,
   onDraftFromChat,
   drafting = false,
+  fillHeight = false,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -120,7 +122,11 @@ export function ChatPanel({
   };
 
   return (
-    <div className="flex h-[500px] flex-col lg:h-[min(560px,calc(100vh-14rem))]">
+    <div
+      className={`flex flex-col ${
+        fillHeight ? 'h-full min-h-0' : 'h-[500px] lg:h-[min(560px,calc(100vh-14rem))]'
+      }`}
+    >
       {/* Context Indicator & Actions */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-2 text-xs">
         <div className="flex items-center gap-1.5 text-[#6B6056]">
@@ -137,21 +143,23 @@ export function ChatPanel({
               {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}
             </span>
           ) : (
-            <span>Local Ollama Chef</span>
+            <span>AI Chef</span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
           {messages.length > 0 && (
             <>
-              <button
-                type="button"
-                onClick={onDraftFromChat}
-                disabled={drafting || isStreaming}
-                className="inline-flex items-center gap-1 rounded-md border border-[#C8553D]/30 bg-[#FDF1EE] px-2 py-1 font-semibold text-[#C8553D] hover:bg-[#F9E3DD] disabled:opacity-50"
-              >
-                <Sparkles className="h-3 w-3" />
-                {drafting ? 'Drafting...' : 'Draft next version'}
-              </button>
+              {onDraftFromChat && (
+                <button
+                  type="button"
+                  onClick={onDraftFromChat}
+                  disabled={drafting || isStreaming}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#C8553D]/30 bg-[#FDF1EE] px-2 py-1 font-semibold text-[#C8553D] hover:bg-[#F9E3DD] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {drafting ? 'Drafting...' : 'Draft next version'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleClearClick}
@@ -179,7 +187,7 @@ export function ChatPanel({
         {messages.length === 0 && !isStreaming ? (
           <div className="space-y-3 py-4">
             <p className="text-center text-xs text-[#6B6056]">
-              Ask your local LLM about substitutions, timing, troubleshooting, or how to evolve this
+              Ask your AI chef about substitutions, timing, troubleshooting, or how to evolve this
               recipe based on your past versions &amp; notes.
             </p>
             <div className="flex flex-col gap-2">

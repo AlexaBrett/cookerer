@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  BellOff,
+  BellRing,
+  Bot,
   Check,
   Clock,
   Flame,
@@ -15,13 +18,21 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import type {
+  ChatContextSummary,
+  ChatMessageOut,
+  IngredientItem,
+  PrepTaskItem,
+  RecipeData,
+  StepItem,
+} from '../types/recipe';
 import {
   buildPrepAsYouGoPlan,
   formatPrepMinutes,
   groupPrepTasksByBowl,
   isAdvancePrepTask,
 } from '../utils/prepBowls';
+import { ChatPanel } from './ChatPanel';
 import { StepTextWithBowls } from './StepTextWithBowls';
 
 export type CookStage = 'prep' | 'cook';
@@ -30,6 +41,16 @@ export interface GeneratedMiseEnPlacePayload {
   prep_tasks: PrepTaskItem[];
   steps?: StepItem[] | null;
   cookbook_steps?: StepItem[] | null;
+}
+
+export interface CookModeChatProps {
+  messages: ChatMessageOut[];
+  contextSummary: ChatContextSummary | null;
+  streamingText: string;
+  isStreaming: boolean;
+  error: string | null;
+  onSend: (message: string) => Promise<void>;
+  onClear: () => Promise<void>;
 }
 
 interface CookModeViewProps {
@@ -43,6 +64,7 @@ interface CookModeViewProps {
   generatingPrep?: boolean;
   onGenerateMiseEnPlace?: () => Promise<GeneratedMiseEnPlacePayload | null>;
   onSaveMiseEnPlace?: (payload: GeneratedMiseEnPlacePayload) => Promise<void>;
+  chat?: CookModeChatProps;
   onClose: () => void;
 }
 
@@ -50,6 +72,7 @@ interface TimerState {
   remainingSec: number;
   endsAt: number | null;
   finished: boolean;
+  ringing: boolean;
 }
 
 interface WakeLockSentinelLike {
@@ -76,6 +99,7 @@ export function CookModeView({
   generatingPrep = false,
   onGenerateMiseEnPlace,
   onSaveMiseEnPlace,
+  chat,
   onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
@@ -91,6 +115,12 @@ export function CookModeView({
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
+  const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const showChatDrawerRef = useRef(false);
+  showChatDrawerRef.current = showChatDrawer;
+  const prevShowChatDrawerRef = useRef(false);
+  const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const chatDrawerRef = useRef<HTMLElement | null>(null);
   const [upfrontCollapsed, setUpfrontCollapsed] = useState(false);
 
   // Screen Wake Lock
@@ -101,7 +131,36 @@ export function CookModeView({
 
   // Single lazily-created AudioContext unlocked on user gesture and closed on unmount
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const finishedChimedRef = useRef<Set<string>>(new Set());
+  const audioUnlockedRef = useRef(false);
+  const activeBeepGainRef = useRef<GainNode | null>(null);
+  const beepSeqRef = useRef(0);
+
+  const stopActiveBeep = (cancelAlarm = true) => {
+    if (cancelAlarm) {
+      beepSeqRef.current += 1;
+    }
+    const gain = activeBeepGainRef.current;
+    const ctx = audioCtxRef.current;
+    if (gain && ctx && ctx.state !== 'closed') {
+      try {
+        gain.gain.cancelScheduledValues(ctx.currentTime);
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.disconnect();
+      } catch {
+        // ignore audio node errors
+      }
+    }
+    activeBeepGainRef.current = null;
+    if (cancelAlarm) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(0);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const ensureAudioUnlocked = () => {
     try {
@@ -109,36 +168,92 @@ export function CookModeView({
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      if (!audioCtxRef.current) {
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
         audioCtxRef.current = new AudioCtx();
+        audioUnlockedRef.current = false;
       }
-      if (audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume().catch(() => {});
+      const ctx = audioCtxRef.current;
+      // Handle both 'suspended' and iOS Safari's 'interrupted' state
+      if ((ctx.state as string) !== 'running') {
+        ctx.resume().catch(() => {});
+      }
+      // Play a 1-sample silent buffer during the user gesture to reliably unlock iOS/Safari audio
+      if (!audioUnlockedRef.current) {
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        src.start(0);
+        audioUnlockedRef.current = true;
       }
     } catch {
       // ignore unsupported audio environments
     }
   };
 
-  const playGentleChime = async () => {
+  const playTimerBeepPattern = async () => {
+    const seq = ++beepSeqRef.current;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([180, 80, 180, 80, 180]);
+      }
+    } catch {
+      // ignore unsupported vibration
+    }
     try {
       ensureAudioUnlocked();
       const ctx = audioCtxRef.current;
-      if (!ctx) return;
-      if (ctx.state === 'suspended') {
+      if (!ctx || ctx.state === 'closed') return;
+      if ((ctx.state as string) !== 'running') {
         await ctx.resume();
       }
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.65);
+      // Abort if silenced/unmounted or superseded while awaiting resume()
+      if (beepSeqRef.current !== seq || audioCtxRef.current !== ctx || ctx.state !== 'running') {
+        return;
+      }
+
+      // Crisp 4-pulse kitchen timer beep pattern (C6 + soft C7 harmonic)
+      stopActiveBeep(false);
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(1, ctx.currentTime);
+      masterGain.connect(ctx.destination);
+      activeBeepGainRef.current = masterGain;
+
+      const now = ctx.currentTime + 0.01;
+      for (let i = 0; i < 4; i += 1) {
+        const start = now + i * 0.19;
+        const end = start + 0.11;
+
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain1 = ctx.createGain();
+        const gain2 = ctx.createGain();
+
+        osc1.type = 'triangle';
+        osc1.frequency.setValueAtTime(1046.5, start);
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(2093, start);
+
+        gain1.gain.setValueAtTime(0.0001, start);
+        gain1.gain.linearRampToValueAtTime(0.28, start + 0.008);
+        gain1.gain.setValueAtTime(0.28, end - 0.02);
+        gain1.gain.exponentialRampToValueAtTime(0.0001, end);
+
+        gain2.gain.setValueAtTime(0.0001, start);
+        gain2.gain.linearRampToValueAtTime(0.08, start + 0.008);
+        gain2.gain.setValueAtTime(0.08, end - 0.02);
+        gain2.gain.exponentialRampToValueAtTime(0.0001, end);
+
+        osc1.connect(gain1);
+        osc2.connect(gain2);
+        gain1.connect(masterGain);
+        gain2.connect(masterGain);
+
+        osc1.start(start);
+        osc2.start(start);
+        osc1.stop(end + 0.01);
+        osc2.stop(end + 0.01);
+      }
     } catch {
       // ignore audio errors
     }
@@ -146,8 +261,10 @@ export function CookModeView({
 
   useEffect(() => {
     return () => {
+      stopActiveBeep();
       audioCtxRef.current?.close().catch(() => {});
       audioCtxRef.current = null;
+      audioUnlockedRef.current = false;
     };
   }, []);
 
@@ -156,7 +273,12 @@ export function CookModeView({
     const init: Record<string, TimerState> = {};
     for (const s of [...data.steps, ...(data.cookbook_steps ?? [])]) {
       if (s.timer_minutes && s.timer_minutes > 0) {
-        init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
+        init[s.id] = {
+          remainingSec: s.timer_minutes * 60,
+          endsAt: null,
+          finished: false,
+          ringing: false,
+        };
       }
     }
     return init;
@@ -175,7 +297,12 @@ export function CookModeView({
       const next = { ...prev };
       for (const s of [...localSteps, ...localCookbookSteps]) {
         if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
-          next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false };
+          next[s.id] = {
+            remainingSec: s.timer_minutes * 60,
+            endsAt: null,
+            finished: false,
+            ringing: false,
+          };
           changed = true;
         }
       }
@@ -186,6 +313,12 @@ export function CookModeView({
   const hasRunningTimer = Object.values(timers).some((t) => t.endsAt !== null);
   const runningTimerCount = Object.values(timers).filter((t) => t.endsAt !== null).length;
   const finishedTimerCount = Object.values(timers).filter((t) => t.finished).length;
+  const ringingStepIds = Object.entries(timers)
+    .filter(([, t]) => t.ringing)
+    .map(([k]) => k)
+    .sort();
+  const ringingTimerCount = ringingStepIds.length;
+  const ringingKey = ringingStepIds.join(',');
 
   const hasRunningTimerRef = useRef(false);
   hasRunningTimerRef.current = hasRunningTimer;
@@ -220,6 +353,10 @@ export function CookModeView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (e.repeat) return;
+        if (showChatDrawerRef.current) {
+          setShowChatDrawer(false);
+          return;
+        }
         if (
           hasRunningTimerRef.current &&
           !window.confirm('You have an active cooking timer running. Exit Cook Mode?')
@@ -270,6 +407,19 @@ export function CookModeView({
       dialogRef.current.focus();
     }
   }, [stage]);
+
+  // Manage focus when opening/closing the Chef Chat drawer
+  useEffect(() => {
+    const wasOpen = prevShowChatDrawerRef.current;
+    prevShowChatDrawerRef.current = showChatDrawer;
+    if (!wasOpen && showChatDrawer) {
+      chatDrawerRef.current?.focus();
+    } else if (wasOpen && !showChatDrawer) {
+      if (!dialogRef.current?.contains(document.activeElement)) {
+        chatToggleBtnRef.current?.focus();
+      }
+    }
+  }, [showChatDrawer]);
 
   // Acquire & re-acquire Screen Wake Lock safely (effect-scoped in-flight guard for StrictMode)
   useEffect(() => {
@@ -344,7 +494,7 @@ export function CookModeView({
           const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
           if (remaining <= 0) {
             changed = true;
-            next[k] = { remainingSec: 0, endsAt: null, finished: true };
+            next[k] = { remainingSec: 0, endsAt: null, finished: true, ringing: true };
           } else if (remaining !== t.remainingSec) {
             changed = true;
             next[k] = { ...t, remainingSec: remaining };
@@ -358,19 +508,44 @@ export function CookModeView({
     return () => window.clearInterval(id);
   }, [hasRunningTimer]);
 
-  // Trigger chime outside state updater when any timer transitions to finished
+  // Play repeating kitchen-timer beep while any timer is ringing (auto-silences after ~65s)
+  const prevRingingCountRef = useRef(0);
   useEffect(() => {
-    let shouldChime = false;
-    for (const [stepId, t] of Object.entries(timers)) {
-      if (t.finished && !finishedChimedRef.current.has(stepId)) {
-        finishedChimedRef.current.add(stepId);
-        shouldChime = true;
-      } else if (!t.finished) {
-        finishedChimedRef.current.delete(stepId);
-      }
+    const prevCount = prevRingingCountRef.current;
+    prevRingingCountRef.current = ringingTimerCount;
+    if (!ringingKey) {
+      stopActiveBeep();
+      return;
     }
-    if (shouldChime) playGentleChime();
-  }, [timers]);
+    let cycles = 0;
+    if (ringingTimerCount > prevCount) {
+      cycles = 1;
+      playTimerBeepPattern();
+    }
+    const id = window.setInterval(() => {
+      cycles += 1;
+      if (cycles > 30) {
+        window.clearInterval(id);
+        stopActiveBeep();
+        setTimers((prev) => {
+          let changed = false;
+          const next: Record<string, TimerState> = {};
+          for (const [k, t] of Object.entries(prev)) {
+            if (t.ringing) {
+              changed = true;
+              next[k] = { ...t, ringing: false };
+            } else {
+              next[k] = t;
+            }
+          }
+          return changed ? next : prev;
+        });
+        return;
+      }
+      playTimerBeepPattern();
+    }, 2200);
+    return () => window.clearInterval(id);
+  }, [ringingKey, ringingTimerCount]);
 
   const effectivePrepTasks: (PrepTaskItem & { derived: boolean })[] = useMemo(() => {
     if (localPrepTasks.length > 0) {
@@ -441,6 +616,32 @@ export function CookModeView({
   const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
   const doneStepsCount = activeSteps.filter((s) => checkedSteps[s.id]).length;
 
+  const dismissRingingTimer = (stepId: string) => {
+    stopActiveBeep();
+    setTimers((prev) => {
+      const cur = prev[stepId];
+      if (!cur || !cur.ringing) return prev;
+      return { ...prev, [stepId]: { ...cur, ringing: false } };
+    });
+  };
+
+  const dismissAllRinging = () => {
+    stopActiveBeep();
+    setTimers((prev) => {
+      let changed = false;
+      const next: Record<string, TimerState> = {};
+      for (const [k, t] of Object.entries(prev)) {
+        if (t.ringing) {
+          changed = true;
+          next[k] = { ...t, ringing: false };
+        } else {
+          next[k] = t;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
     setTimers((prev) => {
@@ -449,7 +650,10 @@ export function CookModeView({
       if (cur.endsAt !== null) {
         // Pause
         const remaining = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
-        return { ...prev, [stepId]: { remainingSec: remaining, endsAt: null, finished: false } };
+        return {
+          ...prev,
+          [stepId]: { remainingSec: remaining, endsAt: null, finished: false, ringing: false },
+        };
       }
       // Start (or restart from full duration if previously finished)
       const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
@@ -459,6 +663,7 @@ export function CookModeView({
           remainingSec: startSec,
           endsAt: Date.now() + startSec * 1000,
           finished: false,
+          ringing: false,
         },
       };
     });
@@ -467,7 +672,7 @@ export function CookModeView({
   const resetTimer = (stepId: string, minutes: number) => {
     setTimers((prev) => ({
       ...prev,
-      [stepId]: { remainingSec: minutes * 60, endsAt: null, finished: false },
+      [stepId]: { remainingSec: minutes * 60, endsAt: null, finished: false, ringing: false },
     }));
   };
 
@@ -561,21 +766,35 @@ export function CookModeView({
                   <Sun className="h-3 w-3" /> Screen awake
                 </span>
               )}
-              {(runningTimerCount > 0 || finishedTimerCount > 0) && (
+              {ringingTimerCount > 0 ? (
                 <button
                   type="button"
-                  onClick={() => onStageChange('cook')}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
-                    finishedTimerCount > 0
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                      : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]'
-                  }`}
+                  onClick={() => {
+                    dismissAllRinging();
+                    onStageChange('cook');
+                  }}
+                  className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-600 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-700"
                 >
-                  <Clock className="h-3 w-3" />
-                  {finishedTimerCount > 0
-                    ? `${finishedTimerCount} timer done!`
-                    : `${runningTimerCount} running`}
+                  <BellOff className="h-3 w-3" />
+                  Silence ({ringingTimerCount} done!)
                 </button>
+              ) : (
+                (runningTimerCount > 0 || finishedTimerCount > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onStageChange('cook')}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
+                      finishedTimerCount > 0
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]'
+                    }`}
+                  >
+                    <Clock className="h-3 w-3" />
+                    {finishedTimerCount > 0
+                      ? `${finishedTimerCount} timer done!`
+                      : `${runningTimerCount} running`}
+                  </button>
+                )
               )}
             </div>
           </div>
@@ -627,8 +846,31 @@ export function CookModeView({
           </span>
         )}
 
-        {/* Right Controls: Mise en Place Toggle + Exit */}
+        {/* Right Controls: Chef Chat + Mise en Place Toggle + Exit */}
         <div className="flex items-center gap-2">
+          {chat && (
+            <button
+              ref={chatToggleBtnRef}
+              type="button"
+              aria-expanded={showChatDrawer}
+              aria-label={showChatDrawer ? 'Close Chef Chat' : 'Open Chef Chat'}
+              onClick={() => setShowChatDrawer((v) => !v)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                showChatDrawer
+                  ? 'border-[#C8553D] bg-[#FDF1EE] text-[#C8553D]'
+                  : 'border-[#E5DDD2] bg-white text-[#1F1B18] hover:bg-[#F2ECE3]'
+              }`}
+            >
+              <Bot className={`h-4 w-4 ${chat.isStreaming ? 'animate-pulse text-[#C8553D]' : ''}`} />
+              <span className="hidden sm:inline">Chef Chat</span>
+              {chat.messages.length > 0 && (
+                <span className="rounded-full bg-[#F2ECE3] px-1.5 py-0.5 font-mono text-[10px] text-[#1F1B18]">
+                  {chat.messages.length}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             role="switch"
@@ -673,8 +915,13 @@ export function CookModeView({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      {/* Main Content + Optional Slide-Over Chef Chat Drawer */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <main
+          ref={mainRef}
+          inert={Boolean(chat && showChatDrawer)}
+          className="flex-1 overflow-y-auto px-4 py-6 sm:px-8"
+        >
         {miseEnPlaceEnabled && stage === 'prep' ? (
           <div className="mx-auto max-w-4xl space-y-6">
             {/* Progress Banner */}
@@ -1245,34 +1492,52 @@ export function CookModeView({
 
                         {timer && step.timer_minutes && (
                           <div
-                            className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 ${
-                              timer.finished
+                            className={`inline-flex flex-wrap items-center gap-2.5 rounded-xl border px-3.5 py-2 ${
+                              timer.ringing
+                                ? 'border-emerald-400 bg-emerald-100 text-emerald-950 ring-2 ring-emerald-400/50'
+                                : timer.finished
                                 ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                                 : isRunning
                                 ? 'border-[#C8553D]/40 bg-[#FDF1EE] text-[#C8553D]'
                                 : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18]'
                             }`}
                           >
-                            <Clock className="h-4 w-4" />
+                            {timer.ringing ? (
+                              <BellRing className="h-4 w-4 animate-bounce text-emerald-700" />
+                            ) : (
+                              <Clock className="h-4 w-4" />
+                            )}
                             <span className="font-mono text-base font-semibold">
                               {timer.finished ? 'Done!' : formatSeconds(timer.remainingSec)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleTimer(step.id, step.timer_minutes!)}
-                              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
-                              aria-label={
-                                isRunning
-                                  ? `Pause step ${idx + 1} timer`
-                                  : `Start step ${idx + 1} timer`
-                              }
-                            >
-                              {isRunning ? (
-                                <Pause className="h-5 w-5" />
-                              ) : (
-                                <Play className="h-5 w-5" />
-                              )}
-                            </button>
+                            {timer.ringing ? (
+                              <button
+                                type="button"
+                                onClick={() => dismissRingingTimer(step.id)}
+                                className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
+                                aria-label={`Silence step ${idx + 1} timer alarm`}
+                              >
+                                <BellOff className="h-4 w-4" />
+                                Stop
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => toggleTimer(step.id, step.timer_minutes!)}
+                                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-[#F2ECE3]"
+                                aria-label={
+                                  isRunning
+                                    ? `Pause step ${idx + 1} timer`
+                                    : `Start step ${idx + 1} timer`
+                                }
+                              >
+                                {isRunning ? (
+                                  <Pause className="h-5 w-5" />
+                                ) : (
+                                  <Play className="h-5 w-5" />
+                                )}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => resetTimer(step.id, step.timer_minutes!)}
@@ -1375,7 +1640,51 @@ export function CookModeView({
             </ol>
           </div>
         )}
-      </main>
+        </main>
+
+        {chat && showChatDrawer && (
+          <div className="absolute inset-0 z-20 flex justify-end">
+            <div
+              aria-hidden="true"
+              onClick={() => setShowChatDrawer(false)}
+              className="flex-1 bg-[#1F1B18]/25 backdrop-blur-[1px]"
+            />
+            <aside
+              ref={chatDrawerRef}
+              tabIndex={-1}
+              aria-label="Chef Chat"
+              className="flex h-full w-full max-w-md flex-col border-l border-[#E5DDD2] bg-white shadow-2xl outline-none"
+            >
+              <div className="flex items-center justify-between border-b border-[#E5DDD2] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Bot className="h-4 w-4 text-[#C8553D]" />
+                  <h3 className="font-display text-base font-semibold text-[#1F1B18]">Chef Chat</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowChatDrawer(false)}
+                  aria-label="Close Chef Chat"
+                  className="rounded-lg p-1.5 text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col p-4">
+                <ChatPanel
+                  messages={chat.messages}
+                  contextSummary={chat.contextSummary}
+                  streamingText={chat.streamingText}
+                  isStreaming={chat.isStreaming}
+                  error={chat.error}
+                  onSend={chat.onSend}
+                  onClear={chat.onClear}
+                  fillHeight
+                />
+              </div>
+            </aside>
+          </div>
+        )}
+      </div>
     </div>,
     document.body
   );
