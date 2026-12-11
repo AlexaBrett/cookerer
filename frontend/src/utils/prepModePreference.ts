@@ -8,37 +8,25 @@ export function readMiseEnPlacePreference(): boolean {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw === 'false') return false;
     if (raw === 'true') return true;
-  } catch {
-    // ignore private browsing / storage errors
-  }
+  } catch { /* ignore storage errors */ }
   return true;
 }
 
 export function writeMiseEnPlacePreference(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // ignore storage errors
-  }
+  try { window.localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false'); } catch { /* ignore */ }
   window.dispatchEvent(new CustomEvent<boolean>(CHANGE_EVENT, { detail: enabled }));
 }
 
 export function useMiseEnPlacePreference(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabledState] = useState<boolean>(() => readMiseEnPlacePreference());
+  const [enabled, setEnabledState] = useState<boolean>(readMiseEnPlacePreference);
 
   useEffect(() => {
     const onCustom = (e: Event) => {
-      const custom = e as CustomEvent<boolean>;
-      if (typeof custom.detail === 'boolean') {
-        setEnabledState(custom.detail);
-      } else {
-        setEnabledState(readMiseEnPlacePreference());
-      }
+      const detail = (e as CustomEvent<boolean>).detail;
+      setEnabledState(typeof detail === 'boolean' ? detail : readMiseEnPlacePreference());
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY || e.key === null) {
-        setEnabledState(readMiseEnPlacePreference());
-      }
+      if (e.key === STORAGE_KEY || e.key === null) setEnabledState(readMiseEnPlacePreference());
     };
     window.addEventListener(CHANGE_EVENT, onCustom);
     window.addEventListener('storage', onStorage);

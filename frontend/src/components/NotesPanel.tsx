@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Calendar, Sparkles, Star, Trash2 } from 'lucide-react';
 import type { NoteOut } from '../types/recipe';
+import { errMsg } from '../utils/recipeHelpers';
 import { Alert, Button, SegmentedTabs } from './ui';
 
 interface NotesPanelProps {
@@ -8,12 +9,7 @@ interface NotesPanelProps {
   activeVersionId: string;
   activeVersionNumber: number;
   nextVersionNumber: number;
-  onAddNote: (payload: {
-    version_id: string;
-    content: string;
-    rating: number | null;
-    cooked_at: string | null;
-  }) => Promise<void>;
+  onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onDraftFromNotes: () => void;
   drafting?: boolean;
@@ -25,14 +21,7 @@ function getLocalDateString(): string {
 }
 
 export function NotesPanel({
-  notes,
-  activeVersionId,
-  activeVersionNumber,
-  nextVersionNumber,
-  onAddNote,
-  onDeleteNote,
-  onDraftFromNotes,
-  drafting = false,
+  notes, activeVersionId, activeVersionNumber, nextVersionNumber, onAddNote, onDeleteNote, onDraftFromNotes, drafting = false,
 }: NotesPanelProps) {
   const [content, setContent] = useState('');
   const [rating, setRating] = useState<number | null>(null);
@@ -54,7 +43,7 @@ export function NotesPanel({
       setContent('');
       setRating(null);
     } catch (err) {
-      setNoteError(err instanceof Error ? err.message : 'Failed to save note.');
+      setNoteError(errMsg(err, 'Failed to save note.'));
     } finally {
       setSaving(false);
     }
@@ -67,12 +56,9 @@ export function NotesPanel({
     try {
       await onDeleteNote(noteId);
     } catch (err) {
-      setNoteError(err instanceof Error ? err.message : 'Failed to delete note.');
+      setNoteError(errMsg(err, 'Failed to delete note.'));
     } finally {
-      setDeletingIds((prev) => {
-        const { [noteId]: _, ...rest } = prev;
-        return rest;
-      });
+      setDeletingIds((prev) => { const { [noteId]: _, ...rest } = prev; return rest; });
     }
   };
 
@@ -83,72 +69,40 @@ export function NotesPanel({
       <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3.5">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-[#1F1B18]">
-            Log a note against{' '}
-            <span className="rounded bg-[#FDF1EE] px-1.5 py-0.5 font-mono text-[#C8553D]">v{activeVersionNumber}</span>
+            Log a note against <span className="rounded bg-[#FDF1EE] px-1.5 py-0.5 font-mono text-[#C8553D]">v{activeVersionNumber}</span>
           </span>
           <span className="text-[#6B6056]">AI reads all version notes</span>
         </div>
-
         <textarea
-          rows={3}
-          aria-label="Cook note"
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
+          rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.target.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
           className="w-full rounded-lg border border-[#E5DDD2] bg-white px-3 py-2 text-sm focus:border-[#C8553D] focus:outline-none"
         />
-
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  aria-label={`Rate ${star} out of 5`}
-                  aria-pressed={rating === star}
-                  onClick={() => setRating((r) => (r === star ? null : star))}
-                  className="p-0.5 text-amber-500 transition hover:scale-110"
-                >
+                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="p-0.5 text-amber-500 transition hover:scale-110">
                   <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-[#D6CEC2]'}`} />
                 </button>
               ))}
             </div>
             <label className="inline-flex items-center gap-1 text-xs text-[#6B6056]">
               <Calendar className="h-3.5 w-3.5" />
-              <input
-                type="date"
-                aria-label="Date cooked"
-                value={cookedAt}
-                onChange={(e) => setCookedAt(e.target.value)}
-                className="rounded border border-[#E5DDD2] bg-white px-1.5 py-0.5 text-xs text-[#1F1B18]"
-              />
+              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-[#E5DDD2] bg-white px-1.5 py-0.5 text-xs text-[#1F1B18]" />
             </label>
           </div>
-          <Button type="submit" variant="dark" size="xs" disabled={saving || !content.trim()} className="px-3.5 py-1.5">
-            {saving ? 'Saving...' : 'Save Note'}
-          </Button>
+          <Button type="submit" variant="dark" size="sm" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
         </div>
       </form>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
-          size="sm"
-          value={filterMode}
-          onChange={setFilterMode}
-          items={[
-            { id: 'all', label: `All versions (${notes.length})` },
-            { id: 'current', label: `Only v${activeVersionNumber}` },
-          ]}
+          size="sm" value={filterMode} onChange={setFilterMode}
+          items={[{ id: 'all', label: `All versions (${notes.length})` }, { id: 'current', label: `Only v${activeVersionNumber}` }]}
         />
         {notes.length > 0 && (
-          <Button
-            variant="softTerracotta"
-            size="xs"
-            onClick={onDraftFromNotes}
-            disabled={drafting}
-            icon={<Sparkles className="h-3.5 w-3.5" />}
-          >
+          <Button variant="softTerracotta" size="xs" onClick={onDraftFromNotes} disabled={drafting} icon={<Sparkles className="h-3.5 w-3.5" />}>
             {drafting ? 'Drafting...' : `Draft v${nextVersionNumber} from notes`}
           </Button>
         )}
@@ -164,28 +118,20 @@ export function NotesPanel({
             <article key={note.id} className="group rounded-xl border border-[#E5DDD2] bg-white p-3.5 shadow-xs">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${
-                      note.version_id === activeVersionId ? 'bg-[#FDF1EE] text-[#C8553D]' : 'bg-[#F2ECE3] text-[#6B6056]'
-                    }`}
-                  >
+                  <span className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${note.version_id === activeVersionId ? 'bg-[#FDF1EE] text-[#C8553D]' : 'bg-[#F2ECE3] text-[#6B6056]'}`}>
                     v{note.version_number ?? '?'}
                   </span>
                   {note.rating != null && (
                     <span className="inline-flex items-center gap-0.5 font-medium text-amber-600">
-                      <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
-                      {note.rating}/5
+                      <Star className="h-3 w-3 fill-amber-400 text-amber-500" />{note.rating}/5
                     </span>
                   )}
                   {note.cooked_at && <span className="text-[#6B6056]">{note.cooked_at}</span>}
                 </div>
                 <button
-                  type="button"
-                  disabled={!!deletingIds[note.id]}
-                  onClick={() => void handleDelete(note.id)}
+                  type="button" disabled={!!deletingIds[note.id]} onClick={() => void handleDelete(note.id)}
                   className="rounded p-1 text-[#6B6056] transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-                  title="Delete note"
-                  aria-label="Delete note"
+                  title="Delete note" aria-label="Delete note"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

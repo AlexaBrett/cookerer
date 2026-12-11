@@ -38,7 +38,7 @@ export function Alert({
   return (
     <div
       role={role}
-      aria-live={live ? 'polite' : undefined}
+      aria-live={role === 'status' ? 'polite' : undefined}
       className={`flex flex-wrap items-center justify-between gap-2 border ${TONE_CLASSES[tone]} ${SIZE_CLASSES[size]} ${className}`}
     >
       <div className="min-w-0 flex-1">{children}</div>

@@ -16,9 +16,7 @@ interface WakeLockSentinelLike {
 
 export function formatSeconds(totalSec: number): string {
   const clamped = Math.max(0, totalSec);
-  const m = Math.floor(clamped / 60);
-  const s = clamped % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
 
 /** Acquires & re-acquires Screen Wake Lock while mounted (StrictMode-safe). */
@@ -29,23 +27,16 @@ export function useScreenWakeLock(): boolean {
   useEffect(() => {
     let mounted = true;
     let inFlight = false;
-    const onRelease = () => {
-      if (mounted) setActive(false);
-    };
+    const onRelease = () => { if (mounted) setActive(false); };
 
     const requestLock = async () => {
-      if (inFlight) return;
-      const nav = navigator as unknown as {
-        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
-      };
-      if (!nav.wakeLock || document.visibilityState !== 'visible') return;
+      if (inFlight || document.visibilityState !== 'visible') return;
+      const wakeLock = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<WakeLockSentinelLike> } }).wakeLock;
+      if (!wakeLock) return;
       inFlight = true;
       try {
-        const lock = await nav.wakeLock.request('screen');
-        if (!mounted) {
-          await lock.release().catch(() => {});
-          return;
-        }
+        const lock = await wakeLock.request('screen');
+        if (!mounted) { await lock.release().catch(() => {}); return; }
         if (sentinelRef.current && sentinelRef.current !== lock) {
           sentinelRef.current.removeEventListener('release', onRelease);
           sentinelRef.current.release().catch(() => {});
@@ -60,10 +51,7 @@ export function useScreenWakeLock(): boolean {
       }
     };
 
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void requestLock();
-    };
-
+    const onVisibility = () => { if (document.visibilityState === 'visible') void requestLock(); };
     void requestLock();
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -81,6 +69,10 @@ export function useScreenWakeLock(): boolean {
   return active;
 }
 
+const makeIdleTimer = (minutes: number): TimerState => ({
+  remainingSec: minutes * 60, endsAt: null, finished: false, ringing: false,
+});
+
 /** Wall-clock step timers with Web Audio kitchen beep alarm + iOS Safari silent-buffer unlock. */
 export function useKitchenTimers(steps: StepItem[]) {
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -97,27 +89,17 @@ export function useKitchenTimers(steps: StepItem[]) {
         gain.gain.cancelScheduledValues(ctx.currentTime);
         gain.gain.setValueAtTime(0.0001, ctx.currentTime);
         gain.disconnect();
-      } catch {
-        // ignore audio node errors
-      }
+      } catch { /* ignore */ }
     }
     activeBeepGainRef.current = null;
     if (cancelAlarm) {
-      try {
-        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate(0);
-        }
-      } catch {
-        // ignore
-      }
+      try { navigator.vibrate?.(0); } catch { /* ignore */ }
     }
   };
 
   const ensureAudioUnlocked = () => {
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
         audioCtxRef.current = new AudioCtx();
@@ -132,20 +114,12 @@ export function useKitchenTimers(steps: StepItem[]) {
         src.start(0);
         audioUnlockedRef.current = true;
       }
-    } catch {
-      // ignore unsupported audio environments
-    }
+    } catch { /* ignore */ }
   };
 
   const playBeepPattern = async () => {
     const seq = ++beepSeqRef.current;
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([180, 80, 180, 80, 180]);
-      }
-    } catch {
-      // ignore
-    }
+    try { navigator.vibrate?.([180, 80, 180, 80, 180]); } catch { /* ignore */ }
     try {
       ensureAudioUnlocked();
       const ctx = audioCtxRef.current;
@@ -163,10 +137,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       for (let i = 0; i < 4; i += 1) {
         const start = now + i * 0.19;
         const end = start + 0.11;
-        for (const [type, freq, peak] of [
-          ['triangle', 1046.5, 0.28],
-          ['sine', 2093, 0.08],
-        ] as const) {
+        for (const [type, freq, peak] of [['triangle', 1046.5, 0.28], ['sine', 2093, 0.08]] as const) {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = type;
@@ -181,29 +152,19 @@ export function useKitchenTimers(steps: StepItem[]) {
           osc.stop(end + 0.01);
         }
       }
-    } catch {
-      // ignore audio errors
-    }
+    } catch { /* ignore */ }
   };
 
-  useEffect(() => {
-    return () => {
-      stopActiveBeep();
-      audioCtxRef.current?.close().catch(() => {});
-      audioCtxRef.current = null;
-      audioUnlockedRef.current = false;
-    };
+  useEffect(() => () => {
+    stopActiveBeep();
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    audioUnlockedRef.current = false;
   }, []);
 
-  const [timers, setTimers] = useState<Record<string, TimerState>>(() => {
-    const init: Record<string, TimerState> = {};
-    for (const s of steps) {
-      if (s.timer_minutes && s.timer_minutes > 0) {
-        init[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false, ringing: false };
-      }
-    }
-    return init;
-  });
+  const [timers, setTimers] = useState<Record<string, TimerState>>(() =>
+    Object.fromEntries(steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => [s.id, makeIdleTimer(s.timer_minutes!)]))
+  );
 
   useEffect(() => {
     setTimers((prev) => {
@@ -211,7 +172,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       const next = { ...prev };
       for (const s of steps) {
         if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
-          next[s.id] = { remainingSec: s.timer_minutes * 60, endsAt: null, finished: false, ringing: false };
+          next[s.id] = makeIdleTimer(s.timer_minutes);
           changed = true;
         }
       }
@@ -223,14 +184,10 @@ export function useKitchenTimers(steps: StepItem[]) {
   const runningTimerCount = values.filter((t) => t.endsAt !== null).length;
   const hasRunningTimer = runningTimerCount > 0;
   const finishedTimerCount = values.filter((t) => t.finished).length;
-  const ringingIds = Object.entries(timers)
-    .filter(([, t]) => t.ringing)
-    .map(([k]) => k)
-    .sort();
+  const ringingIds = Object.entries(timers).filter(([, t]) => t.ringing).map(([k]) => k).sort();
   const ringingTimerCount = ringingIds.length;
   const ringingKey = ringingIds.join(',');
 
-  // Tick wall-clock timers only while at least one timer is running
   useEffect(() => {
     if (!hasRunningTimer) return;
     const id = window.setInterval(() => {
@@ -239,10 +196,7 @@ export function useKitchenTimers(steps: StepItem[]) {
         let changed = false;
         const next: Record<string, TimerState> = {};
         for (const [k, t] of Object.entries(prev)) {
-          if (t.endsAt === null) {
-            next[k] = t;
-            continue;
-          }
+          if (t.endsAt === null) { next[k] = t; continue; }
           const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
           if (remaining <= 0) {
             changed = true;
@@ -265,12 +219,8 @@ export function useKitchenTimers(steps: StepItem[]) {
       let changed = false;
       const next: Record<string, TimerState> = {};
       for (const [k, t] of Object.entries(prev)) {
-        if (t.ringing) {
-          changed = true;
-          next[k] = { ...t, ringing: false };
-        } else {
-          next[k] = t;
-        }
+        if (t.ringing) { changed = true; next[k] = { ...t, ringing: false }; }
+        else next[k] = t;
       }
       return changed ? next : prev;
     });
@@ -280,23 +230,11 @@ export function useKitchenTimers(steps: StepItem[]) {
   useEffect(() => {
     const prevCount = prevRingingRef.current;
     prevRingingRef.current = ringingTimerCount;
-    if (!ringingKey) {
-      stopActiveBeep();
-      return;
-    }
+    if (!ringingKey) { stopActiveBeep(); return; }
     let cycles = 0;
-    if (ringingTimerCount > prevCount) {
-      cycles = 1;
-      void playBeepPattern();
-    }
+    if (ringingTimerCount > prevCount) { cycles = 1; void playBeepPattern(); }
     const id = window.setInterval(() => {
-      cycles += 1;
-      if (cycles > 30) {
-        window.clearInterval(id);
-        stopActiveBeep();
-        clearAllRinging();
-        return;
-      }
+      if (++cycles > 30) { window.clearInterval(id); stopActiveBeep(); clearAllRinging(); return; }
       void playBeepPattern();
     }, 2200);
     return () => window.clearInterval(id);
@@ -304,15 +242,10 @@ export function useKitchenTimers(steps: StepItem[]) {
 
   const dismissRingingTimer = (stepId: string) => {
     stopActiveBeep();
-    setTimers((prev) =>
-      prev[stepId]?.ringing ? { ...prev, [stepId]: { ...prev[stepId], ringing: false } } : prev
-    );
+    setTimers((prev) => (prev[stepId]?.ringing ? { ...prev, [stepId]: { ...prev[stepId], ringing: false } } : prev));
   };
 
-  const dismissAllRinging = () => {
-    stopActiveBeep();
-    clearAllRinging();
-  };
+  const dismissAllRinging = () => { stopActiveBeep(); clearAllRinging(); };
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
     ensureAudioUnlocked();
@@ -320,33 +253,18 @@ export function useKitchenTimers(steps: StepItem[]) {
       const cur = prev[stepId];
       if (!cur) return prev;
       if (cur.endsAt !== null) {
-        const remaining = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
-        return { ...prev, [stepId]: { remainingSec: remaining, endsAt: null, finished: false, ringing: false } };
+        return { ...prev, [stepId]: { remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)), endsAt: null, finished: false, ringing: false } };
       }
       const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
-      return {
-        ...prev,
-        [stepId]: { remainingSec: startSec, endsAt: Date.now() + startSec * 1000, finished: false, ringing: false },
-      };
+      return { ...prev, [stepId]: { remainingSec: startSec, endsAt: Date.now() + startSec * 1000, finished: false, ringing: false } };
     });
   };
 
-  const resetTimer = (stepId: string, minutes: number) => {
-    setTimers((prev) => ({
-      ...prev,
-      [stepId]: { remainingSec: minutes * 60, endsAt: null, finished: false, ringing: false },
-    }));
-  };
+  const resetTimer = (stepId: string, minutes: number) =>
+    setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
 
   return {
-    timers,
-    hasRunningTimer,
-    runningTimerCount,
-    finishedTimerCount,
-    ringingTimerCount,
-    dismissRingingTimer,
-    dismissAllRinging,
-    toggleTimer,
-    resetTimer,
+    timers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
+    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer,
   };
 }

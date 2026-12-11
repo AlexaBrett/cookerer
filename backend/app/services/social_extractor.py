@@ -107,6 +107,36 @@ async def _build_common_ytdlp_args(
     return args
 
 
+async def _fetch_ytdlp_metadata(
+    cleaned_url: str,
+    tmpdir: Path,
+    cookies_path: str | None,
+    runner: CommandRunner,
+    *,
+    strict: bool,
+) -> tuple[dict | None, list[str]]:
+    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path, strict_cookies=strict)
+    rc, stdout, stderr = await runner(
+        [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
+        YTDLP_METADATA_TIMEOUT,
+    )
+    if rc != 0 or not stdout.strip():
+        if strict:
+            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
+        return None, common_args
+    try:
+        info = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
+        return None, common_args
+    if not isinstance(info, dict):
+        if strict:
+            raise ValueError("yt-dlp returned unexpected metadata format.")
+        return None, common_args
+    return info, common_args
+
+
 async def extract_social_thumbnail_url(
     url: str,
     *,
@@ -117,21 +147,11 @@ async def extract_social_thumbnail_url(
     cleaned_url = (url or "").strip()
     if not is_social_video_url(cleaned_url):
         return None
-    runner = run_cmd or _default_run_ytdlp
-    cleaned_cookies = (cookies_path or "").strip() or None
     with tempfile.TemporaryDirectory(prefix="cookerer_thumb_") as tmp_str:
-        common_args = await _build_common_ytdlp_args(Path(tmp_str), cleaned_cookies, strict_cookies=False)
-        rc, stdout, _ = await runner(
-            [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
-            YTDLP_METADATA_TIMEOUT,
+        info, _ = await _fetch_ytdlp_metadata(
+            cleaned_url, Path(tmp_str), (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
         )
-        if rc != 0 or not stdout.strip():
-            return None
-        try:
-            info = json.loads(stdout)
-        except json.JSONDecodeError:
-            return None
-        return _pick_thumbnail_url(info) if isinstance(info, dict) else None
+        return _pick_thumbnail_url(info) if info else None
 
 
 def is_social_video_url(raw_url: str) -> bool:
@@ -331,19 +351,8 @@ async def extract_social_recipe_text(
 
     with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
         tmpdir = Path(tmp_str)
-        common_args = await _build_common_ytdlp_args(tmpdir, cleaned_cookies, strict_cookies=True)
-        rc, stdout, stderr = await runner(
-            [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
-            YTDLP_METADATA_TIMEOUT,
-        )
-        if rc != 0 or not stdout.strip():
-            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cleaned_cookies))
-        try:
-            info = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
-        if not isinstance(info, dict):
-            raise ValueError("yt-dlp returned unexpected metadata format.")
+        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
+        assert info is not None
 
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()

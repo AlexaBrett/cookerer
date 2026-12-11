@@ -13,7 +13,7 @@ export type ButtonVariant =
   | 'amber'
   | 'emerald';
 
-export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'icon' | 'iconSm' | 'iconXs';
+export type ButtonSize = 'xs' | 'sm' | 'md' | 'cta' | 'lg' | 'icon' | 'iconLg' | 'iconSm' | 'iconXs';
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary: 'bg-[#C8553D] text-white shadow-sm hover:bg-[#A9422D]',
@@ -32,8 +32,10 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
   xs: 'gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold',
   sm: 'gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold',
   md: 'gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold',
+  cta: 'gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold',
   lg: 'gap-2 rounded-2xl px-6 py-3.5 text-base font-semibold',
   icon: 'h-9 w-9 justify-center rounded-xl',
+  iconLg: 'h-10 w-10 justify-center rounded-xl',
   iconSm: 'h-7 w-7 justify-center rounded-lg',
   iconXs: 'p-1 justify-center rounded-md',
 };

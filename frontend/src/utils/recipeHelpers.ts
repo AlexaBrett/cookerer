@@ -1,0 +1,75 @@
+import type { ChatMessageOut, ChatTurn, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+
+export interface GeneratedPrepPayload {
+  prep_tasks: PrepTaskItem[];
+  steps?: StepItem[] | null;
+  cookbook_steps?: StepItem[] | null;
+}
+
+export const isAbortError = (err: unknown): boolean => err instanceof DOMException && err.name === 'AbortError';
+
+export const errMsg = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
+
+export function getSafeExternalUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function groupIngredients(ingredients: IngredientItem[]): [string, IngredientItem[]][] {
+  const map = new Map<string, IngredientItem[]>();
+  for (const ing of ingredients) {
+    const grp = ing.group.trim() || 'Ingredients';
+    map.set(grp, [...(map.get(grp) ?? []), ing]);
+  }
+  return Array.from(map.entries());
+}
+
+export function buildPrepVersionPayload(baseVersionId: string, baseData: RecipeData, res: GeneratedPrepPayload) {
+  const hasSteps = Boolean(res.steps?.length);
+  const hasCookbook = Boolean(res.cookbook_steps?.length);
+  return {
+    parent_version_id: baseVersionId,
+    label: hasCookbook ? 'Prep Bowls & Cookbook' : 'Prep Bowls',
+    change_summary: hasCookbook
+      ? 'Updated lettered Prep Bowls, step references, and Cookbook prose method'
+      : hasSteps
+      ? 'Updated lettered Prep Bowls and step references'
+      : 'Updated lettered Prep Bowls',
+    data: {
+      ...baseData,
+      prep_tasks: res.prep_tasks.length > 0 ? res.prep_tasks : baseData.prep_tasks,
+      ...(hasSteps ? { steps: res.steps! } : {}),
+      ...(hasCookbook ? { cookbook_steps: res.cookbook_steps! } : {}),
+      mode_sync_stale: '' as const,
+    },
+    set_as_current: true,
+  };
+}
+
+export function buildSyncVersionPayload(
+  baseVersionId: string,
+  sourceMode: 'cookbook' | 'mise_en_place',
+  data: RecipeData
+) {
+  return {
+    parent_version_id: baseVersionId,
+    label: sourceMode === 'cookbook' ? 'Synced Prep Bowls' : 'Synced Cookbook',
+    change_summary:
+      sourceMode === 'cookbook'
+        ? 'Synced Prep Bowls & steps to match Cookbook prose'
+        : 'Synced Cookbook prose to match Prep Bowls & steps',
+    data,
+    set_as_current: true,
+  };
+}
+
+export const toChatTurns = (messages: ChatMessageOut[]): ChatTurn[] =>
+  messages
+    .slice(-20)
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 8000) }))
+    .filter((t) => t.content.length > 0);

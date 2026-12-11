@@ -37,22 +37,11 @@ const STARTER_PROMPTS = [
 
 function renderInline(line: string, isUser = false) {
   return parseInlineTokens(line).map((tok, i) => {
-    switch (tok.type) {
-      case 'bold_italic':
-        return <strong key={i} className="font-semibold italic">{tok.value}</strong>;
-      case 'bold':
-        return <strong key={i} className="font-semibold">{tok.value}</strong>;
-      case 'italic':
-        return <em key={i} className="italic">{tok.value}</em>;
-      case 'code':
-        return (
-          <code key={i} className={`rounded px-1 py-0.5 font-mono text-xs ${isUser ? 'bg-white/15 text-white' : 'bg-black/5'}`}>
-            {tok.value}
-          </code>
-        );
-      default:
-        return <span key={i}>{tok.value}</span>;
-    }
+    if (tok.type === 'bold_italic') return <strong key={i} className="font-semibold italic">{tok.value}</strong>;
+    if (tok.type === 'bold') return <strong key={i} className="font-semibold">{tok.value}</strong>;
+    if (tok.type === 'italic') return <em key={i} className="italic">{tok.value}</em>;
+    if (tok.type === 'code') return <code key={i} className={`rounded px-1 py-0.5 font-mono text-xs ${isUser ? 'bg-white/15 text-white' : 'bg-black/5'}`}>{tok.value}</code>;
+    return <span key={i}>{tok.value}</span>;
   });
 }
 
@@ -61,25 +50,13 @@ function SimpleFormattedText({ text, isUser = false }: { text: string; isUser?: 
     <div className="space-y-2 text-sm leading-relaxed">
       {parseFormattedBlocks(text).map((block, bIdx) => {
         if (block.type === 'heading') {
-          return (
-            <p key={bIdx} className={`font-display font-semibold leading-snug ${block.level === 1 ? 'text-[15px]' : 'text-sm'}`}>
-              {renderInline(block.text, isUser)}
-            </p>
-          );
+          return <p key={bIdx} className={`font-display font-semibold leading-snug ${block.level === 1 ? 'text-[15px]' : 'text-sm'}`}>{renderInline(block.text, isUser)}</p>;
         }
         if (block.type === 'ul') {
-          return (
-            <ul key={bIdx} className="list-disc space-y-1 pl-4">
-              {block.items.map((item, lIdx) => <li key={lIdx}>{renderInline(item, isUser)}</li>)}
-            </ul>
-          );
+          return <ul key={bIdx} className="list-disc space-y-1 pl-4">{block.items.map((item, lIdx) => <li key={lIdx}>{renderInline(item, isUser)}</li>)}</ul>;
         }
         if (block.type === 'ol') {
-          return (
-            <ol key={bIdx} className="list-decimal space-y-1 pl-5">
-              {block.items.map((item, lIdx) => <li key={lIdx}>{renderInline(item, isUser)}</li>)}
-            </ol>
-          );
+          return <ol key={bIdx} className="list-decimal space-y-1 pl-5">{block.items.map((item, lIdx) => <li key={lIdx}>{renderInline(item, isUser)}</li>)}</ol>;
         }
         return <p key={bIdx} className="whitespace-pre-wrap">{renderInline(block.lines.join('\n'), isUser)}</p>;
       })}
@@ -88,27 +65,14 @@ function SimpleFormattedText({ text, isUser = false }: { text: string; isUser?: 
 }
 
 export function ChatPanel({
-  messages,
-  contextSummary,
-  streamingText,
-  isStreaming,
-  error,
-  onSend,
-  onClear,
-  onDraftFromChat,
-  showHeaderDraftButton = true,
-  draftButtonLabel = 'Draft next version',
-  draftSuggestionTitle = 'Suggested recipe update',
-  draftSuggestionActionLabel = 'Open Update Screen & Draft',
-  drafting = false,
-  inputDisabled = false,
-  starterPrompts = STARTER_PROMPTS,
+  messages, contextSummary, streamingText, isStreaming, error, onSend, onClear, onDraftFromChat,
+  showHeaderDraftButton = true, draftButtonLabel = 'Draft next version',
+  draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
+  drafting = false, inputDisabled = false, starterPrompts = STARTER_PROMPTS,
   emptyStateText = 'Ask your AI chef about substitutions, timing, troubleshooting, or how to evolve this recipe based on your past versions & notes.',
   placeholder = 'Ask your chef... (Enter to send)',
   clearConfirmText = 'Clear all chat history for this recipe?',
-  contextStatusNote,
-  statusBanner,
-  fillHeight = false,
+  contextStatusNote, statusBanner, fillHeight = false,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -143,22 +107,12 @@ export function ChatPanel({
             <span>
               Reading <strong className="font-mono text-[#1F1B18]">v{contextSummary.active_version_number}</strong>
               {contextStatusNote ? (
-                <>
-                  {' · '}
-                  <span className="font-medium text-[#2E5443]">{contextStatusNote}</span>
-                </>
+                <> · <span className="font-medium text-[#2E5443]">{contextStatusNote}</span></>
               ) : (
-                <>
-                  {' · '}
-                  {contextSummary.diffs_count} {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'}
-                  {' · '}
-                  {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}
-                </>
+                <> · {contextSummary.diffs_count} {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'} · {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}</>
               )}
             </span>
-          ) : (
-            <span>AI Chef</span>
-          )}
+          ) : <span>AI Chef</span>}
         </div>
         {messages.length > 0 && (
           <div className="flex items-center gap-1.5">
@@ -168,13 +122,9 @@ export function ChatPanel({
               </Button>
             )}
             <Button
-              variant="ghost"
-              size="iconXs"
-              className="hover:bg-rose-50 hover:text-rose-700"
+              variant="ghost" size="iconXs" className="hover:bg-rose-50 hover:text-rose-700"
               onClick={() => window.confirm(clearConfirmText) && void onClear()}
-              disabled={effectiveInputDisabled}
-              title="Clear chat history"
-              aria-label="Clear chat history"
+              disabled={effectiveInputDisabled} title="Clear chat history" aria-label="Clear chat history"
               icon={<Trash2 className="h-3.5 w-3.5" />}
             />
           </div>
@@ -188,13 +138,8 @@ export function ChatPanel({
             <div className="flex flex-col gap-2">
               {starterPrompts.map((prompt) => (
                 <button
-                  key={prompt}
-                  type="button"
-                  disabled={effectiveInputDisabled}
-                  onClick={() => {
-                    pinnedToBottomRef.current = true;
-                    void onSend(prompt);
-                  }}
+                  key={prompt} type="button" disabled={effectiveInputDisabled}
+                  onClick={() => { pinnedToBottomRef.current = true; void onSend(prompt); }}
                   className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] transition hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40 disabled:opacity-50"
                 >
                   “{prompt}”
@@ -210,12 +155,9 @@ export function ChatPanel({
                 ? { displayText: msg.content, draftSuggestion: null, applyDraftInstruction: null, pendingDraftTag: false, pendingDraftKind: null, hadDraftTag: false }
                 : parseChatMessage(msg.content, false);
               const showDraftCard = !isUserMsg && Boolean(parsed.draftSuggestion && onDraftFromChat);
-              const visibleText =
-                parsed.displayText ||
-                (showDraftCard
-                  ? 'Ready to draft these changes:'
-                  : parsed.applyDraftInstruction
-                  ? 'Updating the draft...'
+              const visibleText = parsed.displayText
+                || (showDraftCard ? 'Ready to draft these changes:'
+                  : parsed.applyDraftInstruction ? 'Updating the draft...'
                   : parsed.draftSuggestion ?? (parsed.hadDraftTag ? '' : msg.content));
               if (!visibleText && !showDraftCard) return null;
 
@@ -234,13 +176,9 @@ export function ChatPanel({
                           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C8553D]" aria-hidden="true" />
                           <span>{draftSuggestionTitle}</span>
                         </div>
-                        <p title={parsed.draftSuggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-[#4E453E]">
-                          {parsed.draftSuggestion}
-                        </p>
+                        <p title={parsed.draftSuggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-[#4E453E]">{parsed.draftSuggestion}</p>
                         <Button
-                          variant="primary"
-                          size="xs"
-                          className="mt-2 px-3 py-1.5"
+                          variant="primary" size="sm" className="mt-2"
                           onClick={() => onDraftFromChat(parsed.draftSuggestion ?? undefined)}
                           disabled={drafting || isStreaming}
                           icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
@@ -268,22 +206,13 @@ export function ChatPanel({
                     <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
                   </span>
                   <div className="max-w-[85%] rounded-2xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-[#1F1B18]">
-                    {parsedStream.displayText ? (
-                      <SimpleFormattedText text={parsedStream.displayText} />
-                    ) : (
-                      <span className="text-xs italic text-[#6B6056]">Thinking...</span>
+                    {parsedStream.displayText ? <SimpleFormattedText text={parsedStream.displayText} /> : <span className="text-xs italic text-[#6B6056]">Thinking...</span>}
+                    {(parsedStream.pendingDraftTag || parsedStream.draftSuggestion || parsedStream.applyDraftInstruction) && onDraftFromChat && (
+                      <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#C8553D]/25 bg-[#FDF1EE]/75 px-2.5 py-1 text-[11px] font-medium text-[#A9422D]">
+                        <Sparkles className="h-3 w-3 animate-pulse text-[#C8553D]" aria-hidden="true" />
+                        <span>{parsedStream.applyDraftInstruction || parsedStream.pendingDraftKind === 'apply' ? 'Preparing draft update...' : 'Preparing update shortcut...'}</span>
+                      </div>
                     )}
-                    {(parsedStream.pendingDraftTag || parsedStream.draftSuggestion || parsedStream.applyDraftInstruction) &&
-                      onDraftFromChat && (
-                        <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#C8553D]/25 bg-[#FDF1EE]/75 px-2.5 py-1 text-[11px] font-medium text-[#A9422D]">
-                          <Sparkles className="h-3 w-3 animate-pulse text-[#C8553D]" aria-hidden="true" />
-                          <span>
-                            {parsedStream.applyDraftInstruction || parsedStream.pendingDraftKind === 'apply'
-                              ? 'Preparing draft update...'
-                              : 'Preparing update shortcut...'}
-                          </span>
-                        </div>
-                      )}
                   </div>
                 </div>
               );
@@ -297,30 +226,12 @@ export function ChatPanel({
 
       <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-[#E5DDD2] pt-3">
         <textarea
-          rows={2}
-          aria-label="Message to Chef Chat"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void handleSend();
-            }
-          }}
-          placeholder={placeholder}
-          disabled={effectiveInputDisabled}
+          rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); } }}
+          placeholder={placeholder} disabled={effectiveInputDisabled}
           className="flex-1 resize-none rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
         />
-        <Button
-          type="submit"
-          variant="primary"
-          size="icon"
-          className="h-10 w-10 shrink-0"
-          disabled={effectiveInputDisabled || !input.trim()}
-          title="Send message"
-          aria-label="Send message"
-          icon={<Send className="h-4 w-4" />}
-        />
+        <Button type="submit" variant="primary" size="iconLg" className="shrink-0" disabled={effectiveInputDisabled || !input.trim()} title="Send message" aria-label="Send message" icon={<Send className="h-4 w-4" />} />
       </form>
     </div>
   );
