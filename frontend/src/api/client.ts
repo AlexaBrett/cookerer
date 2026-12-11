@@ -144,6 +144,7 @@ export const api = {
     source_url?: string | null;
     source_type: 'paste' | 'url' | 'manual';
     source_raw: string;
+    image_filename?: string | null;
     label?: string;
     data: RecipeData;
   }) =>
@@ -162,6 +163,23 @@ export const api = {
 
   deleteRecipe: (recipeId: string) =>
     request<void>(`/recipes/${enc(recipeId)}`, { method: 'DELETE' }),
+
+  fetchRecipeThumbnail: (
+    recipeId: string,
+    payload: { source_url?: string | null } = {},
+    signal?: AbortSignal
+  ) =>
+    request<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail/fetch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+
+  deleteRecipeThumbnail: (recipeId: string, signal?: AbortSignal) =>
+    request<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail`, {
+      method: 'DELETE',
+      signal,
+    }),
 
   createVersion: (
     recipeId: string,

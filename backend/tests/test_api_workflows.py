@@ -197,12 +197,13 @@ def test_ingest_parse_and_jsonld_fallback(client: TestClient, monkeypatch):
                 "recipeIngredient": "1 cup flour\n1 cup milk",
                 "recipeInstructions": {"@type": "HowToStep", "text": "<p>Whisk &amp; cook.</p>"},
             },
+            None,
         )
 
     async def failing_ollama(**kwargs):
         raise ollama_client.OllamaError("Connection refused")
 
-    monkeypatch.setattr(scraper, "fetch_url_content", fake_fetch_url)
+    monkeypatch.setattr(scraper, "fetch_url_with_image", fake_fetch_url)
     monkeypatch.setattr(ollama_client, "chat_structured", failing_ollama)
 
     resp_url = client.post("/api/ingest/parse", json={"url": "https://example.com/pancakes"})

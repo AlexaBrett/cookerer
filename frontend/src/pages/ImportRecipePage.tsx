@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ClipboardPaste, FilePenLine, Globe, Loader2, Mic, Sparkles } from 'lucide-react';
+import { ClipboardPaste, FilePenLine, Globe, Image as ImageIcon, Loader2, Mic, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { RecipeEditor } from '../components/RecipeEditor';
 import type { RecipeData } from '../types/recipe';
@@ -95,6 +95,8 @@ export function ImportRecipePage() {
     sourceUrl: string | null;
     sourceRaw: string;
     extractionMethod: string;
+    imageFilename: string | null;
+    imageUrl: string | null;
   } | null>(null);
 
   const runParse = useCallback(
@@ -124,6 +126,8 @@ export function ImportRecipePage() {
           sourceUrl: resp.source_url,
           sourceRaw: resp.source_raw,
           extractionMethod: resp.extraction_method,
+          imageFilename: resp.image_filename ?? null,
+          imageUrl: resp.image_url ?? null,
         });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -198,6 +202,7 @@ export function ImportRecipePage() {
         source_type: parsedDraft?.sourceType ?? 'manual',
         source_url: parsedDraft ? parsedDraft.sourceUrl : null,
         source_raw: parsedDraft ? parsedDraft.sourceRaw : '',
+        image_filename: parsedDraft ? parsedDraft.imageFilename : null,
         label: label || 'Original',
         data,
       });
@@ -420,6 +425,42 @@ export function ImportRecipePage() {
                 className="font-semibold underline hover:text-[#1F1B18]"
               >
                 {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
+              </button>
+            </div>
+          )}
+
+          {parsedDraft?.imageUrl && (
+            <div className="flex items-center gap-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3">
+              <img
+                src={parsedDraft.imageUrl}
+                alt={parsedDraft.data.title || 'Recipe thumbnail preview'}
+                onError={() =>
+                  setParsedDraft((prev) =>
+                    prev ? { ...prev, imageFilename: null, imageUrl: null } : prev
+                  )
+                }
+                className="h-16 w-24 shrink-0 rounded-lg border border-[#E5DDD2] object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[#3D6B56]" />
+                  Thumbnail grabbed from link
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6B6056]">
+                  Saved locally so it works offline on your cookbook grid.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setParsedDraft((prev) =>
+                    prev ? { ...prev, imageFilename: null, imageUrl: null } : prev
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B6056] hover:bg-rose-50 hover:text-rose-700"
+              >
+                <X className="h-3.5 w-3.5" />
+                Remove
               </button>
             </div>
           )}

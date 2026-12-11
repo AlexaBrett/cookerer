@@ -4,6 +4,7 @@ import asyncio
 import html
 import ipaddress
 import json
+import math
 import re
 import socket
 from typing import Any
@@ -255,8 +256,91 @@ async def _resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, st
     return url.strip(), pinned_urls, host_header, ascii_sni
 
 
-def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
+def _normalize_candidate_image_url(raw_url: Any, base_url: str = "") -> str | None:
+    if not isinstance(raw_url, str):
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned or cleaned.startswith("data:"):
+        return None
+    resolved = urljoin(base_url, cleaned) if base_url else cleaned
+    parsed = urlparse(resolved)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return resolved
+    return None
+
+
+def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | None:
+    if not isinstance(node, dict):
+        return None
+    raw = node.get("image")
+    if raw is None:
+        return None
+
+    candidates: list[tuple[int, str]] = []
+
+    def _collect(val: Any) -> None:
+        if isinstance(val, str):
+            url = _normalize_candidate_image_url(val, base_url)
+            if url:
+                candidates.append((0, url))
+        elif isinstance(val, dict):
+            url = _normalize_candidate_image_url(val.get("url") or val.get("contentUrl"), base_url)
+            if url:
+                width_raw = val.get("width")
+                width = 0
+                if (
+                    isinstance(width_raw, (int, float))
+                    and not isinstance(width_raw, bool)
+                    and math.isfinite(width_raw)
+                ):
+                    width = int(width_raw)
+                elif isinstance(width_raw, str) and width_raw.strip().isdigit():
+                    width = int(width_raw.strip())
+                candidates.append((width, url))
+        elif isinstance(val, list):
+            for entry in val:
+                _collect(entry)
+
+    _collect(raw)
+    if not candidates:
+        return None
+    # Prefer widest ImageObject if widths are given, otherwise preserve source order
+    best_width, best_url = max(candidates, key=lambda pair: pair[0])
+    return best_url if best_width > 0 else candidates[0][1]
+
+
+def _extract_meta_image_url(soup: BeautifulSoup, base_url: str = "") -> str | None:
+    meta_specs = (
+        ("property", "og:image:secure_url"),
+        ("property", "og:image"),
+        ("name", "og:image"),
+        ("name", "twitter:image"),
+        ("property", "twitter:image"),
+        ("name", "twitter:image:src"),
+    )
+    for attr_name, attr_val in meta_specs:
+        tag = soup.find("meta", attrs={attr_name: re.compile(f"^{re.escape(attr_val)}$", re.I)})
+        if tag:
+            url = _normalize_candidate_image_url(tag.get("content"), base_url)
+            if url:
+                return url
+    link_tag = soup.find(
+        "link",
+        rel=lambda v: v
+        and any(str(tok).lower() == "image_src" for tok in ([v] if isinstance(v, str) else v)),
+    )
+    if link_tag:
+        url = _normalize_candidate_image_url(link_tag.get("href"), base_url)
+        if url:
+            return url
+    return None
+
+
+def _parse_html_content_with_image(
+    html_doc: str, base_url: str = "", *, require_text: bool = True
+) -> tuple[str, dict | None, str | None]:
     soup = BeautifulSoup(html_doc, "html.parser")
+    meta_image = _extract_meta_image_url(soup, base_url)
 
     for script in soup.find_all("script"):
         script_type = (script.get("type") or "").lower()
@@ -271,7 +355,11 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
         except (json.JSONDecodeError, RecursionError):
             continue
         if recipe_node:
-            return format_jsonld_for_llm(recipe_node), recipe_node
+            image_url = _extract_jsonld_image_url(recipe_node, base_url) or meta_image
+            return format_jsonld_for_llm(recipe_node), recipe_node, image_url
+
+    if not require_text:
+        return "", None, meta_image
 
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "aside"]):
         tag.decompose()
@@ -283,15 +371,20 @@ def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
             "Copy and paste the text into the Paste Text tab instead."
         )
 
-    return text[:MAX_EXTRACTED_CHARS], None
+    return text[:MAX_EXTRACTED_CHARS], None, meta_image
 
 
-async def fetch_url_content(
+def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
+    text, node, _ = _parse_html_content_with_image(html_doc)
+    return text, node
+
+
+async def _fetch_raw_html(
     url: str,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> tuple[str, dict | None]:
-    """Fetch a public recipe URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
+) -> tuple[str, str]:
+    """Fetch raw HTML and final resolved URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
     current_url = url.strip()
 
     base_headers = {
@@ -304,6 +397,7 @@ async def fetch_url_content(
     }
 
     html_doc = ""
+    final_url = current_url
     client_kwargs: dict[str, Any] = {
         "follow_redirects": False,
         "trust_env": False,
@@ -375,6 +469,7 @@ async def fetch_url_content(
                     continue
                 if fetched_doc is not None:
                     html_doc = fetched_doc
+                    final_url = orig_url
                     break
                 if last_connect_err is not None:
                     raise last_connect_err
@@ -388,4 +483,37 @@ async def fetch_url_content(
             "copy and paste the caption into the Paste Text tab instead."
         ) from exc
 
-    return await asyncio.to_thread(_parse_html_content, html_doc)
+    return html_doc, final_url
+
+
+async def fetch_url_with_image(
+    url: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, dict | None, str | None]:
+    """Fetch a public recipe URL and return (extracted_text, jsonld_node, thumbnail_image_url)."""
+    html_doc, final_url = await _fetch_raw_html(url, transport=transport)
+    return await asyncio.to_thread(_parse_html_content_with_image, html_doc, final_url)
+
+
+async def fetch_url_content(
+    url: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, dict | None]:
+    """Fetch a public recipe URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
+    text, node, _ = await fetch_url_with_image(url, transport=transport)
+    return text, node
+
+
+async def fetch_image_url_from_page(
+    url: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> str | None:
+    """Extract only the primary recipe/OG image URL from an HTML webpage."""
+    html_doc, final_url = await _fetch_raw_html(url, transport=transport)
+    _, _, image_url = await asyncio.to_thread(
+        _parse_html_content_with_image, html_doc, final_url, require_text=False
+    )
+    return image_url

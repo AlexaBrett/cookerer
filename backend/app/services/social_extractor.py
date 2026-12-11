@@ -57,6 +57,81 @@ class SocialExtractionResult:
     title: str
     uploader: str
     used_whisper: bool
+    thumbnail_url: str | None = None
+
+
+def _pick_thumbnail_url(info: dict) -> str | None:
+    direct = info.get("thumbnail")
+    if isinstance(direct, str):
+        cleaned = direct.strip()
+        parsed = urlparse(cleaned)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return cleaned
+
+    raw_thumbs = info.get("thumbnails")
+    if isinstance(raw_thumbs, list):
+        candidates: list[tuple[int, str]] = []
+        for entry in raw_thumbs:
+            if not isinstance(entry, dict):
+                continue
+            url = entry.get("url")
+            if not isinstance(url, str):
+                continue
+            cleaned = url.strip()
+            parsed = urlparse(cleaned)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            w = entry.get("width")
+            width = (
+                int(w)
+                if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w)
+                else 0
+            )
+            candidates.append((width, cleaned))
+        if candidates:
+            best_w, best_url = max(candidates, key=lambda pair: pair[0])
+            return best_url if best_w > 0 else candidates[-1][1]
+    return None
+
+
+async def extract_social_thumbnail_url(
+    url: str,
+    *,
+    cookies_path: str | None = None,
+    run_cmd: CommandRunner | None = None,
+) -> str | None:
+    """Fetch only the thumbnail URL for a social video link using yt-dlp metadata."""
+    cleaned_url = (url or "").strip()
+    if not is_social_video_url(cleaned_url):
+        return None
+    runner = run_cmd or _default_run_ytdlp
+    cleaned_cookies_path = (cookies_path or "").strip() or None
+
+    with tempfile.TemporaryDirectory(prefix="cookerer_thumb_") as tmp_str:
+        tmpdir = Path(tmp_str)
+        common_args = [
+            "--ignore-config",
+            "--no-playlist",
+            "--no-warnings",
+            "--socket-timeout",
+            "15",
+        ]
+        if cleaned_cookies_path and Path(cleaned_cookies_path).is_file():
+            temp_cookies = tmpdir / "cookies.txt"
+            try:
+                await asyncio.to_thread(shutil.copyfile, cleaned_cookies_path, temp_cookies)
+                common_args.extend(["--cookies", str(temp_cookies)])
+            except OSError:
+                pass
+        meta_args = [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url]
+        rc, stdout, _stderr = await runner(meta_args, YTDLP_METADATA_TIMEOUT)
+        if rc != 0 or not stdout.strip():
+            return None
+        try:
+            info = json.loads(stdout)
+        except json.JSONDecodeError:
+            return None
+        return _pick_thumbnail_url(info) if isinstance(info, dict) else None
 
 
 def is_social_video_url(raw_url: str) -> bool:
@@ -267,6 +342,7 @@ async def extract_social_recipe_text(
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()
         caption = str(info.get("description") or "").strip()
+        thumbnail_url = _pick_thumbnail_url(info)
 
         duration_raw = info.get("duration")
         duration: float | None = None
@@ -404,4 +480,5 @@ async def extract_social_recipe_text(
         title=title,
         uploader=uploader,
         used_whisper=(audio_backend == "whisper" and bool(transcript)),
+        thumbnail_url=thumbnail_url,
     )

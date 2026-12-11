@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+import app.db as db_module
+from app.config import settings
 from app.db import get_db
 from app.models import Note, Recipe, RecipeVersion, utcnow
 from app.schemas import (
@@ -13,10 +17,12 @@ from app.schemas import (
     RecipeDiff,
     RecipeListItemOut,
     RecipeUpdate,
+    ThumbnailFetchRequest,
     VersionDetailOut,
     VersionSummaryOut,
     ensure_item_ids,
 )
+from app.services import image_store, scraper, social_extractor
 from app.services.diff_engine import compute_recipe_diff
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
@@ -113,6 +119,7 @@ def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = Non
         source_url=recipe.source_url,
         source_type=recipe.source_type,
         source_raw=recipe.source_raw,
+        image_url=image_store.image_url_for(recipe.image_path),
         current_version_id=effective_current_id,
         active_version=build_version_detail(active_ver),
         versions=[build_version_summary(v, notes_count_by_ver.get(v.id, 0)) for v in versions],
@@ -167,6 +174,7 @@ def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
                 title=recipe.title,
                 description=recipe.description,
                 source_type=recipe.source_type,
+                image_url=image_store.image_url_for(recipe.image_path),
                 current_version_id=active.id,
                 current_version_number=active.version_number,
                 versions_count=len(versions),
@@ -183,15 +191,28 @@ def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
     return results
 
 
+def _cleanup_unused_image(db: Session, filename: str | None) -> None:
+    if not filename or not image_store.is_safe_image_filename(filename):
+        return
+    still_used = db.query(Recipe.id).filter(Recipe.image_path == filename).first() is not None
+    if not still_used:
+        image_store.delete_image_file(filename)
+
+
 @router.post("", response_model=RecipeDetailOut, status_code=201)
 def create_recipe(payload: RecipeCreate, db: Session = Depends(get_db)):
     normalized = ensure_item_ids(payload.data)
+    stored_image_path: str | None = None
+    if payload.image_filename and image_store.resolve_image_file(payload.image_filename) is not None:
+        stored_image_path = payload.image_filename
+
     recipe = Recipe(
         title=normalized.title,
         description=normalized.description,
         source_url=payload.source_url,
         source_type=payload.source_type,
         source_raw=payload.source_raw,
+        image_path=stored_image_path,
     )
     db.add(recipe)
     db.flush()
@@ -277,5 +298,91 @@ def delete_recipe(recipe_id: str, db: Session = Depends(get_db)):
     recipe = db.get(Recipe, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail="Recipe not found.")
+    old_image_path = recipe.image_path
     db.delete(recipe)
     db.commit()
+    _cleanup_unused_image(db, old_image_path)
+
+
+def _read_recipe_source_url(recipe_id: str) -> str | None:
+    db = db_module.SessionLocal()
+    try:
+        recipe = db.get(Recipe, recipe_id)
+        if not recipe:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+        return recipe.source_url
+    finally:
+        db.close()
+
+
+def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut:
+    db = db_module.SessionLocal()
+    try:
+        recipe = db.get(Recipe, recipe_id)
+        if not recipe:
+            image_store.delete_image_file(new_filename)
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+        old_image_path = recipe.image_path
+        recipe.image_path = new_filename
+        recipe.updated_at = utcnow()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            image_store.delete_image_file(new_filename)
+            raise
+        if old_image_path and old_image_path != new_filename:
+            _cleanup_unused_image(db, old_image_path)
+        return load_recipe_detail(db, recipe.id)
+    finally:
+        db.close()
+
+
+@router.post("/{recipe_id}/thumbnail/fetch", response_model=RecipeDetailOut)
+async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest):
+    existing_source_url = await asyncio.to_thread(_read_recipe_source_url, recipe_id)
+    target_url = (payload.source_url or existing_source_url or "").strip()
+    if not target_url:
+        raise HTTPException(status_code=400, detail="This recipe has no source URL to fetch a photo from.")
+
+    try:
+        if social_extractor.is_social_video_url(target_url):
+            candidate_url = await social_extractor.extract_social_thumbnail_url(
+                target_url, cookies_path=settings.ytdlp_cookies_path
+            )
+        else:
+            candidate_url = await scraper.fetch_image_url_from_page(target_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if not candidate_url:
+        raise HTTPException(status_code=422, detail="No recipe image was found on that page.")
+
+    try:
+        filename = await image_store.download_and_store_image(
+            candidate_url, referer=target_url, raise_on_error=True
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if not filename:
+        raise HTTPException(status_code=422, detail="Could not save recipe image.")
+
+    try:
+        return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
+    except BaseException:
+        await asyncio.to_thread(image_store.delete_image_file, filename)
+        raise
+
+
+@router.delete("/{recipe_id}/thumbnail", response_model=RecipeDetailOut)
+def delete_recipe_thumbnail(recipe_id: str, db: Session = Depends(get_db)):
+    recipe = db.get(Recipe, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+    old_image_path = recipe.image_path
+    recipe.image_path = None
+    recipe.updated_at = utcnow()
+    db.commit()
+    _cleanup_unused_image(db, old_image_path)
+    return load_recipe_detail(db, recipe.id)
