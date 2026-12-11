@@ -136,60 +136,78 @@ export function CookbookPage() {
               <Link
                 key={recipe.id}
                 to={`/recipes/${recipe.id}`}
-                className="group flex flex-col justify-between rounded-2xl border border-[#E5DDD2] bg-white p-5 shadow-2xs transition hover:-translate-y-0.5 hover:border-[#C8553D]/45 hover:shadow-md"
+                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E5DDD2] bg-white shadow-2xs transition hover:-translate-y-0.5 hover:border-[#C8553D]/45 hover:shadow-md"
               >
-                <div>
-                  <div className="mb-2 flex items-start justify-between gap-2">
-                    <h2 className="font-display text-lg font-semibold leading-snug text-[#1F1B18] transition group-hover:text-[#C8553D]">
-                      {recipe.title}
-                    </h2>
-                    <span className="shrink-0 rounded-md border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D]">
+                {recipe.image_url && (
+                  <div className="relative h-40 w-full overflow-hidden bg-[#F2ECE3]">
+                    <img
+                      src={recipe.image_url}
+                      alt={recipe.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                    />
+                    <span className="absolute right-3 top-3 rounded-md border border-white/60 bg-[#FAF7F2]/90 px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D] shadow-xs backdrop-blur-xs">
                       v{recipe.current_version_number}
                     </span>
                   </div>
+                )}
 
-                  {recipe.description && (
-                    <p className="line-clamp-2 text-sm text-[#6B6056]">{recipe.description}</p>
-                  )}
-
-                  {recipe.tags.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {recipe.tags.slice(0, 4).map((t) => (
-                        <span
-                          key={t}
-                          className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-medium text-[#6B6056]"
-                        >
-                          #{t}
+                <div className="flex flex-1 flex-col justify-between p-5">
+                  <div>
+                    <div className="mb-2 flex items-start justify-between gap-2">
+                      <h2 className="font-display text-lg font-semibold leading-snug text-[#1F1B18] transition group-hover:text-[#C8553D]">
+                        {recipe.title}
+                      </h2>
+                      {!recipe.image_url && (
+                        <span className="shrink-0 rounded-md border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#C8553D]">
+                          v{recipe.current_version_number}
                         </span>
-                      ))}
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F2ECE3] pt-3 text-xs text-[#6B6056]">
-                  <div className="flex items-center gap-3">
-                    {totalTime > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        {totalTime}m
-                      </span>
+                    {recipe.description && (
+                      <p className="line-clamp-2 text-sm text-[#6B6056]">{recipe.description}</p>
                     )}
-                    <span className="inline-flex items-center gap-1">
-                      <GitBranch className="h-3.5 w-3.5" />
-                      {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <MessageSquareText className="h-3.5 w-3.5" />
-                      {recipe.notes_count}
-                    </span>
+
+                    {recipe.tags.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {recipe.tags.slice(0, 4).map((t) => (
+                          <span
+                            key={t}
+                            className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-medium text-[#6B6056]"
+                          >
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {recipe.latest_rating != null && (
-                    <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600">
-                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                      {recipe.latest_rating}/5
-                    </span>
-                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F2ECE3] pt-3 text-xs text-[#6B6056]">
+                    <div className="flex items-center gap-3">
+                      {totalTime > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" />
+                          {totalTime}m
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1">
+                        <GitBranch className="h-3.5 w-3.5" />
+                        {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <MessageSquareText className="h-3.5 w-3.5" />
+                        {recipe.notes_count}
+                      </span>
+                    </div>
+
+                    {recipe.latest_rating != null && (
+                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                        {recipe.latest_rating}/5
+                      </span>
+                    )}
+                  </div>
                 </div>
               </Link>
             );

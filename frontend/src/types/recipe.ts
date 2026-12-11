@@ -170,6 +170,7 @@ export interface RecipeListItemOut {
   title: string;
   description: string;
   source_type: string;
+  image_url?: string | null;
   current_version_id: string | null;
   current_version_number: number;
   versions_count: number;
@@ -189,6 +190,7 @@ export interface RecipeDetailOut {
   source_url: string | null;
   source_type: string;
   source_raw: string;
+  image_url?: string | null;
   current_version_id: string | null;
   active_version: VersionDetailOut;
   versions: VersionSummaryOut[];
@@ -209,6 +211,8 @@ export interface IngestParseResponse {
   source_url: string | null;
   source_raw: string;
   extraction_method: string;
+  image_filename?: string | null;
+  image_url?: string | null;
   data: RecipeData;
 }
 

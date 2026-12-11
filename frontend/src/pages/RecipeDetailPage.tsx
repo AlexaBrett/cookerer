@@ -9,9 +9,12 @@ import {
   GitBranch,
   GitCompare,
   History,
+  ImagePlus,
   ListChecks,
+  Loader2,
   MessageSquareText,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   Users,
@@ -105,6 +108,7 @@ export function RecipeDetailPage() {
   const [deletingVersionId, setDeletingVersionId] = useState<string | null>(null);
   const [generatingPrep, setGeneratingPrep] = useState(false);
   const [syncingModes, setSyncingModes] = useState(false);
+  const [updatingThumb, setUpdatingThumb] = useState(false);
 
   // Arbitrary Version Comparison Panel
   const [compareOpen, setCompareOpen] = useState(false);
@@ -129,6 +133,7 @@ export function RecipeDetailPage() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const prepAbortRef = useRef<AbortController | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const thumbAbortRef = useRef<AbortController | null>(null);
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const viewedVersionIdRef = useRef(viewedVersionId);
@@ -318,6 +323,7 @@ export function RecipeDetailPage() {
     chatAbortRef.current?.abort();
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
+    thumbAbortRef.current?.abort();
     compareSeqRef.current += 1;
     const rawState =
       locationStateRef.current && typeof locationStateRef.current === 'object'
@@ -333,6 +339,7 @@ export function RecipeDetailPage() {
     setDeletingVersionId(null);
     setGeneratingPrep(false);
     setSyncingModes(false);
+    setUpdatingThumb(false);
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
@@ -351,6 +358,7 @@ export function RecipeDetailPage() {
       chatAbortRef.current?.abort();
       prepAbortRef.current?.abort();
       syncAbortRef.current?.abort();
+      thumbAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
 
@@ -395,6 +403,7 @@ export function RecipeDetailPage() {
     setStreamingText('');
     setGeneratingPrep(false);
     setSyncingModes(false);
+    setUpdatingThumb(false);
     await Promise.all([loadRecipe(versionId), loadChat(versionId)]);
   };
 
@@ -408,6 +417,7 @@ export function RecipeDetailPage() {
     setStreamingText('');
     setGeneratingPrep(false);
     setSyncingModes(false);
+    setUpdatingThumb(false);
     try {
       await api.activateVersion(targetRecipeId, versionId);
       if (activeRecipeIdRef.current !== targetRecipeId) return;
@@ -777,6 +787,55 @@ export function RecipeDetailPage() {
     }
   };
 
+  const handleFetchThumbnail = async () => {
+    if (!id || !detail || updatingThumb) return;
+    thumbAbortRef.current?.abort();
+    const controller = new AbortController();
+    thumbAbortRef.current = controller;
+
+    const targetRecipeId = id;
+    setUpdatingThumb(true);
+    setError(null);
+    try {
+      const updated = await api.fetchRecipeThumbnail(targetRecipeId, {}, controller.signal);
+      if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
+      setDetail((prev) =>
+        prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : updated
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
+        setError(err instanceof Error ? err.message : 'Could not fetch recipe photo.');
+      }
+    } finally {
+      if (thumbAbortRef.current === controller) {
+        setUpdatingThumb(false);
+      }
+    }
+  };
+
+  const handleRemoveThumbnail = async () => {
+    if (!id || !detail || updatingThumb) return;
+    const targetRecipeId = id;
+    setUpdatingThumb(true);
+    setError(null);
+    try {
+      const updated = await api.deleteRecipeThumbnail(targetRecipeId);
+      if (activeRecipeIdRef.current !== targetRecipeId) return;
+      setDetail((prev) =>
+        prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : updated
+      );
+    } catch (err) {
+      if (activeRecipeIdRef.current === targetRecipeId) {
+        setError(err instanceof Error ? err.message : 'Could not remove recipe photo.');
+      }
+    } finally {
+      if (activeRecipeIdRef.current === targetRecipeId) {
+        setUpdatingThumb(false);
+      }
+    }
+  };
+
   const handleDeleteRecipe = async () => {
     if (!id || !detail) return;
     if (!window.confirm(`Delete "${detail.title}" and all its versions & notes?`)) return;
@@ -1064,6 +1123,42 @@ export function RecipeDetailPage() {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Recipe Content */}
         <div className="space-y-6 lg:col-span-7">
+          {/* Cover Thumbnail */}
+          {detail.image_url && (
+            <div className="group relative overflow-hidden rounded-2xl border border-[#E5DDD2] bg-[#F2ECE3] shadow-2xs">
+              <img
+                src={detail.image_url}
+                alt={data.title}
+                className="h-56 w-full object-cover sm:h-64"
+              />
+              <div className="absolute right-3 top-3 flex items-center gap-1.5 opacity-95 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+                {safeSourceUrl && (
+                  <button
+                    type="button"
+                    onClick={handleFetchThumbnail}
+                    disabled={updatingThumb}
+                    title="Refresh thumbnail from source URL"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#1F1B18] shadow-xs backdrop-blur-xs hover:bg-white disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${updatingThumb ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRemoveThumbnail}
+                  disabled={updatingThumb}
+                  title="Remove thumbnail"
+                  aria-label="Remove recipe thumbnail"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium text-[#6B6056] shadow-xs backdrop-blur-xs hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Metadata Bar */}
           {hasMetadata && (
             <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E5DDD2] bg-white px-5 py-3.5 text-sm">
@@ -1086,14 +1181,31 @@ export function RecipeDetailPage() {
                 </span>
               )}
               {safeSourceUrl && (
-                <a
-                  href={safeSourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-[#C8553D] hover:underline"
-                >
-                  Source <ExternalLink className="h-3 w-3" />
-                </a>
+                <div className="ml-auto flex items-center gap-3">
+                  {!detail.image_url && (
+                    <button
+                      type="button"
+                      onClick={handleFetchThumbnail}
+                      disabled={updatingThumb}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 text-xs font-medium text-[#1F1B18] hover:bg-[#F2ECE3] disabled:opacity-50"
+                    >
+                      {updatingThumb ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-3 w-3 text-[#C8553D]" />
+                      )}
+                      {updatingThumb ? 'Grabbing...' : 'Grab photo'}
+                    </button>
+                  )}
+                  <a
+                    href={safeSourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#C8553D] hover:underline"
+                  >
+                    Source <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
               )}
             </div>
           )}

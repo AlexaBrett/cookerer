@@ -55,8 +55,11 @@ def init_db(target_engine=None) -> None:
 
     Base.metadata.create_all(bind=eng)
 
-    if db_file and db_file != ":memory:":
-        with eng.begin() as conn:
+    with eng.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(recipes)")).fetchall()}
+        if "image_path" not in cols:
+            conn.execute(text("ALTER TABLE recipes ADD COLUMN image_path VARCHAR(255)"))
+        if db_file and db_file != ":memory:":
             conn.execute(text("PRAGMA journal_mode=WAL;"))
 
 

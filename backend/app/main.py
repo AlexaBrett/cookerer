@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.db import init_db
-from app.routers import chat, ingest, notes, recipes, settings as settings_router, versions
+from app.routers import chat, images, ingest, notes, recipes, settings as settings_router, versions
 
 
 @asynccontextmanager
@@ -35,6 +35,7 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(settings_router.router, prefix="/api")
+    app.include_router(images.router, prefix="/api")
     app.include_router(ingest.router, prefix="/api")
     app.include_router(recipes.router, prefix="/api")
     app.include_router(versions.router, prefix="/api")

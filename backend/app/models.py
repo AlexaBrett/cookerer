@@ -58,6 +58,7 @@ class Recipe(Base):
     source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_type: Mapped[str] = mapped_column(String(32), default="paste", nullable=False)
     source_raw: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
     current_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

@@ -689,8 +689,26 @@ class RecipeCreate(BaseModel):
     source_url: str | None = None
     source_type: Literal["paste", "url", "manual"] = "paste"
     source_raw: str = Field(default="", max_length=100000)
+    image_filename: str | None = None
     label: str = ""
     data: RecipeData
+
+    @field_validator("source_url", mode="before")
+    @classmethod
+    def _check_source_url(cls, v: Any) -> str | None:
+        return _validate_http_url(v)
+
+    @field_validator("image_filename", mode="before")
+    @classmethod
+    def _clean_image_filename(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
+
+
+class ThumbnailFetchRequest(BaseModel):
+    source_url: str | None = None
 
     @field_validator("source_url", mode="before")
     @classmethod
@@ -721,6 +739,7 @@ class RecipeListItemOut(BaseModel):
     title: str
     description: str
     source_type: str
+    image_url: str | None = None
     current_version_id: str | None
     current_version_number: int
     versions_count: int
@@ -740,6 +759,7 @@ class RecipeDetailOut(BaseModel):
     source_url: str | None
     source_type: str
     source_raw: str
+    image_url: str | None = None
     current_version_id: str | None
     active_version: VersionDetailOut
     versions: list[VersionSummaryOut]
@@ -774,6 +794,8 @@ class IngestParseResponse(BaseModel):
     source_url: str | None = None
     source_raw: str
     extraction_method: str
+    image_filename: str | None = None
+    image_url: str | None = None
     data: RecipeData
 
 

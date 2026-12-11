@@ -23,7 +23,15 @@ from app.schemas import (
     get_bowl_letter_map,
     sanitize_step_bowl_refs,
 )
-from app.services import gemini_client, llm_client, mode_parity, scraper, social_extractor, whisper_client
+from app.services import (
+    gemini_client,
+    image_store,
+    llm_client,
+    mode_parity,
+    scraper,
+    social_extractor,
+    whisper_client,
+)
 from app.services.context_builder import format_recipe_markdown
 
 router = APIRouter(tags=["ingest"])
@@ -145,6 +153,7 @@ async def parse_recipe(payload: IngestParseRequest):
     source_url: str | None = None
     jsonld_node: dict | None = None
     social_method: str | None = None
+    candidate_image_url: str | None = None
 
     llm_cfg, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
 
@@ -166,19 +175,52 @@ async def parse_recipe(payload: IngestParseRequest):
                 )
                 raw_text = social_res.text
                 social_method = social_res.extraction_method
+                candidate_image_url = social_res.thumbnail_url
             except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         else:
             try:
-                raw_text, jsonld_node = await scraper.fetch_url_content(url)
+                raw_text, jsonld_node, candidate_image_url = await scraper.fetch_url_with_image(url)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     elif url:
         source_url = url
 
+    async def _fetch_thumbnail_best_effort() -> str | None:
+        img_url = candidate_image_url
+        if not img_url and source_url and source_type == "paste":
+            try:
+                if social_extractor.is_social_video_url(source_url):
+                    img_url = await social_extractor.extract_social_thumbnail_url(
+                        source_url, cookies_path=settings.ytdlp_cookies_path
+                    )
+                else:
+                    img_url = await scraper.fetch_image_url_from_page(source_url)
+            except Exception:
+                img_url = None
+        if not img_url:
+            return None
+        return await image_store.download_and_store_image(img_url, referer=source_url)
+
+    thumb_task: asyncio.Task[str | None] | None = (
+        asyncio.create_task(_fetch_thumbnail_best_effort())
+        if (candidate_image_url or source_url)
+        else None
+    )
+
+    async def _resolve_thumbnail() -> tuple[str | None, str | None]:
+        if thumb_task is None:
+            return None, None
+        try:
+            fname = await thumb_task
+        except Exception:
+            fname = None
+        return fname, image_store.image_url_for(fname)
+
     provider_tag = llm_cfg.provider
+    returned_image = False
     try:
         parsed = await llm_client.chat_structured(
             config=llm_cfg,
@@ -214,22 +256,30 @@ async def parse_recipe(payload: IngestParseRequest):
             original_source=raw_text,
             authoritative="both",
         )
+        image_filename, image_url = await _resolve_thumbnail()
+        returned_image = True
         return IngestParseResponse(
             source_type="url" if source_type == "url" else "paste",
             source_url=source_url,
             source_raw=raw_text,
             extraction_method=extraction_method,
+            image_filename=image_filename,
+            image_url=image_url,
             data=reconciled.model_copy(update={"mode_sync_stale": ""}),
         )
     except llm_client.LLMError as exc:
         if jsonld_node is not None:
             try:
                 fallback = scraper.jsonld_to_recipe_data(jsonld_node)
+                image_filename, image_url = await _resolve_thumbnail()
+                returned_image = True
                 return IngestParseResponse(
                     source_type="url",
                     source_url=source_url,
                     source_raw=raw_text,
                     extraction_method="jsonld_fallback",
+                    image_filename=image_filename,
+                    image_url=image_url,
                     data=fallback,
                 )
             except Exception as fb_exc:
@@ -238,6 +288,21 @@ async def parse_recipe(payload: IngestParseRequest):
                     detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}",
                 ) from fb_exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    finally:
+        if thumb_task is not None:
+            if not thumb_task.done():
+                thumb_task.cancel()
+                try:
+                    await thumb_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            elif not returned_image and not thumb_task.cancelled():
+                try:
+                    orphan_name = thumb_task.result()
+                except Exception:
+                    orphan_name = None
+                if orphan_name:
+                    image_store.delete_image_file(orphan_name)
 
 
 @router.post(
