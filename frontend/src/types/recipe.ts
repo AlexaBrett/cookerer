@@ -218,6 +218,12 @@ export interface DraftVersionResponse {
   proposed_data: RecipeData;
   change_summary: string;
   diff: RecipeDiff;
+  incremental_diff?: RecipeDiff | null;
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 export interface ChatMessageOut {

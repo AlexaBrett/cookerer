@@ -78,7 +78,15 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
         system_prompt, _ = build_recipe_system_prompt(recipe, versions, notes_for_context, base_ver)
 
         chat_snippet = ""
-        if payload.include_chat:
+        if payload.chat_history is not None:
+            lines = []
+            for turn in payload.chat_history[-10:]:
+                cleaned = strip_chat_action_tags(turn.content)
+                if cleaned:
+                    lines.append(f"{turn.role.upper()}: {cleaned}")
+            if lines:
+                chat_snippet = "\n\nRecent update chat discussion:\n" + "\n".join(lines)
+        elif payload.include_chat:
             recent_chat = (
                 db.query(ChatMessage)
                 .filter(ChatMessage.recipe_id == recipe.id)
@@ -365,6 +373,7 @@ async def draft_next_version(
     )
 
     draft_snippet = ""
+    clean_draft: RecipeData | None = None
     if payload.draft_data is not None:
         clean_draft = ensure_item_ids(payload.draft_data)
         working_diff = compute_recipe_diff(base_data, clean_draft)
@@ -428,6 +437,9 @@ Instruction: {user_goal}{draft_snippet}{chat_snippet}
     )
     proposed_data = proposed_data.model_copy(update={"mode_sync_stale": ""})
     diff = compute_recipe_diff(base_data, proposed_data)
+    incremental_diff = (
+        compute_recipe_diff(clean_draft, proposed_data) if clean_draft is not None else None
+    )
 
     return DraftVersionResponse(
         base_version_id=base_ver_id,
@@ -435,4 +447,5 @@ Instruction: {user_goal}{draft_snippet}{chat_snippet}
         proposed_data=proposed_data,
         change_summary=envelope.change_summary.strip(),
         diff=diff,
+        incremental_diff=incremental_diff,
     )

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowRight, Bot, Send, Sparkles, Trash2, User } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 import { parseChatMessage } from '../utils/chatActions';
@@ -13,10 +14,18 @@ interface ChatPanelProps {
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
+  showHeaderDraftButton?: boolean;
   draftButtonLabel?: string;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
   drafting?: boolean;
+  inputDisabled?: boolean;
+  starterPrompts?: string[];
+  emptyStateText?: string;
+  placeholder?: string;
+  clearConfirmText?: string;
+  contextStatusNote?: string;
+  statusBanner?: ReactNode;
   fillHeight?: boolean;
 }
 
@@ -119,15 +128,24 @@ export function ChatPanel({
   onSend,
   onClear,
   onDraftFromChat,
+  showHeaderDraftButton = true,
   draftButtonLabel = 'Draft next version',
   draftSuggestionTitle = 'Suggested recipe update',
   draftSuggestionActionLabel = 'Open Update Screen & Draft',
   drafting = false,
+  inputDisabled = false,
+  starterPrompts = STARTER_PROMPTS,
+  emptyStateText = 'Ask your AI chef about substitutions, timing, troubleshooting, or how to evolve this recipe based on your past versions & notes.',
+  placeholder = 'Ask your chef... (Enter to send)',
+  clearConfirmText = 'Clear all chat history for this recipe?',
+  contextStatusNote,
+  statusBanner,
   fillHeight = false,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const effectiveInputDisabled = isStreaming || inputDisabled;
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -140,19 +158,19 @@ export function ChatPanel({
     const el = listRef.current;
     if (!el || !pinnedToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, streamingText]);
+  }, [messages.length, streamingText, statusBanner]);
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed || effectiveInputDisabled) return;
     pinnedToBottomRef.current = true;
     setInput('');
     await onSend(trimmed);
   };
 
   const handleClearClick = async () => {
-    if (!window.confirm('Clear all chat history for this recipe?')) return;
+    if (!window.confirm(clearConfirmText)) return;
     await onClear();
   };
 
@@ -172,10 +190,21 @@ export function ChatPanel({
               <strong className="font-mono text-[#1F1B18]">
                 v{contextSummary.active_version_number}
               </strong>
-              {' · '}
-              {contextSummary.diffs_count} {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'}
-              {' · '}
-              {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}
+              {contextStatusNote ? (
+                <>
+                  {' · '}
+                  <span className="font-medium text-[#2E5443]">{contextStatusNote}</span>
+                </>
+              ) : (
+                <>
+                  {' · '}
+                  {contextSummary.diffs_count}{' '}
+                  {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'}
+                  {' · '}
+                  {contextSummary.notes_count}{' '}
+                  {contextSummary.notes_count === 1 ? 'note' : 'notes'}
+                </>
+              )}
             </span>
           ) : (
             <span>AI Chef</span>
@@ -184,7 +213,7 @@ export function ChatPanel({
         <div className="flex items-center gap-1.5">
           {messages.length > 0 && (
             <>
-              {onDraftFromChat && (
+              {onDraftFromChat && showHeaderDraftButton && (
                 <button
                   type="button"
                   onClick={() => onDraftFromChat()}
@@ -198,7 +227,7 @@ export function ChatPanel({
               <button
                 type="button"
                 onClick={handleClearClick}
-                disabled={isStreaming}
+                disabled={effectiveInputDisabled}
                 className="rounded-md p-1 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
                 title="Clear chat history"
                 aria-label="Clear chat history"
@@ -219,22 +248,20 @@ export function ChatPanel({
         aria-label="Chef chat messages"
         className="flex-1 space-y-3 overflow-y-auto pr-1"
       >
-        {messages.length === 0 && !isStreaming ? (
+        {messages.length === 0 && !isStreaming && !statusBanner ? (
           <div className="space-y-3 py-4">
-            <p className="text-center text-xs text-[#6B6056]">
-              Ask your AI chef about substitutions, timing, troubleshooting, or how to evolve this
-              recipe based on your past versions &amp; notes.
-            </p>
+            <p className="text-center text-xs text-[#6B6056]">{emptyStateText}</p>
             <div className="flex flex-col gap-2">
-              {STARTER_PROMPTS.map((prompt) => (
+              {starterPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
+                  disabled={effectiveInputDisabled}
                   onClick={() => {
                     pinnedToBottomRef.current = true;
                     onSend(prompt);
                   }}
-                  className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] transition hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40"
+                  className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] transition hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40 disabled:opacity-50"
                 >
                   “{prompt}”
                 </button>
@@ -250,6 +277,7 @@ export function ChatPanel({
                 : {
                     displayText: msg.content,
                     draftSuggestion: null,
+                    applyDraftInstruction: null,
                     pendingDraftTag: false,
                     hadDraftTag: false,
                   };
@@ -258,11 +286,16 @@ export function ChatPanel({
                 parsed.displayText ||
                 (showDraftCard
                   ? 'Ready to draft these changes:'
+                  : parsed.applyDraftInstruction
+                  ? 'Updating the draft...'
                   : parsed.draftSuggestion
                   ? parsed.draftSuggestion
                   : parsed.hadDraftTag
                   ? ''
                   : msg.content);
+              if (!visibleText && !showDraftCard) {
+                return null;
+              }
               return (
                 <div
                   key={msg.id}
@@ -331,14 +364,20 @@ export function ChatPanel({
                     ) : (
                       <span className="text-xs italic text-[#6B6056]">Thinking...</span>
                     )}
-                    {(parsedStream.pendingDraftTag || parsedStream.draftSuggestion) &&
+                    {(parsedStream.pendingDraftTag ||
+                      parsedStream.draftSuggestion ||
+                      parsedStream.applyDraftInstruction) &&
                       onDraftFromChat && (
                         <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#C8553D]/25 bg-[#FDF1EE]/75 px-2.5 py-1 text-[11px] font-medium text-[#A9422D]">
                           <Sparkles
                             className="h-3 w-3 animate-pulse text-[#C8553D]"
                             aria-hidden="true"
                           />
-                          <span>Preparing update shortcut...</span>
+                          <span>
+                            {parsedStream.applyDraftInstruction
+                              ? 'Preparing draft update...'
+                              : 'Preparing update shortcut...'}
+                          </span>
                         </div>
                       )}
                   </div>
@@ -347,6 +386,8 @@ export function ChatPanel({
             })()}
           </>
         )}
+
+        {statusBanner}
 
         {error && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -368,13 +409,13 @@ export function ChatPanel({
               handleSend();
             }
           }}
-          placeholder="Ask your chef... (Enter to send)"
-          disabled={isStreaming}
+          placeholder={placeholder}
+          disabled={effectiveInputDisabled}
           className="flex-1 resize-none rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={isStreaming || !input.trim()}
+          disabled={effectiveInputDisabled || !input.trim()}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8553D] text-white shadow-xs hover:bg-[#A9422D] disabled:opacity-40"
           title="Send message"
           aria-label="Send message"

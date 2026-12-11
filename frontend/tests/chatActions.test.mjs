@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_DRAFT_SUGGESTION_CHARS, parseChatMessage } from '../src/utils/chatActions.ts';
 import { parseFormattedBlocks, parseInlineTokens } from '../src/utils/chatFormatting.ts';
+import { formatDraftUpdateMessage } from '../src/utils/formatDraftSummary.ts';
 
 test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', () => {
   assert.deepEqual(
@@ -9,6 +10,7 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
     {
       displayText: 'Key changes:\n* Sugar: 2 tbsp',
       draftSuggestion: 'Increase sugar to 2 tbsp',
+      applyDraftInstruction: null,
       pendingDraftTag: false,
       hadDraftTag: true,
     }
@@ -17,6 +19,37 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
   assert.deepEqual(parseChatMessage('Try this:\n`[[draft_version: Add 45 g ground almonds]]`'), {
     displayText: 'Try this:',
     draftSuggestion: 'Add 45 g ground almonds',
+    applyDraftInstruction: null,
+    pendingDraftTag: false,
+    hadDraftTag: true,
+  });
+});
+
+test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION suggestions', () => {
+  assert.deepEqual(
+    parseChatMessage('Updating now.\n[[APPLY_DRAFT: Bump sugar to 3 tbsp and simmer 10 min]]'),
+    {
+      displayText: 'Updating now.',
+      draftSuggestion: null,
+      applyDraftInstruction: 'Bump sugar to 3 tbsp and simmer 10 min',
+      pendingDraftTag: false,
+      hadDraftTag: true,
+    }
+  );
+
+  assert.deepEqual(parseChatMessage('Updating\n[[APPLY_D', true), {
+    displayText: 'Updating',
+    draftSuggestion: null,
+    applyDraftInstruction: null,
+    pendingDraftTag: true,
+    hadDraftTag: false,
+  });
+
+  // Backtick-wrapped tag missing second `]` recovers cleanly
+  assert.deepEqual(parseChatMessage('Done\n`[[APPLY_DRAFT: Use 35 g butter]`'), {
+    displayText: 'Done',
+    draftSuggestion: null,
+    applyDraftInstruction: 'Use 35 g butter',
     pendingDraftTag: false,
     hadDraftTag: true,
   });
@@ -28,6 +61,18 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
     {
       displayText: 'Bake at `180°C`',
       draftSuggestion: 'Increase sugar [2 tbsp]',
+      applyDraftInstruction: null,
+      pendingDraftTag: false,
+      hadDraftTag: true,
+    }
+  );
+
+  assert.deepEqual(
+    parseChatMessage('Use `180°C`[[DRAFT_VERSION: First]] then `[[APPLY_DRAFT: Second]]`'),
+    {
+      displayText: 'Use `180°C` then',
+      draftSuggestion: 'First',
+      applyDraftInstruction: 'Second',
       pendingDraftTag: false,
       hadDraftTag: true,
     }
@@ -36,6 +81,7 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
   assert.deepEqual(parseChatMessage('Bake at `180°C`[', true), {
     displayText: 'Bake at `180°C`',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: false,
   });
@@ -47,6 +93,7 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
     {
       displayText: 'Part 1 \nPart 2',
       draftSuggestion: 'Second edit',
+      applyDraftInstruction: null,
       pendingDraftTag: false,
       hadDraftTag: true,
     }
@@ -56,6 +103,7 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
   assert.deepEqual(parseChatMessage('[[DRAFT_VERSION:   ]]'), {
     displayText: '',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: true,
   });
@@ -64,6 +112,7 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
   assert.deepEqual(parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g]'), {
     displayText: 'Tweak sauce',
     draftSuggestion: 'Cut passata to 350 g',
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: true,
   });
@@ -72,32 +121,33 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
   assert.deepEqual(parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g'), {
     displayText: 'Tweak sauce',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: true,
   });
 });
 
 test('parseChatMessage streaming hides partial prefixes without false-positive badge on lone [', () => {
-  // Lone trailing `[` is suppressed without flashing pendingDraftTag
   assert.deepEqual(parseChatMessage('Add garnish [', true), {
     displayText: 'Add garnish',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: false,
   });
 
-  // Normal bracketed text is untouched
   assert.deepEqual(parseChatMessage('Add garnish [optional]', true), {
     displayText: 'Add garnish [optional]',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: false,
   });
 
-  // Double bracket prefix triggers pendingDraftTag
   assert.deepEqual(parseChatMessage('Key changes\n[[', true), {
     displayText: 'Key changes',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: true,
     hadDraftTag: false,
   });
@@ -105,6 +155,7 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
   assert.deepEqual(parseChatMessage('Key changes\n[[DRAFT_VER', true), {
     displayText: 'Key changes',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: true,
     hadDraftTag: false,
   });
@@ -112,14 +163,15 @@ test('parseChatMessage streaming hides partial prefixes without false-positive b
   assert.deepEqual(parseChatMessage('Key changes\n[[DRAFT_VERSION: Reduce passata', true), {
     displayText: 'Key changes',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: true,
     hadDraftTag: false,
   });
 
-  // Non-tag `[[foo` is not stripped
   assert.deepEqual(parseChatMessage('Note [[foo', true), {
     displayText: 'Note [[foo',
     draftSuggestion: null,
+    applyDraftInstruction: null,
     pendingDraftTag: false,
     hadDraftTag: false,
   });
@@ -171,4 +223,75 @@ test('parseInlineTokens never swallows lone delimiters or formats across unmatch
     { type: 'text', value: ', ' },
     { type: 'code', value: '180°C' },
   ]);
+});
+
+test('formatDraftUpdateMessage renders concise bulleted explanations for initial and incremental updates', () => {
+  const emptyDiff = {
+    has_changes: false,
+    metadata: [],
+    tags: { added: [], removed: [] },
+    ingredients: { added: [], removed: [], modified: [], reordered: false },
+    prep_tasks: { added: [], removed: [], modified: [], reordered: false },
+    steps: { added: [], removed: [], modified: [], reordered: false },
+    stats: {},
+  };
+
+  const noChangeText = formatDraftUpdateMessage({
+    changeSummary: 'Checked recipe.',
+    diff: emptyDiff,
+    baseVersionNumber: 2,
+    nextVersionNumber: 3,
+    isInitialDraft: false,
+  });
+  assert.match(noChangeText, /\*\*Updated the draft\*\*/);
+  assert.match(noChangeText, /No recipe fields changed/);
+
+  const richDiff = {
+    ...emptyDiff,
+    has_changes: true,
+    metadata: [{ field: 'cook_time_minutes', before: 30, after: 45 }],
+    ingredients: {
+      added: [{ id: 'ing_9', amount: '45', unit: 'g', item: 'ground almonds', notes: '', group: '' }],
+      removed: [],
+      modified: [
+        {
+          id: 'ing_1',
+          before: { id: 'ing_1', amount: '500', unit: 'g', item: 'passata', notes: '', group: '' },
+          after: { id: 'ing_1', amount: '350', unit: 'g', item: 'passata', notes: '', group: '' },
+          changes: { amount: { before: '500', after: '350' } },
+        },
+      ],
+      reordered: false,
+    },
+    steps: {
+      added: [],
+      removed: [],
+      modified: [
+        {
+          id: 'step_1',
+          before_index: 0,
+          after_index: 0,
+          before: { id: 'step_1', text: 'Cook', timer_minutes: null },
+          after: { id: 'step_1', text: 'Cook on middle shelf', timer_minutes: null },
+          tokens: [],
+          timer_changed: null,
+        },
+      ],
+      reordered: false,
+    },
+  };
+
+  const summary = formatDraftUpdateMessage({
+    changeSummary: 'Rebalanced sauce and extended simmer.',
+    diff: richDiff,
+    baseVersionNumber: 2,
+    nextVersionNumber: 3,
+    isInitialDraft: true,
+  });
+  assert.match(summary, /\*\*Drafted v3 from v2\*\*/);
+  assert.match(summary, /- \*\*Cook time:\*\* 30 min → 45 min/);
+  assert.match(summary, /- \*\*passata:\*\* 500 g → 350 g/);
+  assert.match(summary, /- \*\*Added:\*\* 45 g ground almonds/);
+  assert.match(summary, /- \*\*Steps:\*\* Step 1 updated/);
+  assert.ok(!/mise en place/i.test(summary));
 });

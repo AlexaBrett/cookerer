@@ -8,7 +8,6 @@ import {
   MessageSquareText,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -19,11 +18,30 @@ import { RecipeEditor } from '../components/RecipeEditor';
 import type {
   ChatContextSummary,
   ChatMessageOut,
+  ChatTurn,
   RecipeData,
   RecipeDetailOut,
   RecipeDiff,
 } from '../types/recipe';
+import { parseChatMessage } from '../utils/chatActions';
+import { formatDraftUpdateMessage } from '../utils/formatDraftSummary';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
+
+function toChatTurns(messages: ChatMessageOut[]): ChatTurn[] {
+  return messages
+    .slice(-20)
+    .map((m) => ({
+      role: m.role,
+      content: m.content.trim().slice(0, 8000),
+    }))
+    .filter((t) => t.content.length > 0);
+}
+
+const UPDATE_STARTER_PROMPTS = [
+  'Review this recipe — what is one thing worth improving?',
+  'Update the recipe to scale servings and adjust timings if needed',
+  'Suggest a flavor tweak I could test in this version',
+];
 
 export function RecipeUpdatePage() {
   const { id } = useParams<{ id: string }>();
@@ -63,26 +81,23 @@ export function RecipeUpdatePage() {
   const [previewSummary, setPreviewSummary] = useState('');
   const diffSeqRef = useRef(0);
 
-  // Right Panel: AI Update Chat + Cook Notes
-  const [rightTab, setRightTab] = useState<'chat' | 'notes'>(
-    initialDraftTrigger === 'notes' ? 'notes' : 'chat'
-  );
-  const [aiInstruction, setAiInstruction] = useState('');
+  // Right Panel: Dedicated Update Chat (isolated from cooking/recipe chat) + Cook Notes
+  const [rightTab, setRightTab] = useState<'chat' | 'notes'>('chat');
   const [draftingAi, setDraftingAi] = useState(false);
 
   const [chatMessages, setChatMessages] = useState<ChatMessageOut[]>([]);
-  const [contextSummary, setContextSummary] = useState<ChatContextSummary | null>(null);
+  const chatMessagesRef = useRef<ChatMessageOut[]>([]);
+  chatMessagesRef.current = chatMessages;
+  const [serverContextSummary, setServerContextSummary] = useState<ChatContextSummary | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
-  const isStreamingRef = useRef(false);
-  isStreamingRef.current = isStreaming;
   const [chatError, setChatError] = useState<string | null>(null);
 
   const loadSeqRef = useRef(0);
-  const chatLoadSeqRef = useRef(0);
   const chatAbortRef = useRef<AbortController | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
+  const pendingReplaceMsgIdRef = useRef<string | null>(null);
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const autoDraftFiredRef = useRef(false);
@@ -123,29 +138,12 @@ export function RecipeUpdatePage() {
     [id]
   );
 
-  const loadChat = useCallback(
-    async (targetVersionId?: string, opts?: { preserveMessagesWhileStreaming?: boolean }) => {
-      if (!id) return;
-      const seq = ++chatLoadSeqRef.current;
-      try {
-        const hist = await api.getChatHistory(id, targetVersionId);
-        if (seq !== chatLoadSeqRef.current) return;
-        setContextSummary(hist.context_summary);
-        if (!(opts?.preserveMessagesWhileStreaming && isStreamingRef.current)) {
-          setChatMessages(hist.messages);
-        }
-      } catch {
-        // non-fatal
-      }
-    },
-    [id]
-  );
-
   useEffect(() => {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     diffAbortRef.current?.abort();
     diffSeqRef.current += 1;
+    pendingReplaceMsgIdRef.current = null;
     autoDraftFiredRef.current = false;
     setDetail(null);
     setDraftSeedData(null);
@@ -154,28 +152,45 @@ export function RecipeUpdatePage() {
     setDiffLoading(false);
     setSavingVersion(false);
     setChatMessages([]);
-    setContextSummary(null);
+    setServerContextSummary(null);
     setChatError(null);
     setIsStreaming(false);
     setStreamingText('');
     setLoading(true);
     loadRecipe(requestedBaseId);
-    loadChat(requestedBaseId);
 
     return () => {
       chatAbortRef.current?.abort();
       draftAbortRef.current?.abort();
       diffAbortRef.current?.abort();
     };
-  }, [id, requestedBaseId, loadRecipe, loadChat]);
+  }, [id, requestedBaseId, loadRecipe]);
 
   const activeVer = detail?.active_version;
   const hasUnsavedChanges = editorDirty || aiDraftApplied;
+
+  const contextSummary: ChatContextSummary | null = useMemo(() => {
+    if (serverContextSummary) return serverContextSummary;
+    if (!detail || !activeVer) return null;
+    return {
+      active_version_number: activeVer.version_number,
+      versions_count: detail.versions.length,
+      diffs_count: detail.versions.filter((v) => v.parent_version_id !== null).length,
+      notes_count: detail.notes.length,
+    };
+  }, [serverContextSummary, detail, activeVer]);
 
   const nextVersionNumber = useMemo(() => {
     if (!detail || detail.versions.length === 0) return 2;
     return Math.max(...detail.versions.map((v) => v.version_number), 0) + 1;
   }, [detail]);
+
+  const clearPendingReplaceMessage = useCallback(() => {
+    const pendingId = pendingReplaceMsgIdRef.current;
+    if (!pendingId) return;
+    pendingReplaceMsgIdRef.current = null;
+    setChatMessages((prev) => prev.filter((m) => m.id !== pendingId));
+  }, []);
 
   const handleRefreshDiff = useCallback(async () => {
     if (!id || !activeVer) return;
@@ -215,21 +230,25 @@ export function RecipeUpdatePage() {
 
   const handleApplyAiUpdate = useCallback(
     async (opts: {
-      source: 'instruction' | 'chat' | 'notes';
+      source: 'initial_chat' | 'notes' | 'update_chat' | 'suggestion';
       customInstruction?: string;
-      clearInstructionInput?: boolean;
+      replaceMessageId?: string;
+      historyOverride?: ChatTurn[];
     }) => {
       if (!id || !activeVer || savingVersion) return;
       draftAbortRef.current?.abort();
       diffAbortRef.current?.abort();
       diffSeqRef.current += 1;
       setDiffLoading(false);
+      clearPendingReplaceMessage();
       const controller = new AbortController();
       draftAbortRef.current = controller;
+      pendingReplaceMsgIdRef.current = opts.replaceMessageId ?? null;
 
       const targetRecipeId = id;
       const snapshot = liveDraftRef.current;
       const workingData = snapshot?.data ?? draftSeedData ?? activeVer.data;
+      const isInitialDraft = !aiDraftApplied && !hasUnsavedChanges;
 
       const trimmedCustom = opts.customInstruction?.trim() ?? '';
       const instruction =
@@ -238,8 +257,18 @@ export function RecipeUpdatePage() {
           ? 'Incorporate the cook notes into an improved next version of this recipe.'
           : 'Incorporate our recent chat discussion and cook notes into an improved next version of this recipe.');
 
+      const useUpdateChatHistory =
+        opts.source === 'update_chat' || opts.source === 'suggestion';
+      const updateChatHistory: ChatTurn[] | null = useUpdateChatHistory
+        ? (opts.historyOverride ??
+            toChatTurns(chatMessagesRef.current.filter((m) => m.id !== opts.replaceMessageId)))
+            .slice(-20)
+        : null;
+
+      setRightTab('chat');
       setDraftingAi(true);
       setError(null);
+      setChatError(null);
       try {
         const draft = await api.draftNextVersion(
           targetRecipeId,
@@ -247,8 +276,9 @@ export function RecipeUpdatePage() {
             base_version_id: activeVer.id,
             instruction,
             include_notes: true,
-            include_chat: opts.source !== 'notes',
+            include_chat: opts.source === 'initial_chat',
             draft_data: hasUnsavedChanges ? workingData : null,
+            chat_history: updateChatHistory,
           },
           controller.signal
         );
@@ -276,13 +306,38 @@ export function RecipeUpdatePage() {
           changeSummary: nextSummary,
           isDirty: false,
         };
-        if (opts.clearInstructionInput) {
-          setAiInstruction('');
-        }
+
+        const explanationMsg: ChatMessageOut = {
+          id: `update-summary-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          recipe_id: targetRecipeId,
+          version_id: activeVer.id,
+          role: 'assistant',
+          content: formatDraftUpdateMessage({
+            changeSummary: nextSummary,
+            diff: draft.incremental_diff ?? draft.diff,
+            baseVersionNumber: activeVer.version_number,
+            nextVersionNumber,
+            isInitialDraft,
+          }),
+          model_used: '',
+          created_at: new Date().toISOString(),
+        };
+
+        const replaceId = opts.replaceMessageId;
+        pendingReplaceMsgIdRef.current = null;
+        setChatMessages((prev) => {
+          if (replaceId && prev.some((m) => m.id === replaceId)) {
+            return prev.map((m) => (m.id === replaceId ? explanationMsg : m));
+          }
+          return [...prev, explanationMsg];
+        });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (!controller.signal.aborted && activeRecipeIdRef.current === targetRecipeId) {
-          setError(err instanceof Error ? err.message : 'Could not draft update with AI.');
+          clearPendingReplaceMessage();
+          const msg = err instanceof Error ? err.message : 'Could not draft update with AI.';
+          setError(msg);
+          setChatError(msg);
         }
       } finally {
         if (draftAbortRef.current === controller) {
@@ -290,7 +345,17 @@ export function RecipeUpdatePage() {
         }
       }
     },
-    [id, activeVer, draftSeedData, draftSeedLabel, hasUnsavedChanges, savingVersion]
+    [
+      id,
+      activeVer,
+      draftSeedData,
+      draftSeedLabel,
+      aiDraftApplied,
+      hasUnsavedChanges,
+      nextVersionNumber,
+      savingVersion,
+      clearPendingReplaceMessage,
+    ]
   );
 
   // Auto-run AI draft once when arriving via ?draft=chat or ?draft=notes (only after target recipe/base loads)
@@ -334,7 +399,7 @@ export function RecipeUpdatePage() {
     });
 
     handleApplyAiUpdate({
-      source: incomingInstruction ? 'instruction' : initialDraftTrigger,
+      source: initialDraftTrigger === 'notes' ? 'notes' : 'initial_chat',
       customInstruction: incomingInstruction,
     });
   }, [
@@ -366,6 +431,7 @@ export function RecipeUpdatePage() {
     draftAbortRef.current?.abort();
     diffAbortRef.current?.abort();
     diffSeqRef.current += 1;
+    clearPendingReplaceMessage();
     setDraftingAi(false);
     setDiffLoading(false);
     setSavingVersion(true);
@@ -412,6 +478,7 @@ export function RecipeUpdatePage() {
     draftAbortRef.current?.abort();
     diffAbortRef.current?.abort();
     diffSeqRef.current += 1;
+    clearPendingReplaceMessage();
     setDraftingAi(false);
     setDiffLoading(false);
     setDraftSeedData(activeVer.data);
@@ -432,7 +499,7 @@ export function RecipeUpdatePage() {
   };
 
   const handleSendChat = async (message: string) => {
-    if (!id || !activeVer) return;
+    if (!id || !activeVer || draftingAi || savingVersion) return;
     chatAbortRef.current?.abort();
     const controller = new AbortController();
     chatAbortRef.current = controller;
@@ -440,6 +507,8 @@ export function RecipeUpdatePage() {
     setChatError(null);
     setIsStreaming(true);
     setStreamingText('');
+
+    const historyForApi: ChatTurn[] = toChatTurns(chatMessagesRef.current);
 
     const optimisticId = `temp-${Date.now()}`;
     const optimisticUser: ChatMessageOut = {
@@ -452,26 +521,25 @@ export function RecipeUpdatePage() {
       created_at: new Date().toISOString(),
     };
     setChatMessages((prev) => [...prev, optimisticUser]);
-    let persistedUserConfirmed = false;
+    let confirmedUser = false;
 
     const workingDraft = liveDraftRef.current?.data ?? draftSeedData ?? activeVer.data;
 
     try {
-      await api.streamChat(
+      await api.streamUpdateChat(
         id,
         {
           message,
           version_id: activeVer.id,
           draft_data: workingDraft,
+          history: historyForApi,
         },
         {
-          onStart: (persistedUser, summary) => {
+          onStart: (userMsg, summary) => {
             if (controller.signal.aborted) return;
-            persistedUserConfirmed = true;
-            setContextSummary(summary);
-            setChatMessages((prev) =>
-              prev.map((m) => (m.id === optimisticId ? persistedUser : m))
-            );
+            confirmedUser = true;
+            setServerContextSummary(summary);
+            setChatMessages((prev) => prev.map((m) => (m.id === optimisticId ? userMsg : m)));
           },
           onToken: (tok) => {
             if (controller.signal.aborted) return;
@@ -479,11 +547,23 @@ export function RecipeUpdatePage() {
           },
           onDone: (assistantMsg) => {
             if (controller.signal.aborted) return;
+            const parsed = parseChatMessage(assistantMsg.content, false);
             setChatMessages((prev) => [...prev, assistantMsg]);
+            if (parsed.applyDraftInstruction) {
+              void handleApplyAiUpdate({
+                source: 'update_chat',
+                customInstruction: parsed.applyDraftInstruction,
+                replaceMessageId: assistantMsg.id,
+                historyOverride: [
+                  ...historyForApi,
+                  { role: 'user' as const, content: message.trim().slice(0, 8000) },
+                ].slice(-20),
+              });
+            }
           },
           onError: (errMsg) => {
             if (controller.signal.aborted) return;
-            if (!persistedUserConfirmed) {
+            if (!confirmedUser) {
               setChatMessages((prev) => prev.filter((m) => m.id !== optimisticId));
             }
             setChatError(errMsg);
@@ -500,17 +580,14 @@ export function RecipeUpdatePage() {
   };
 
   const handleClearChat = async () => {
-    if (!id) return;
     chatAbortRef.current?.abort();
+    draftAbortRef.current?.abort();
+    pendingReplaceMsgIdRef.current = null;
+    setDraftingAi(false);
     setIsStreaming(false);
     setStreamingText('');
     setChatError(null);
-    try {
-      await api.clearChatHistory(id);
-      setChatMessages([]);
-    } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Failed to clear chat history.');
-    }
+    setChatMessages([]);
   };
 
   const handleAddNote = async (payload: {
@@ -523,10 +600,8 @@ export function RecipeUpdatePage() {
     const targetRecipeId = id;
     await api.createNote(targetRecipeId, payload);
     if (activeRecipeIdRef.current !== targetRecipeId) return;
-    await Promise.all([
-      loadRecipe(activeVer.id, { preserveWorkingDraft: true }),
-      loadChat(activeVer.id, { preserveMessagesWhileStreaming: true }),
-    ]);
+    await loadRecipe(activeVer.id, { preserveWorkingDraft: true });
+    setServerContextSummary(null);
   };
 
   const handleDeleteNote = async (noteId: string) => {
@@ -534,10 +609,8 @@ export function RecipeUpdatePage() {
     const targetRecipeId = id;
     await api.deleteNote(noteId);
     if (activeRecipeIdRef.current !== targetRecipeId) return;
-    await Promise.all([
-      loadRecipe(activeVer.id, { preserveWorkingDraft: true }),
-      loadChat(activeVer.id, { preserveMessagesWhileStreaming: true }),
-    ]);
+    await loadRecipe(activeVer.id, { preserveWorkingDraft: true });
+    setServerContextSummary(null);
   };
 
   if (loading) {
@@ -701,6 +774,7 @@ export function RecipeUpdatePage() {
               defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
               onSyncModes={async (draftData, sourceMode, signal) => {
                 draftAbortRef.current?.abort();
+                clearPendingReplaceMessage();
                 setDraftingAi(false);
                 const res = await api.syncModes(
                   { data: draftData, source_mode: sourceMode },
@@ -760,66 +834,6 @@ export function RecipeUpdatePage() {
               </button>
             </div>
 
-            {rightTab === 'chat' && (
-              <div className="mb-3 shrink-0 space-y-2 rounded-xl border border-[#C8553D]/25 bg-[#FDF1EE]/60 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]">
-                    <Sparkles className="h-3.5 w-3.5 text-[#C8553D]" />
-                    Apply AI Edit to Draft
-                  </span>
-                  {hasUnsavedChanges && (
-                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-[#2E5443]">
-                      Reads your edits
-                    </span>
-                  )}
-                </div>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (draftingAi || isStreaming || savingVersion) return;
-                    handleApplyAiUpdate({
-                      source: aiInstruction.trim() ? 'instruction' : 'chat',
-                      customInstruction: aiInstruction,
-                      clearInstructionInput: Boolean(aiInstruction.trim()),
-                    });
-                  }}
-                  className="flex gap-1.5"
-                >
-                  <input
-                    type="text"
-                    aria-label="Instruction to update recipe draft with AI"
-                    value={aiInstruction}
-                    onChange={(e) => setAiInstruction(e.target.value)}
-                    disabled={draftingAi || isStreaming || savingVersion}
-                    placeholder='e.g. "Make it spicier" or leave blank to apply chat'
-                    className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
-                  />
-                  {draftingAi ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        draftAbortRef.current?.abort();
-                        setDraftingAi(false);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-                    >
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Cancel
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={isStreaming || savingVersion}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#C8553D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#A9422D] disabled:opacity-50"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Apply
-                    </button>
-                  )}
-                </form>
-              </div>
-            )}
-
             {rightTab === 'chat' ? (
               <div className="flex h-[500px] min-h-0 flex-1 flex-col overflow-hidden lg:h-full">
                 <ChatPanel
@@ -832,14 +846,45 @@ export function RecipeUpdatePage() {
                   onClear={handleClearChat}
                   onDraftFromChat={(instruction) =>
                     handleApplyAiUpdate({
-                      source: instruction ? 'instruction' : 'chat',
+                      source: 'suggestion',
                       customInstruction: instruction,
                     })
                   }
-                  draftButtonLabel="Apply chat to draft"
+                  showHeaderDraftButton={false}
                   draftSuggestionTitle="Suggested edit for your draft"
                   draftSuggestionActionLabel="Apply to Draft"
                   drafting={draftingAi || savingVersion}
+                  inputDisabled={draftingAi || savingVersion}
+                  starterPrompts={UPDATE_STARTER_PROMPTS}
+                  emptyStateText="Dedicated update chat (separate from cooking chat). Discuss tweaks freely — the draft only changes when you explicitly ask me to update it."
+                  placeholder="Discuss changes, or ask AI to update the draft... (Enter to send)"
+                  clearConfirmText="Clear this update chat session? Your recipe & cooking chat stays untouched."
+                  contextStatusNote={
+                    hasUnsavedChanges
+                      ? 'Reads unsaved draft · Separate from cooking chat'
+                      : 'Separate from cooking chat'
+                  }
+                  statusBanner={
+                    draftingAi ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C8553D]/30 bg-[#FDF1EE] px-3 py-2 text-xs text-[#A9422D]">
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C8553D]" />
+                          Updating recipe draft &amp; checking diff...
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            draftAbortRef.current?.abort();
+                            clearPendingReplaceMessage();
+                            setDraftingAi(false);
+                          }}
+                          className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : null
+                  }
                   fillHeight
                 />
               </div>
