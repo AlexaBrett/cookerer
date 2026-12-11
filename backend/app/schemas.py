@@ -782,6 +782,7 @@ class DraftVersionRequest(BaseModel):
     instruction: str = Field(default="", max_length=4000)
     include_notes: bool = True
     include_chat: bool = True
+    draft_data: RecipeData | None = None
 
 
 class DraftVersionResponse(BaseModel):
@@ -789,6 +790,17 @@ class DraftVersionResponse(BaseModel):
     base_version_number: int
     proposed_data: RecipeData
     change_summary: str
+    diff: RecipeDiff
+
+
+class DiffPreviewRequest(BaseModel):
+    base_version_id: str | None = None
+    proposed_data: RecipeData
+
+
+class DiffPreviewResponse(BaseModel):
+    base_version_id: str
+    base_version_number: int
     diff: RecipeDiff
 
 
@@ -840,6 +852,7 @@ class ChatHistoryOut(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
     version_id: str | None = None
+    draft_data: RecipeData | None = None
 
     @field_validator("message", mode="before")
     @classmethod

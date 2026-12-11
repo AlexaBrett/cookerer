@@ -679,3 +679,78 @@ def test_delete_version_reparents_recomputes_diff_and_updates_active(client: Tes
 
     # 404 on unknown version
     assert client.delete(f"/api/recipes/{recipe_id}/versions/does-not-exist").status_code == 404
+
+
+def test_update_studio_diff_preview_draft_chat_and_draft_on_draft(client: TestClient, monkeypatch):
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    recipe_id = created["id"]
+    v1_id = created["active_version"]["id"]
+    v1_data = created["active_version"]["data"]
+
+    # Mutate an unsaved working draft (double garlic amount, bump servings)
+    working_draft = json.loads(json.dumps(v1_data))
+    working_draft["servings"] = "6"
+    working_draft["ingredients"][0]["amount"] = "8"
+
+    # 1) Stateless diff preview computes structured diff without saving a new version
+    r_preview = client.post(
+        f"/api/recipes/{recipe_id}/versions/diff-preview",
+        json={"base_version_id": v1_id, "proposed_data": working_draft},
+    )
+    assert r_preview.status_code == 200
+    preview_body = r_preview.json()
+    assert preview_body["base_version_id"] == v1_id
+    assert preview_body["base_version_number"] == 1
+    assert preview_body["diff"]["has_changes"] is True
+    assert preview_body["diff"]["stats"]["ingredients_modified"] == 1
+    assert len(client.get(f"/api/recipes/{recipe_id}").json()["versions"]) == 1
+
+    # 2) Draft-aware chat injects unsaved working draft diff into system prompt
+    captured_chat_messages: list[dict] = []
+
+    async def fake_chat_stream(base_url, model, messages, temperature=0.6):
+        captured_chat_messages.extend(messages)
+        yield "Looks great — bumping to 6 servings pairs well with extra simmer time."
+
+    monkeypatch.setattr(ollama_client, "chat_stream", fake_chat_stream)
+    r_chat = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={
+            "message": "Does my draft look balanced?",
+            "version_id": v1_id,
+            "draft_data": working_draft,
+        },
+    )
+    assert r_chat.status_code == 200
+    assert "Working Draft" in captured_chat_messages[0]["content"]
+    assert "servings" in captured_chat_messages[0]["content"]
+
+    # 3) Draft-on-draft passes the user's working draft into the LLM prompt and diffs vs base v1
+    captured_draft_prompt: list[str] = []
+
+    async def fake_draft_structured(base_url, model, messages, response_model, temperature=0.2):
+        captured_draft_prompt.append(messages[-1]["content"])
+        proposed = json.loads(json.dumps(working_draft))
+        proposed["cook_time_minutes"] = 35
+        return response_model(
+            change_summary="Preserved 6 servings and extended cook time to 35m.",
+            proposed_data=RecipeData.model_validate(proposed),
+        )
+
+    monkeypatch.setattr(ollama_client, "chat_structured", fake_draft_structured)
+    r_draft = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={
+            "base_version_id": v1_id,
+            "instruction": "Extend cook time to 35 minutes",
+            "include_notes": True,
+            "include_chat": True,
+            "draft_data": working_draft,
+        },
+    )
+    assert r_draft.status_code == 200
+    draft_body = r_draft.json()
+    assert "Working Draft" in captured_draft_prompt[0]
+    meta_fields = {m["field"] for m in draft_body["diff"]["metadata"]}
+    assert {"servings", "cook_time_minutes"}.issubset(meta_fields)
+    assert draft_body["diff"]["stats"]["ingredients_modified"] == 1

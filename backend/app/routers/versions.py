@@ -15,6 +15,8 @@ from app.models import ChatMessage, Note, Recipe, RecipeVersion, utcnow
 from app.routers.recipes import build_version_detail, build_version_summary
 from app.schemas import (
     CompareVersionsOut,
+    DiffPreviewRequest,
+    DiffPreviewResponse,
     DraftVersionRequest,
     DraftVersionResponse,
     RecipeData,
@@ -27,7 +29,7 @@ from app.schemas import (
     sanitize_step_bowl_refs,
 )
 from app.services import llm_client, mode_parity
-from app.services.context_builder import build_recipe_system_prompt
+from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 
 router = APIRouter(prefix="/recipes/{recipe_id}", tags=["versions"])
@@ -295,6 +297,45 @@ def compare_versions(
     )
 
 
+@router.post("/versions/diff-preview", response_model=DiffPreviewResponse)
+def preview_version_diff(
+    recipe_id: str,
+    payload: DiffPreviewRequest,
+    db: Session = Depends(get_db),
+):
+    """Compute a stateless structured diff between a saved base version and an unsaved draft."""
+    recipe = (
+        db.query(Recipe)
+        .options(selectinload(Recipe.versions))
+        .filter(Recipe.id == recipe_id)
+        .first()
+    )
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+
+    versions = sorted(recipe.versions, key=lambda v: v.version_number)
+    if not versions:
+        raise HTTPException(status_code=400, detail="Recipe has no versions.")
+
+    version_by_id = {v.id: v for v in versions}
+    base_ver = (
+        version_by_id.get(payload.base_version_id)
+        if payload.base_version_id
+        else version_by_id.get(recipe.current_version_id or "") or versions[-1]
+    )
+    if not base_ver:
+        raise HTTPException(status_code=404, detail="Base version not found.")
+
+    base_data = RecipeData.model_validate(base_ver.data_json)
+    proposed_clean = ensure_item_ids(payload.proposed_data)
+    diff = compute_recipe_diff(base_data, proposed_clean)
+    return DiffPreviewResponse(
+        base_version_id=base_ver.id,
+        base_version_number=base_ver.version_number,
+        diff=diff,
+    )
+
+
 @router.post("/versions/draft", response_model=DraftVersionResponse)
 async def draft_next_version(
     recipe_id: str,
@@ -314,7 +355,25 @@ async def draft_next_version(
         "Incorporate the cook notes and recent chat suggestions into an improved next version of this recipe."
     )
 
-    draft_prompt = f"""Propose an improved next version of this recipe based on the base version (v{base_ver_num}), the cook notes, and the instruction below.
+    draft_snippet = ""
+    if payload.draft_data is not None:
+        working_diff = compute_recipe_diff(base_data, payload.draft_data)
+        if working_diff.has_changes:
+            working_diff_txt = format_diff_for_llm(
+                working_diff,
+                from_label=f"v{base_ver_num}",
+                to_label="Working Draft",
+            )
+            working_md = format_recipe_markdown(
+                payload.draft_data, base_ver_num, "Working Draft"
+            )
+            draft_snippet = (
+                "\n\nCurrent unsaved Working Draft (PRESERVE these user edits unless the instruction asks to change them):\n"
+                f"{working_diff_txt}\n\n"
+                f"{working_md}"
+            )
+
+    draft_prompt = f"""Propose an improved next version of this recipe based on the base version (v{base_ver_num}), any current Working Draft edits, the cook notes, and the instruction below.
 
 IMPORTANT rules for clean diffs:
 - Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`, `cstep_*`) for every ingredient, prep task, step, and cookbook step you keep or modify!
@@ -323,7 +382,7 @@ IMPORTANT rules for clean diffs:
 - ALSO keep `cookbook_steps` synchronized as flowing cookbook-style prose (NO `(Bowl A)` markers) containing 100% of the same ingredients, advance prep (marinating/soaking/preheating), timings, and garnishes.
 - Provide a concise 1-sentence `change_summary` describing what changed and why.
 
-Instruction: {user_goal}{chat_snippet}
+Instruction: {user_goal}{draft_snippet}{chat_snippet}
 """
 
     try:

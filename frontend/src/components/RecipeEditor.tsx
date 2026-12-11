@@ -31,6 +31,12 @@ interface RecipeEditorProps {
     sourceMode: RecipeEditMode,
     signal?: AbortSignal
   ) => Promise<RecipeData>;
+  onDraftChange?: (snapshot: {
+    data: RecipeData;
+    label: string;
+    changeSummary: string;
+    isDirty: boolean;
+  }) => void;
   onSubmit: (payload: {
     data: RecipeData;
     label: string;
@@ -53,6 +59,7 @@ export function RecipeEditor({
   defaultEditMode = 'mise_en_place',
   defaultSyncOtherMode,
   onSyncModes,
+  onDraftChange,
   onSubmit,
   onCancel,
 }: RecipeEditorProps) {
@@ -61,6 +68,8 @@ export function RecipeEditor({
   const bowlSuggestionsId = useId();
   const syncAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -265,6 +274,92 @@ export function RecipeEditor({
       : !hadInitialCookbookSteps && hadInitialMiseSteps
       ? 'mise_en_place'
       : editMode;
+
+  const liveDraftSnapshot = useMemo(() => {
+    const cleanIngredients: IngredientItem[] = ingredients
+      .filter((i) => i.item.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => rest);
+    const cleanPrep: PrepTaskItem[] = prepTasks
+      .filter((p) => p.text.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => {
+        const cleanBowl = (rest.bowl ?? '').trim().replace(/\s+/g, ' ').slice(0, 60).trim();
+        return {
+          ...rest,
+          bowl: cleanBowl,
+          bowl_color: cleanBowl ? (rest.bowl_color ?? '') : '',
+        };
+      });
+    const cleanSteps: StepItem[] = steps
+      .filter((s) => s.text.trim().length > 0)
+      .map(({ _key: _ignored, ...rest }) => rest);
+    const cleanCookbookSteps: StepItem[] =
+      hadInitialCookbookSteps || cookbookChanged
+        ? cookbookSteps
+            .map(({ _key: _ignored, ...rest }) => ({
+              ...rest,
+              text: stripStepBowlRefs(rest.text).trim(),
+            }))
+            .filter((s) => s.text.length > 0)
+        : [];
+    const effectiveSteps =
+      cleanSteps.length > 0
+        ? cleanSteps
+        : cleanCookbookSteps.map((s) => ({ ...s, id: '' }));
+    const parsedPrep = prepTime.trim() ? Math.max(0, parseInt(prepTime, 10) || 0) : null;
+    const parsedCook = cookTime.trim() ? Math.max(0, parseInt(cookTime, 10) || 0) : null;
+    const cleanTags = tagsText
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+
+    const metadataChanged =
+      title.trim() !== initialData.title.trim() ||
+      description.trim() !== initialData.description.trim() ||
+      servings.trim() !== initialData.servings.trim() ||
+      parsedPrep !== initialData.prep_time_minutes ||
+      parsedCook !== initialData.cook_time_minutes ||
+      JSON.stringify(cleanTags) !== JSON.stringify(initialData.tags);
+
+    const isDirty = metadataChanged || ingredientsChanged || miseChanged || cookbookChanged;
+
+    const data: RecipeData = {
+      title: title.trim() || initialData.title || 'Untitled Recipe',
+      description: description.trim(),
+      servings: servings.trim(),
+      prep_time_minutes: parsedPrep,
+      cook_time_minutes: parsedCook,
+      tags: cleanTags,
+      ingredients: cleanIngredients,
+      prep_tasks: cleanPrep,
+      steps: effectiveSteps,
+      cookbook_steps: cleanCookbookSteps,
+      mode_sync_stale: initialData.mode_sync_stale ?? '',
+    };
+
+    return { data, label: label.trim(), changeSummary: changeSummary.trim(), isDirty };
+  }, [
+    title,
+    description,
+    servings,
+    prepTime,
+    cookTime,
+    tagsText,
+    ingredients,
+    prepTasks,
+    steps,
+    cookbookSteps,
+    label,
+    changeSummary,
+    hadInitialCookbookSteps,
+    cookbookChanged,
+    ingredientsChanged,
+    miseChanged,
+    initialData,
+  ]);
+
+  useEffect(() => {
+    onDraftChangeRef.current?.(liveDraftSnapshot);
+  }, [liveDraftSnapshot]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

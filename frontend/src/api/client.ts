@@ -13,6 +13,7 @@ import type {
   PrepTaskItem,
   RecipeData,
   RecipeDetailOut,
+  RecipeDiff,
   RecipeListItemOut,
   SettingsOut,
   StepItem,
@@ -202,6 +203,7 @@ export const api = {
       instruction?: string;
       include_notes?: boolean;
       include_chat?: boolean;
+      draft_data?: RecipeData | null;
     },
     signal?: AbortSignal
   ) =>
@@ -210,6 +212,23 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+
+  previewVersionDiff: (
+    recipeId: string,
+    payload: {
+      base_version_id?: string | null;
+      proposed_data: RecipeData;
+    },
+    signal?: AbortSignal
+  ) =>
+    request<{ base_version_id: string; base_version_number: number; diff: RecipeDiff }>(
+      `/recipes/${enc(recipeId)}/versions/diff-preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      }
+    ),
 
   createNote: (
     recipeId: string,
@@ -240,7 +259,7 @@ export const api = {
 
   async streamChat(
     recipeId: string,
-    payload: { message: string; version_id?: string },
+    payload: { message: string; version_id?: string; draft_data?: RecipeData | null },
     callbacks: {
       onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
       onToken: (token: string) => void;

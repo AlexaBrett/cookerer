@@ -11,6 +11,7 @@ interface ChatPanelProps {
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
   onDraftFromChat?: () => void;
+  draftButtonLabel?: string;
   drafting?: boolean;
   fillHeight?: boolean;
 }
@@ -87,6 +88,7 @@ export function ChatPanel({
   onSend,
   onClear,
   onDraftFromChat,
+  draftButtonLabel = 'Draft next version',
   drafting = false,
   fillHeight = false,
 }: ChatPanelProps) {
@@ -157,7 +159,7 @@ export function ChatPanel({
                   className="inline-flex items-center gap-1 rounded-md border border-[#C8553D]/30 bg-[#FDF1EE] px-2 py-1 font-semibold text-[#C8553D] hover:bg-[#F9E3DD] disabled:opacity-50"
                 >
                   <Sparkles className="h-3 w-3" />
-                  {drafting ? 'Drafting...' : 'Draft next version'}
+                  {drafting ? 'Drafting...' : draftButtonLabel}
                 </button>
               )}
               <button
