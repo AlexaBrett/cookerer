@@ -65,6 +65,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return resp.json() as Promise<T>;
 }
 
+async function uploadRawImage<T>(path: string, file: File, signal?: AbortSignal): Promise<T> {
+  const resp = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+    },
+    body: file,
+    signal,
+  });
+
+  if (!resp.ok) {
+    const raw = await resp.text().catch(() => '');
+    throw new Error(extractErrorMessage(raw, resp.status));
+  }
+  return (await resp.json()) as T;
+}
+
 export const api = {
   health: (signal?: AbortSignal) => request<HealthResponse>('/health', { signal }),
 
@@ -175,9 +192,22 @@ export const api = {
       signal,
     }),
 
+  uploadRecipeThumbnail: (recipeId: string, file: File, signal?: AbortSignal) =>
+    uploadRawImage<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail/upload`, file, signal),
+
   deleteRecipeThumbnail: (recipeId: string, signal?: AbortSignal) =>
     request<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail`, {
       method: 'DELETE',
+      signal,
+    }),
+
+  uploadStandaloneImage: (file: File, signal?: AbortSignal) =>
+    uploadRawImage<{ image_filename: string; image_url: string }>('/images/upload', file, signal),
+
+  fetchStandaloneImage: (sourceUrl: string, signal?: AbortSignal) =>
+    request<{ image_filename: string; image_url: string }>('/images/fetch', {
+      method: 'POST',
+      body: JSON.stringify({ source_url: sourceUrl }),
       signal,
     }),
 

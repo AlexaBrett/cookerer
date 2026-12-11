@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session, selectinload
 
 import app.db as db_module
@@ -22,7 +22,7 @@ from app.schemas import (
     VersionSummaryOut,
     ensure_item_ids,
 )
-from app.services import image_store, scraper, social_extractor
+from app.services import image_store
 from app.services.diff_engine import compute_recipe_diff
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
@@ -338,6 +338,16 @@ def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut
         db.close()
 
 
+def _cleanup_unused_image_standalone(filename: str | None) -> None:
+    if not filename or not image_store.is_safe_image_filename(filename):
+        return
+    db = db_module.SessionLocal()
+    try:
+        _cleanup_unused_image(db, filename)
+    finally:
+        db.close()
+
+
 @router.post("/{recipe_id}/thumbnail/fetch", response_model=RecipeDetailOut)
 async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest):
     existing_source_url = await asyncio.to_thread(_read_recipe_source_url, recipe_id)
@@ -346,32 +356,35 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
         raise HTTPException(status_code=400, detail="This recipe has no source URL to fetch a photo from.")
 
     try:
-        if social_extractor.is_social_video_url(target_url):
-            candidate_url = await social_extractor.extract_social_thumbnail_url(
-                target_url, cookies_path=settings.ytdlp_cookies_path
-            )
-        else:
-            candidate_url = await scraper.fetch_image_url_from_page(target_url)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if not candidate_url:
-        raise HTTPException(status_code=422, detail="No recipe image was found on that page.")
-
-    try:
-        filename = await image_store.download_and_store_image(
-            candidate_url, referer=target_url, raise_on_error=True
+        filename = await image_store.fetch_and_store_thumbnail_from_url(
+            target_url, cookies_path=settings.ytdlp_cookies_path
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if not filename:
-        raise HTTPException(status_code=422, detail="Could not save recipe image.")
+    try:
+        return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
+    except BaseException:
+        await asyncio.to_thread(_cleanup_unused_image_standalone, filename)
+        raise
+
+
+@router.post("/{recipe_id}/thumbnail/upload", response_model=RecipeDetailOut)
+async def upload_recipe_thumbnail(recipe_id: str, request: Request):
+    # Verify recipe exists before buffering/storing the image
+    await asyncio.to_thread(_read_recipe_source_url, recipe_id)
+
+    try:
+        raw_bytes = await image_store.read_limited_upload_bytes(request)
+        filename = await image_store.store_image_bytes(raw_bytes)
+    except ValueError as exc:
+        status = 413 if "5 MB" in str(exc) else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
     try:
         return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
     except BaseException:
-        await asyncio.to_thread(image_store.delete_image_file, filename)
+        await asyncio.to_thread(_cleanup_unused_image_standalone, filename)
         raise
 
 

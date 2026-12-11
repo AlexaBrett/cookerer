@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from fastapi import Request
 import httpx
 
 import app.db as db_module
 from app.config import settings
-from app.services import scraper
+from app.services import scraper, social_extractor
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
 MAX_IMAGE_REDIRECTS = 5
@@ -167,6 +168,95 @@ def _write_image_atomic(raw_bytes: bytes, ext: str) -> str:
         except OSError:
             pass
         raise
+    return filename
+
+
+async def store_image_bytes(raw_bytes: bytes) -> str:
+    """Validate uploaded raw image bytes (size + magic bytes) and write atomically to local storage."""
+    if not raw_bytes:
+        raise ValueError("Uploaded image file is empty.")
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        raise ValueError("Image exceeds the 5 MB limit.")
+    ext = detect_image_extension(raw_bytes)
+    if ext is None:
+        raise ValueError("Unsupported image format. Please upload a JPEG, PNG, WebP, or GIF photo.")
+    try:
+        return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
+    except OSError as exc:
+        raise ValueError(f"Could not save recipe image ({type(exc).__name__}).") from exc
+
+
+async def read_limited_upload_bytes(request: Request) -> bytes:
+    """Stream raw upload bytes from a FastAPI Request with a hard 5 MB cap (no multipart dependency)."""
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            if int(raw_len) > MAX_IMAGE_BYTES:
+                raise ValueError("Image exceeds the 5 MB limit.")
+        except ValueError as exc:
+            if "5 MB" in str(exc):
+                raise
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_IMAGE_BYTES:
+            raise ValueError("Image exceeds the 5 MB limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def fetch_and_store_thumbnail_from_url(
+    target_url: str,
+    *,
+    cookies_path: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> str:
+    """Extract and store a thumbnail from a social video URL, recipe webpage, or direct image URL."""
+    cleaned = (target_url or "").strip()
+    if not cleaned:
+        raise ValueError("Provide a valid http:// or https:// URL.")
+
+    if social_extractor.is_social_video_url(cleaned):
+        candidate_url = await social_extractor.extract_social_thumbnail_url(
+            cleaned, cookies_path=cookies_path
+        )
+        if not candidate_url:
+            raise ValueError("No thumbnail image was found for that video link.")
+        filename = await download_and_store_image(
+            candidate_url, referer=cleaned, transport=transport, raise_on_error=True
+        )
+        if not filename:
+            raise ValueError("Could not save recipe image.")
+        return filename
+
+    direct_image = False
+    candidate_url: str | None = None
+    try:
+        candidate_url = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
+    except ValueError as exc:
+        lower_err = str(exc).lower()
+        path_lower = (urlparse(cleaned).path or "").lower()
+        if "unsupported content type 'image/" in lower_err or (
+            "unsupported content type 'application/octet-stream'" in lower_err
+            and path_lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
+        ):
+            direct_image = True
+        else:
+            raise
+
+    download_target = cleaned if direct_image else candidate_url
+    if not download_target:
+        raise ValueError("No recipe image was found on that page.")
+
+    filename = await download_and_store_image(
+        download_target, referer=cleaned, transport=transport, raise_on_error=True
+    )
+    if not filename:
+        raise ValueError("Could not save recipe image.")
     return filename
 
 
