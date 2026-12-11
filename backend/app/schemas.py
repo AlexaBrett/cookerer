@@ -777,12 +777,23 @@ class IngestParseResponse(BaseModel):
     data: RecipeData
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+
 class DraftVersionRequest(BaseModel):
     base_version_id: str | None = None
     instruction: str = Field(default="", max_length=4000)
     include_notes: bool = True
     include_chat: bool = True
     draft_data: RecipeData | None = None
+    chat_history: list[ChatTurn] | None = Field(default=None, max_length=40)
 
 
 class DraftVersionResponse(BaseModel):
@@ -791,6 +802,7 @@ class DraftVersionResponse(BaseModel):
     proposed_data: RecipeData
     change_summary: str
     diff: RecipeDiff
+    incremental_diff: RecipeDiff | None = None
 
 
 class DiffPreviewRequest(BaseModel):
@@ -853,6 +865,18 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
     version_id: str | None = None
     draft_data: RecipeData | None = None
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def _strip_message(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+
+class UpdateChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    version_id: str | None = None
+    draft_data: RecipeData | None = None
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
     @field_validator("message", mode="before")
     @classmethod

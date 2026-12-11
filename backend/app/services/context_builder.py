@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from pydantic import ValidationError
 
 from app.models import Note, Recipe, RecipeVersion
@@ -7,6 +9,67 @@ from app.schemas import ChatContextSummary, RecipeData, RecipeDiff, get_bowl_let
 from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
+
+_COMPLETE_CHAT_ACTION_TAG_RE = re.compile(
+    r"(?:(?:^|(?<=\s))`\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*?\]\](?!\])`|\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*?\]\](?!\]))",
+    re.IGNORECASE,
+)
+
+_UNCLOSED_TRAILING_ACTION_TAG_RE = re.compile(
+    r"(?:(?:^|(?<=\s))`\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*|\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*)$",
+    re.IGNORECASE,
+)
+
+
+def strip_chat_action_tags(text: str) -> str:
+    """Remove internal UI action tags (e.g. [[DRAFT_VERSION: ...]], [[APPLY_DRAFT: ...]]) from chat text."""
+    if not text:
+        return ""
+    cleaned = _COMPLETE_CHAT_ACTION_TAG_RE.sub("", text)
+    cleaned = _UNCLOSED_TRAILING_ACTION_TAG_RE.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def build_chat_draft_action_instructions(*, in_update_mode: bool) -> str:
+    """Return system-prompt guidance enabling inline Draft / Apply actions in chat."""
+    if in_update_mode:
+        return (
+            "\n\n## Update Studio Chat & Explicit Draft Updates (Action Tags)\n"
+            "You are in the dedicated Recipe Update chat (separate from cooking chat). The user can discuss "
+            "changes freely with you before deciding whether to update the working draft on the left.\n"
+            "- NEVER update the draft unless the user EXPLICITLY asks you to update, edit, change, rewrite, or "
+            "apply changes to the recipe/draft right now.\n"
+            "- When the user EXPLICITLY asks to update the draft right now:\n"
+            "  - Do NOT paste the full rewritten recipe into chat.\n"
+            "  - Reply with one short confirmation line (e.g. 'Updating the draft now...') and append ONE tag "
+            "on its own final line in this exact format:\n"
+            "    [[APPLY_DRAFT: <concise 1-sentence instruction capturing every requested edit>]]\n"
+            "  - The app will immediately apply that update to the editor, refresh the diff, and post a "
+            "summary of what changed.\n"
+            "- When the user is only asking a question or brainstorming (not asking to update yet):\n"
+            "  - Answer concisely in bullet points without emitting [[APPLY_DRAFT: ...]].\n"
+            "  - Do NOT paste a full rewritten recipe into chat.\n"
+            "  - If you recommend a concrete edit worth trying, you may optionally append ONE suggestion tag "
+            "on its own final line (which renders as a 1-click 'Apply to Draft' button the user must click):\n"
+            "    [[DRAFT_VERSION: <short 1-sentence summary of the suggested change>]]\n"
+            "- Never mention or explain the [[APPLY_DRAFT: ...]] or [[DRAFT_VERSION: ...]] syntax to the user."
+        )
+
+    return (
+        "\n\n## Suggesting Recipe Updates (Action Tag)\n"
+        "Cookerer has a dedicated Update Recipe screen where the user can review a live side-by-side diff, "
+        "edit the recipe, and commit a new version. The app renders the tag below as a one-click "
+        "'Open Update Screen & Draft' button directly under your message.\n"
+        "- Whenever the user asks to draft, apply, save, or create a new version — OR whenever you recommend "
+        "concrete recipe changes worth saving as a new version (ingredient swaps, quantity tweaks, timing/temp "
+        "fixes, flavor balancing) — do NOT paste a full rewritten recipe into chat.\n"
+        "- Instead, give a concise bullet list of the exact key changes and append ONE action tag on its own "
+        "final line in this exact format:\n"
+        "  [[DRAFT_VERSION: <short 1-sentence instruction summarizing the exact changes to apply>]]\n"
+        "- Omit the tag for pure Q&A, timing checks, or general cooking tips that do not change the saved recipe.\n"
+        "- Never mention or explain the [[DRAFT_VERSION: ...]] syntax to the user — it is hidden and turned into a button."
+    )
 
 
 def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "") -> str:

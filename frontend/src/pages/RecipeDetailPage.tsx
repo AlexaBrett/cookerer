@@ -372,14 +372,17 @@ export function RecipeDetailPage() {
   }, [location.state, location.pathname, location.search, location.hash, navigate]);
 
   const openUpdatePage = useCallback(
-    (draftSource?: 'chat' | 'notes') => {
+    (draftSource?: 'chat' | 'notes', draftInstruction?: string) => {
       if (!id) return;
       const params = new URLSearchParams();
       const baseId = viewedVersionIdRef.current;
       if (baseId) params.set('base', baseId);
       if (draftSource) params.set('draft', draftSource);
       const qs = params.toString();
-      navigate(`/recipes/${encodeURIComponent(id)}/update${qs ? `?${qs}` : ''}`);
+      const trimmedInstruction = draftInstruction?.trim();
+      navigate(`/recipes/${encodeURIComponent(id)}/update${qs ? `?${qs}` : ''}`, {
+        state: trimmedInstruction ? { draftInstruction: trimmedInstruction } : undefined,
+      });
     },
     [id, navigate]
   );
@@ -889,6 +892,9 @@ export function RecipeDetailPage() {
             error: chatError,
             onSend: handleSendChat,
             onClear: handleClearChat,
+            onDraftFromChat: (instruction) => openUpdatePage('chat', instruction),
+            draftSuggestionTitle: `Suggested update for v${nextVersionNumber}`,
+            draftSuggestionActionLabel: `Open Update Screen & Draft v${nextVersionNumber}`,
           }}
           onClose={handleCloseCookMode}
         />
@@ -1603,7 +1609,9 @@ export function RecipeDetailPage() {
                   error={chatError}
                   onSend={handleSendChat}
                   onClear={handleClearChat}
-                  onDraftFromChat={() => openUpdatePage('chat')}
+                  onDraftFromChat={(instruction) => openUpdatePage('chat', instruction)}
+                  draftSuggestionTitle={`Suggested update for v${nextVersionNumber}`}
+                  draftSuggestionActionLabel={`Open Update Screen & Draft v${nextVersionNumber}`}
                 />
               )}
 

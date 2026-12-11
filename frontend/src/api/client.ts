@@ -2,6 +2,7 @@ import type {
   ChatContextSummary,
   ChatHistoryOut,
   ChatMessageOut,
+  ChatTurn,
   CompareVersionsOut,
   DraftVersionResponse,
   GeminiModelInfo,
@@ -204,6 +205,7 @@ export const api = {
       include_notes?: boolean;
       include_chat?: boolean;
       draft_data?: RecipeData | null;
+      chat_history?: ChatTurn[] | null;
     },
     signal?: AbortSignal
   ) =>
@@ -268,88 +270,121 @@ export const api = {
     },
     signal?: AbortSignal
   ): Promise<void> {
-    let resp: Response;
-    try {
-      resp = await fetch(`/api/recipes/${enc(recipeId)}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal,
-      });
-    } catch (err) {
-      if (signal?.aborted) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      callbacks.onError?.(err instanceof Error ? err.message : 'Network error connecting to chat.');
-      return;
-    }
+    return streamChatSse(`/api/recipes/${enc(recipeId)}/chat`, payload, callbacks, signal);
+  },
 
-    if (!resp.ok || !resp.body) {
-      const raw = await resp.text().catch(() => '');
-      if (signal?.aborted) return;
-      callbacks.onError?.(extractErrorMessage(raw, resp.status));
-      return;
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let terminalReceived = false;
-
-    const processLine = (line: string) => {
-      if (signal?.aborted) return;
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) return;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr) return;
-      try {
-        const evt = JSON.parse(jsonStr);
-        if (evt.type === 'start') {
-          callbacks.onStart?.(evt.user_message, evt.context_summary);
-        } else if (evt.type === 'token') {
-          callbacks.onToken(evt.token);
-        } else if (evt.type === 'done') {
-          terminalReceived = true;
-          callbacks.onDone?.(evt.assistant_message);
-        } else if (evt.type === 'error') {
-          terminalReceived = true;
-          callbacks.onError?.(evt.error);
-        }
-      } catch {
-        // ignore malformed partial JSON chunk
-      }
-    };
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) {
-          buffer += decoder.decode();
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          processLine(line);
-        }
-      }
-
-      // Flush any trailing buffered line without newline
-      if (!signal?.aborted && buffer.trim()) {
-        for (const line of buffer.split('\n')) {
-          processLine(line);
-        }
-      }
-
-      if (!terminalReceived && !signal?.aborted) {
-        callbacks.onError?.('Chat stream ended unexpectedly before completing.');
-      }
-    } catch (err) {
-      if (signal?.aborted || terminalReceived) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
-    } finally {
-      reader.releaseLock();
-    }
+  async streamUpdateChat(
+    recipeId: string,
+    payload: {
+      message: string;
+      version_id?: string;
+      draft_data?: RecipeData | null;
+      history: ChatTurn[];
+    },
+    callbacks: {
+      onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
+      onToken: (token: string) => void;
+      onDone?: (assistantMessage: ChatMessageOut) => void;
+      onError?: (error: string) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    return streamChatSse(`/api/recipes/${enc(recipeId)}/chat/update`, payload, callbacks, signal);
   },
 };
+
+async function streamChatSse(
+  url: string,
+  payload: unknown,
+  callbacks: {
+    onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
+    onToken: (token: string) => void;
+    onDone?: (assistantMessage: ChatMessageOut) => void;
+    onError?: (error: string) => void;
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) return;
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    callbacks.onError?.(err instanceof Error ? err.message : 'Network error connecting to chat.');
+    return;
+  }
+
+  if (!resp.ok || !resp.body) {
+    const raw = await resp.text().catch(() => '');
+    if (signal?.aborted) return;
+    callbacks.onError?.(extractErrorMessage(raw, resp.status));
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let terminalReceived = false;
+
+  const processLine = (line: string) => {
+    if (signal?.aborted) return;
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr) return;
+    try {
+      const evt = JSON.parse(jsonStr);
+      if (evt.type === 'start') {
+        callbacks.onStart?.(evt.user_message, evt.context_summary);
+      } else if (evt.type === 'token') {
+        callbacks.onToken(evt.token);
+      } else if (evt.type === 'done') {
+        terminalReceived = true;
+        callbacks.onDone?.(evt.assistant_message);
+      } else if (evt.type === 'error') {
+        terminalReceived = true;
+        callbacks.onError?.(evt.error);
+      }
+    } catch {
+      // ignore malformed partial JSON chunk
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    // Flush any trailing buffered line without newline
+    if (!signal?.aborted && buffer.trim()) {
+      for (const line of buffer.split('\n')) {
+        processLine(line);
+      }
+    }
+
+    if (!terminalReceived && !signal?.aborted) {
+      callbacks.onError?.('Chat stream ended unexpectedly before completing.');
+    }
+  } catch (err) {
+    if (signal?.aborted || terminalReceived) return;
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
+  } finally {
+    reader.releaseLock();
+  }
+}
