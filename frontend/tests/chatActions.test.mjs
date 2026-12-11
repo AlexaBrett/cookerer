@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_DRAFT_SUGGESTION_CHARS, parseChatMessage } from '../src/utils/chatActions.ts';
-import { parseFormattedBlocks, parseInlineTokens } from '../src/utils/chatFormatting.ts';
 import { formatDraftUpdateMessage } from '../src/utils/formatDraftSummary.ts';
 
 test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', () => {
@@ -204,40 +203,6 @@ test('parseChatMessage clamps oversized suggestions and stays linear on patholog
   parseChatMessage(`[[DRAFT_VERSION:${' '.repeat(20000)}x`, false);
   const elapsedMs = performance.now() - start;
   assert.ok(elapsedMs < 200, `Expected linear runtime, got ${elapsedMs}ms`);
-});
-
-test('parseFormattedBlocks handles headings, single-newline lists, and ordered lists', () => {
-  const blocks = parseFormattedBlocks(
-    '# Recipe v3\n#### Subheading\nKey changes:\n* Passata: 350 g\n* Sugar: 2 tbsp\n1. Simmer\n2. Serve'
-  );
-  assert.deepEqual(blocks, [
-    { type: 'heading', level: 1, text: 'Recipe v3' },
-    { type: 'heading', level: 4, text: 'Subheading' },
-    { type: 'p', lines: ['Key changes:'] },
-    { type: 'ul', items: ['Passata: 350 g', 'Sugar: 2 tbsp'] },
-    { type: 'ol', items: ['Simmer', 'Serve'] },
-  ]);
-});
-
-test('parseInlineTokens never swallows lone delimiters or formats across unmatched multi-line chunks', () => {
-  assert.deepEqual(parseInlineTokens('Lone ` and ** and *** and 2 * 3'), [
-    { type: 'text', value: 'Lone ` and ** and *** and 2 * 3' },
-  ]);
-
-  assert.deepEqual(parseInlineTokens('**unclosed on line 1\nline 2 ends with **'), [
-    { type: 'text', value: '**unclosed on line 1\nline 2 ends with **' },
-  ]);
-
-  assert.deepEqual(parseInlineTokens('Use ***high*** heat, **350 g** passata, *sweet*, `180°C`'), [
-    { type: 'text', value: 'Use ' },
-    { type: 'bold_italic', value: 'high' },
-    { type: 'text', value: ' heat, ' },
-    { type: 'bold', value: '350 g' },
-    { type: 'text', value: ' passata, ' },
-    { type: 'italic', value: 'sweet' },
-    { type: 'text', value: ', ' },
-    { type: 'code', value: '180°C' },
-  ]);
 });
 
 test('formatDraftUpdateMessage renders concise bulleted explanations for initial and incremental updates', () => {

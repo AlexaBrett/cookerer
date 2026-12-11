@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Bot, GitBranch, Loader2, MessageSquareText, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryClient';
 import { ChatPanel } from '../components/ChatPanel';
 import { DiffViewer } from '../components/DiffViewer';
 import { NotesPanel } from '../components/NotesPanel';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { Alert, Badge, Button, Card, SegmentedTabs } from '../components/ui';
 import { useStreamingChat } from '../hooks/useStreamingChat';
-import type { ChatContextSummary, ChatMessageOut, ChatTurn, RecipeData, RecipeDetailOut, RecipeDiff } from '../types/recipe';
+import type { ChatContextSummary, ChatMessageOut, ChatTurn, RecipeData, RecipeDiff } from '../types/recipe';
 import { parseChatMessage } from '../utils/chatActions';
 import { formatDraftUpdateMessage } from '../utils/formatDraftSummary';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
@@ -25,17 +27,17 @@ export function RecipeUpdatePage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
   const chat = useStreamingChat();
 
   const requestedBaseId = searchParams.get('base') || undefined;
   const initialDraftTrigger = searchParams.get('draft');
+  const routeKey = `${id ?? ''}:${requestedBaseId ?? 'current'}`;
 
-  const [detail, setDetail] = useState<RecipeDetailOut | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const [draftSeedData, setDraftSeedData] = useState<RecipeData | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [draftSeed, setDraftSeed] = useState<{ routeKey: string; data: RecipeData } | null>(null);
+  const draftSeedData = draftSeed?.routeKey === routeKey ? draftSeed.data : null;
   const [draftSeedLabel, setDraftSeedLabel] = useState('');
   const [draftSeedSummary, setDraftSeedSummary] = useState('');
   const [editorSession, setEditorSession] = useState(0);
@@ -43,9 +45,6 @@ export function RecipeUpdatePage() {
   const [aiDraftApplied, setAiDraftApplied] = useState(false);
   const aiDraftAppliedRef = useRef(false);
   aiDraftAppliedRef.current = aiDraftApplied;
-  const [savingVersion, setSavingVersion] = useState(false);
-  const savingVersionRef = useRef(false);
-  savingVersionRef.current = savingVersion;
 
   const liveDraftRef = useRef<{ data: RecipeData; label: string; changeSummary: string; isDirty: boolean } | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -57,7 +56,8 @@ export function RecipeUpdatePage() {
   const [rightTab, setRightTab] = useState<'chat' | 'notes'>('chat');
   const [draftingAi, setDraftingAi] = useState(false);
 
-  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const seededKeyRef = useRef<string | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
   const pendingReplaceMsgIdRef = useRef<string | null>(null);
@@ -65,6 +65,15 @@ export function RecipeUpdatePage() {
   const activeRecipeIdRef = useRef(id);
   activeRecipeIdRef.current = id;
   const autoDraftFiredRef = useRef(false);
+
+  const recipeQuery = useQuery({
+    queryKey: queryKeys.recipe(id ?? '', requestedBaseId),
+    queryFn: ({ signal }) => api.getRecipe(id!, requestedBaseId, signal),
+    enabled: Boolean(id),
+  });
+
+  const detail = recipeQuery.data ?? null;
+  const activeVer = detail?.active_version;
 
   const clearPendingReplaceMessage = useCallback(() => {
     const pendingId = pendingReplaceMsgIdRef.current;
@@ -75,7 +84,7 @@ export function RecipeUpdatePage() {
 
   const resetDraftSeed = useCallback((baseData: RecipeData) => {
     lastAutoLabelRef.current = '';
-    setDraftSeedData(baseData);
+    setDraftSeed({ routeKey, data: baseData });
     setDraftSeedLabel('');
     setDraftSeedSummary('');
     setEditorSession((s) => s + 1);
@@ -85,7 +94,7 @@ export function RecipeUpdatePage() {
     setPreviewSummary('');
     setDiffOpen(false);
     liveDraftRef.current = { data: baseData, label: '', changeSummary: '', isDirty: false };
-  }, []);
+  }, [routeKey]);
 
   const abortAllInFlight = useCallback(() => {
     chat.abort();
@@ -97,41 +106,45 @@ export function RecipeUpdatePage() {
     setDiffLoading(false);
   }, [chat.abort, clearPendingReplaceMessage]);
 
-  const loadRecipe = useCallback(async (targetVersionId?: string, preserveWorkingDraft = false) => {
-    if (!id) return;
-    const seq = ++loadSeqRef.current;
-    try {
-      const res = await api.getRecipe(id, targetVersionId);
-      if (seq !== loadSeqRef.current) return;
-      setDetail(res);
-      if (!preserveWorkingDraft) resetDraftSeed(res.active_version.data);
-      setError(null);
-    } catch (err) {
-      if (seq === loadSeqRef.current) setError(errMsg(err, 'Failed to load recipe.'));
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
-    }
-  }, [id, resetDraftSeed]);
-
   useEffect(() => {
+    mountedRef.current = true;
     abortAllInFlight();
     chat.reset();
+    seededKeyRef.current = null;
     lastAutoLabelRef.current = '';
     autoDraftFiredRef.current = false;
-    setDetail(null);
-    setDraftSeedData(null);
-    setError(null);
-    savingVersionRef.current = false;
-    setSavingVersion(false);
-    setLoading(true);
-    void loadRecipe(requestedBaseId);
+    setDraftSeed(null);
+    setActionError(null);
     return () => {
+      mountedRef.current = false;
       draftAbortRef.current?.abort();
       diffAbortRef.current?.abort();
     };
-  }, [id, requestedBaseId, loadRecipe, abortAllInFlight, chat.reset]);
+  }, [routeKey, abortAllInFlight, chat.reset]);
 
-  const activeVer = detail?.active_version;
+  useEffect(() => {
+    if (!detail || !activeVer || detail.id !== id || (requestedBaseId && activeVer.id !== requestedBaseId) || seededKeyRef.current === routeKey) return;
+    seededKeyRef.current = routeKey;
+    resetDraftSeed(activeVer.data);
+  }, [detail, activeVer, id, requestedBaseId, routeKey, resetDraftSeed]);
+
+  const saveVersionMutation = useMutation({
+    mutationFn: ({ targetId, parentId, data, label, changeSummary }: { targetId: string; parentId: string; data: RecipeData; label: string; changeSummary: string }) =>
+      api.createVersion(targetId, { parent_version_id: parentId, label, change_summary: changeSummary, data, set_as_current: true }),
+    onSuccess: (created, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recipeAll(targetId), refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
+      if (mountedRef.current && activeRecipeIdRef.current === targetId) {
+        navigate(`/recipes/${encodeURIComponent(targetId)}`, { replace: true, state: { versionId: created.id, showDiff: true } });
+      }
+    },
+  });
+
+  const savingVersion = saveVersionMutation.isPending;
+  const savingVersionRef = useRef(false);
+  savingVersionRef.current = savingVersion;
+
   const hasUnsavedChanges = editorDirty || aiDraftApplied;
 
   const contextSummary: ChatContextSummary | null = useMemo(() => {
@@ -166,7 +179,7 @@ export function RecipeUpdatePage() {
       setPreviewDiff(res.diff);
       setPreviewSummary(snapshot ? snapshot.changeSummary : draftSeedSummary);
     } catch (err) {
-      if (!isAbortError(err) && seq === diffSeqRef.current) setError(errMsg(err, 'Could not compute diff preview.'));
+      if (!isAbortError(err) && seq === diffSeqRef.current) setActionError(errMsg(err, 'Could not compute diff preview.'));
     } finally {
       if (seq === diffSeqRef.current) setDiffLoading(false);
     }
@@ -206,7 +219,7 @@ export function RecipeUpdatePage() {
 
       setRightTab('chat');
       setDraftingAi(true);
-      setError(null);
+      setActionError(null);
       chat.setError(null);
       try {
         const draft = await api.draftNextVersion(
@@ -230,7 +243,7 @@ export function RecipeUpdatePage() {
         if (!userCustomizedLabel) lastAutoLabelRef.current = nextLabel;
         const nextSummary = draft.change_summary || latest?.changeSummary || '';
 
-        setDraftSeedData(draft.proposed_data);
+        setDraftSeed({ routeKey, data: draft.proposed_data });
         setDraftSeedLabel(nextLabel);
         setDraftSeedSummary(nextSummary);
         setEditorSession((s) => s + 1);
@@ -267,14 +280,14 @@ export function RecipeUpdatePage() {
         if (!isAbortError(err) && !controller.signal.aborted && activeRecipeIdRef.current === targetId) {
           clearPendingReplaceMessage();
           const msg = errMsg(err, 'Could not draft update with AI.');
-          setError(msg);
+          setActionError(msg);
           chat.setError(msg);
         }
       } finally {
         if (draftAbortRef.current === controller) setDraftingAi(false);
       }
     },
-    [id, activeVer, draftSeedData, draftSeedLabel, nextVersionNumber, clearPendingReplaceMessage, chat.messagesRef, chat.setError, chat.setMessages]
+    [id, routeKey, activeVer, draftSeedData, draftSeedLabel, nextVersionNumber, clearPendingReplaceMessage, chat.messagesRef, chat.setError, chat.setMessages]
   );
 
   const handleApplyAiUpdateRef = useRef(handleApplyAiUpdate);
@@ -283,7 +296,7 @@ export function RecipeUpdatePage() {
   // Auto-run AI draft once when arriving via ?draft=chat or ?draft=notes
   useEffect(() => {
     if (
-      loading || !detail || !activeVer || detail.id !== id ||
+      recipeQuery.isPending || !detail || !activeVer || !draftSeedData || detail.id !== id ||
       (requestedBaseId && activeVer.id !== requestedBaseId) ||
       autoDraftFiredRef.current || (initialDraftTrigger !== 'chat' && initialDraftTrigger !== 'notes')
     ) return;
@@ -303,27 +316,13 @@ export function RecipeUpdatePage() {
     }
     navigate(`${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`, { replace: true, state: nextState });
     void handleApplyAiUpdate({ source: initialDraftTrigger === 'notes' ? 'notes' : 'initial_chat', customInstruction: incomingInstruction });
-  }, [loading, detail, activeVer, id, requestedBaseId, initialDraftTrigger, searchParams, location, navigate, handleApplyAiUpdate]);
+  }, [recipeQuery.isPending, detail, activeVer, draftSeedData, id, requestedBaseId, initialDraftTrigger, searchParams, location, navigate, handleApplyAiUpdate]);
 
   const handleSaveNewVersion = async ({ data, label, changeSummary }: { data: RecipeData; label: string; changeSummary: string }) => {
     if (!id || !activeVer) return;
-    const targetId = id;
     abortAllInFlight();
-    savingVersionRef.current = true;
-    setSavingVersion(true);
-    setError(null);
-    try {
-      const created = await api.createVersion(targetId, {
-        parent_version_id: activeVer.id, label, change_summary: changeSummary, data, set_as_current: true,
-      });
-      if (activeRecipeIdRef.current !== targetId) return;
-      navigate(`/recipes/${encodeURIComponent(targetId)}`, { replace: true, state: { versionId: created.id, showDiff: true } });
-    } finally {
-      if (activeRecipeIdRef.current === targetId) {
-        savingVersionRef.current = false;
-        setSavingVersion(false);
-      }
-    }
+    setActionError(null);
+    await saveVersionMutation.mutateAsync({ targetId: id, parentId: activeVer.id, data, label, changeSummary });
   };
 
   const handleBackToRecipe = () => {
@@ -359,7 +358,9 @@ export function RecipeUpdatePage() {
     );
   };
 
-  if (loading) {
+  const error = actionError ?? (recipeQuery.error ? errMsg(recipeQuery.error, 'Failed to load recipe.') : null);
+
+  if (recipeQuery.isPending || (detail && !draftSeedData)) {
     return (
       <div className="space-y-4">
         <div className="h-10 w-64 animate-pulse rounded-xl bg-[#E5DDD2]/60" />
@@ -383,8 +384,10 @@ export function RecipeUpdatePage() {
   const refreshNotesPreserveDraft = async () => {
     const targetId = id;
     if (!targetId || activeRecipeIdRef.current !== targetId) return;
-    await loadRecipe(activeVer.id, true);
-    if (activeRecipeIdRef.current === targetId) chat.setContextSummary(null);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.recipeAll(targetId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
+    if (mountedRef.current && activeRecipeIdRef.current === targetId) chat.setContextSummary(null);
   };
 
   return (

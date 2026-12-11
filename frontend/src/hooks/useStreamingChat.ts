@@ -25,6 +25,7 @@ export function useStreamingChat() {
   const abort = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    isStreamingRef.current = false;
     setIsStreaming(false);
     setStreamingText('');
   }, []);
@@ -44,12 +45,13 @@ export function useStreamingChat() {
       versionId: string,
       message: string,
       streamFn: (handlers: StreamHandlers, signal: AbortSignal) => Promise<void>,
-      onAssistantDone?: (msg: ChatMessageOut) => void
+      onAssistantDone?: (msg: ChatMessageOut, userMsg?: ChatMessageOut, summary?: ChatContextSummary) => void
     ) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setError(null);
+      isStreamingRef.current = true;
       setIsStreaming(true);
       setStreamingText('');
 
@@ -67,6 +69,8 @@ export function useStreamingChat() {
         },
       ]);
       let confirmed = false;
+      let confirmedUserMsg: ChatMessageOut | undefined;
+      let confirmedSummary: ChatContextSummary | undefined;
 
       try {
         await streamFn(
@@ -74,6 +78,8 @@ export function useStreamingChat() {
             onStart: (userMsg, summary) => {
               if (controller.signal.aborted) return;
               confirmed = true;
+              confirmedUserMsg = userMsg;
+              confirmedSummary = summary;
               setContextSummary(summary);
               setMessages((prev) => prev.map((m) => (m.id === optimisticId ? userMsg : m)));
             },
@@ -81,7 +87,7 @@ export function useStreamingChat() {
             onDone: (assistantMsg) => {
               if (controller.signal.aborted) return;
               setMessages((prev) => [...prev, assistantMsg]);
-              onAssistantDone?.(assistantMsg);
+              onAssistantDone?.(assistantMsg, confirmedUserMsg, confirmedSummary);
             },
             onError: (errText) => {
               if (controller.signal.aborted) return;
@@ -92,10 +98,11 @@ export function useStreamingChat() {
           controller.signal
         );
       } finally {
-        if (!confirmed && controller.signal.aborted) {
+        if (!confirmed) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
         }
         if (abortRef.current === controller) {
+          isStreamingRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
         }

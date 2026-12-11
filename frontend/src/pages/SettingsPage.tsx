@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useForm, type UseFormRegisterReturn } from 'react-hook-form';
 import {
   Check, CheckCircle2, ChefHat, Copy, Database, KeyRound, Mic, RefreshCw,
   Server, Smartphone, Sparkles, Trash2, XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { HEALTH_REFRESH_EVENT } from '../App';
+import { queryKeys } from '../api/queryClient';
 import {
   Alert, Badge, Button, Card, Field, INPUT_BASE_CLS, INPUT_CLS, MiseEnPlaceToggle, ProgressBar,
 } from '../components/ui';
@@ -13,6 +15,26 @@ import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from 
 import { hasStepBowlRefs } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { buildPrepVersionPayload, buildSyncVersionPayload, errMsg, isAbortError } from '../utils/recipeHelpers';
+
+interface SettingsFormValues {
+  provider: LLMProvider;
+  baseUrl: string;
+  model: string;
+  geminiApiKeyInput: string;
+  geminiModel: string;
+  whisperBaseUrl: string;
+  whisperModel: string;
+}
+
+const toFormValues = (s: SettingsOut): SettingsFormValues => ({
+  provider: s.llm_provider || 'ollama',
+  baseUrl: s.ollama_base_url,
+  model: s.ollama_model,
+  geminiApiKeyInput: '',
+  geminiModel: s.gemini_model || 'gemini-2.5-flash',
+  whisperBaseUrl: s.whisper_base_url || '',
+  whisperModel: s.whisper_model || '',
+});
 
 function StatusBanner({ status }: { status: StatusMsg }) {
   if (!status) return null;
@@ -27,9 +49,10 @@ function StatusBanner({ status }: { status: StatusMsg }) {
 }
 
 function ModelPickerField({
-  id, label, selectAriaLabel, value, onChange, options, placeholder, required = false,
+  id, label, selectAriaLabel, value, onSelectOption, registration, options, placeholder, required = false,
 }: {
-  id: string; label: string; selectAriaLabel: string; value: string; onChange: (v: string) => void;
+  id: string; label: string; selectAriaLabel: string; value: string;
+  onSelectOption: (v: string) => void; registration: UseFormRegisterReturn;
   options: { value: string; label: string }[]; placeholder: string; required?: boolean;
 }) {
   const known = options.some((o) => o.value === value);
@@ -39,35 +62,34 @@ function ModelPickerField({
         <select
           aria-label={selectAriaLabel}
           value={known ? value : '__custom__'}
-          onChange={(e) => e.target.value !== '__custom__' && onChange(e.target.value)}
+          onChange={(e) => e.target.value !== '__custom__' && onSelectOption(e.target.value)}
           className="mb-2 w-full rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#C8553D] focus:outline-none"
         >
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           {!known && <option value="__custom__">Custom: {value.trim() || '(default)'}</option>}
         </select>
       )}
-      <input id={id} type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={`${INPUT_CLS} font-mono`} required={required} />
+      <input id={id} type="text" placeholder={placeholder} className={`${INPUT_CLS} font-mono`} required={required} {...registration} />
     </Field>
   );
 }
 
 export function SettingsPage() {
+  const queryClient = useQueryClient();
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
-  const [settings, setSettings] = useState<SettingsOut | null>(null);
-  const [provider, setProvider] = useState<LLMProvider>('ollama');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [model, setModel] = useState('');
-  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('');
-  const [geminiApiKeySet, setGeminiApiKeySet] = useState(false);
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
-  const [whisperBaseUrl, setWhisperBaseUrl] = useState('');
-  const [whisperModel, setWhisperModel] = useState('');
+
+  const { register, handleSubmit, reset, setValue, watch, formState } = useForm<SettingsFormValues>({
+    defaultValues: {
+      provider: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '',
+      geminiModel: 'gemini-2.5-flash', whisperBaseUrl: '', whisperModel: '',
+    },
+  });
+  const values = watch();
 
   const ollamaTest = useProviderTest<OllamaModelInfo>('Could not connect to Ollama.');
   const geminiTest = useProviderTest<GeminiModelInfo>('Could not connect to Gemini API.');
   const whisperTest = useProviderTest<string>('Could not connect to Whisper server.');
 
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [copiedShortcut, setCopiedShortcut] = useState(false);
@@ -78,6 +100,7 @@ export function SettingsPage() {
   } | null>(null);
 
   const mountedRef = useRef(true);
+  const hydratedAtRef = useRef(0);
   const backfillAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -126,34 +149,90 @@ export function SettingsPage() {
     [whisperTest.run, whisperTest.reset]
   );
 
-  const applySettings = (s: SettingsOut) => {
-    setSettings(s);
-    setProvider(s.llm_provider || 'ollama');
-    setBaseUrl(s.ollama_base_url);
-    setModel(s.ollama_model);
-    setGeminiApiKeySet(Boolean(s.gemini_api_key_set));
-    setGeminiModel(s.gemini_model || 'gemini-2.5-flash');
-    setWhisperBaseUrl(s.whisper_base_url || '');
-    setWhisperModel(s.whisper_model || '');
-  };
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => api.getSettings(signal),
+  });
+  const settings = settingsQuery.data ?? null;
+  const geminiApiKeySet = Boolean(settings?.gemini_api_key_set);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const hasSettings = Boolean(settings);
 
   useEffect(() => {
-    let mounted = true;
-    api
-      .getSettings()
-      .then((s) => {
-        if (!mounted) return;
-        applySettings(s);
-        if ((s.llm_provider || 'ollama') === 'gemini') {
-          if (s.gemini_api_key_set) void testGeminiConnection();
-        } else {
-          void loadModels(s.ollama_base_url);
-        }
-        if (s.whisper_base_url) testWhisperConnection(s.whisper_base_url);
-      })
-      .catch((err) => mounted && setSaveError(errMsg(err, 'Failed to load settings.')));
-    return () => { mounted = false; };
-  }, [loadModels, testGeminiConnection, testWhisperConnection]);
+    if (!settings || settingsQuery.dataUpdatedAt === hydratedAtRef.current) return;
+    if (hydratedAtRef.current !== 0 && formState.isDirty) return;
+    hydratedAtRef.current = settingsQuery.dataUpdatedAt;
+    reset(toFormValues(settings));
+  }, [settings, settingsQuery.dataUpdatedAt, formState.isDirty, reset]);
+
+  useEffect(() => {
+    const s = settingsRef.current;
+    if (!hasSettings || !s) return;
+    if ((s.llm_provider || 'ollama') === 'gemini') {
+      if (s.gemini_api_key_set) void testGeminiConnection();
+    } else {
+      void loadModels(s.ollama_base_url);
+    }
+    if (s.whisper_base_url) testWhisperConnection(s.whisper_base_url);
+  }, [hasSettings, loadModels, testGeminiConnection, testWhisperConnection]);
+
+  const clearKeyMutation = useMutation({
+    mutationFn: () => api.updateSettings({ gemini_api_key: '' }),
+    onMutate: () => { setSaveError(null); geminiTest.abort(); },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.settings, updated);
+      hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.health });
+      if (!mountedRef.current) return;
+      geminiTest.reset();
+      setValue('geminiApiKeyInput', '');
+    },
+    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear Gemini API key.')); },
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: (formData: SettingsFormValues) =>
+      api.updateSettings({
+        llm_provider: formData.provider,
+        whisper_base_url: formData.whisperBaseUrl.trim(),
+        ...(formData.provider === 'ollama'
+          ? {
+              ...(formData.baseUrl.trim() ? { ollama_base_url: formData.baseUrl.trim() } : {}),
+              ...(formData.model.trim() ? { ollama_model: formData.model.trim() } : {}),
+            }
+          : {
+              ...(formData.geminiModel.trim() ? { gemini_model: formData.geminiModel.trim() } : {}),
+              ...(formData.geminiApiKeyInput.trim() ? { gemini_api_key: formData.geminiApiKeyInput.trim() } : {}),
+            }),
+        ...(formData.whisperModel.trim() ? { whisper_model: formData.whisperModel.trim() } : {}),
+      }),
+    onSuccess: (updated, formData) => {
+      const prev = queryClient.getQueryData<SettingsOut>(queryKeys.settings);
+      const replacedKey = formData.provider === 'gemini' && Boolean(formData.geminiApiKeyInput.trim());
+      queryClient.setQueryData(queryKeys.settings, updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.health });
+      if (!mountedRef.current) return;
+      hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
+      reset(toFormValues(updated));
+      setSavedToast(true);
+
+      if (updated.llm_provider === 'ollama' && (!prev || prev.llm_provider !== 'ollama' || prev.ollama_base_url !== updated.ollama_base_url)) {
+        void loadModels(updated.ollama_base_url);
+      }
+      if (updated.llm_provider === 'gemini' && updated.gemini_api_key_set && (!prev || prev.llm_provider !== 'gemini' || replacedKey || geminiTest.items.length === 0)) {
+        void testGeminiConnection();
+      }
+      if (!updated.whisper_base_url) whisperTest.reset();
+      else if (prev?.whisper_base_url !== updated.whisper_base_url) testWhisperConnection(updated.whisper_base_url);
+
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => mountedRef.current && setSavedToast(false), 3000);
+    },
+    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.')); },
+  });
+
+  const saving = saveMutation.isPending || clearKeyMutation.isPending;
 
   const handleBackfillPrepBowls = async () => {
     if (backfillState?.running) return;
@@ -212,6 +291,11 @@ export function SettingsPage() {
         }
       }
 
+      if (updated > 0) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.recipeRoot });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chatRoot });
+      }
       if (mountedRef.current && backfillAbortRef.current === controller) {
         setBackfillState({
           running: false, total: recipes.length,
@@ -229,71 +313,16 @@ export function SettingsPage() {
     }
   };
 
-  const handleClearGeminiKey = async () => {
-    if (saving) return;
-    setSaving(true);
-    setSaveError(null);
-    geminiTest.abort();
-    try {
-      const updated = await api.updateSettings({ gemini_api_key: '' });
-      if (!mountedRef.current) return;
-      geminiTest.reset();
-      setSettings(updated);
-      setGeminiApiKeySet(Boolean(updated.gemini_api_key_set));
-      setGeminiApiKeyInput('');
-      window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
-    } catch (err) {
-      if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear Gemini API key.'));
-    } finally {
-      if (mountedRef.current) setSaving(false);
-    }
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const onSave = handleSubmit((formData) => {
     if (saving || settings === null) return;
-    if (provider === 'gemini' && !geminiApiKeySet && !geminiApiKeyInput.trim()) {
+    if (formData.provider === 'gemini' && !geminiApiKeySet && !formData.geminiApiKeyInput.trim()) {
       setSaveError('Enter a Google Gemini API key before activating Gemini.');
       return;
     }
-    setSaving(true);
     setSaveError(null);
     setSavedToast(false);
-    try {
-      const updated = await api.updateSettings({
-        llm_provider: provider,
-        whisper_base_url: whisperBaseUrl.trim(),
-        ...(provider === 'ollama'
-          ? { ...(baseUrl.trim() ? { ollama_base_url: baseUrl.trim() } : {}), ...(model.trim() ? { ollama_model: model.trim() } : {}) }
-          : { ...(geminiModel.trim() ? { gemini_model: geminiModel.trim() } : {}), ...(geminiApiKeyInput.trim() ? { gemini_api_key: geminiApiKeyInput.trim() } : {}) }),
-        ...(whisperModel.trim() ? { whisper_model: whisperModel.trim() } : {}),
-      });
-      if (!mountedRef.current) return;
-      const { llm_provider: prevProvider, ollama_base_url: prevUrl, whisper_base_url: prevWhisperUrl } = settings;
-      const replacedKey = provider === 'gemini' && Boolean(geminiApiKeyInput.trim());
-
-      applySettings(updated);
-      if (provider === 'gemini') setGeminiApiKeyInput('');
-      setSavedToast(true);
-      window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
-
-      if (updated.llm_provider === 'ollama' && (prevProvider !== 'ollama' || prevUrl !== updated.ollama_base_url)) {
-        void loadModels(updated.ollama_base_url);
-      }
-      if (updated.llm_provider === 'gemini' && updated.gemini_api_key_set && (prevProvider !== 'gemini' || replacedKey || geminiTest.items.length === 0)) {
-        void testGeminiConnection();
-      }
-      if (!updated.whisper_base_url) whisperTest.reset();
-      else if (prevWhisperUrl !== updated.whisper_base_url) testWhisperConnection(updated.whisper_base_url);
-
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => mountedRef.current && setSavedToast(false), 3000);
-    } catch (err) {
-      if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.'));
-    } finally {
-      if (mountedRef.current) setSaving(false);
-    }
-  };
+    saveMutation.mutate(formData);
+  });
 
   const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
 
@@ -311,6 +340,7 @@ export function SettingsPage() {
     copyTimerRef.current = window.setTimeout(() => mountedRef.current && setCopiedShortcut(false), 2500);
   };
 
+  const displayError = saveError ?? (settingsQuery.error ? errMsg(settingsQuery.error, 'Failed to load settings.') : null);
   const urlInputCls = `${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`;
 
   return (
@@ -323,7 +353,7 @@ export function SettingsPage() {
       </div>
 
       <Card padding="lg">
-        <form onSubmit={handleSave} className="space-y-5">
+        <form onSubmit={onSave} className="space-y-5">
           <div className="space-y-3 border-b border-[#E5DDD2] pb-4">
             <div className="flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-[#C8553D]" />
@@ -337,15 +367,15 @@ export function SettingsPage() {
                 <button
                   key={pId}
                   type="button"
-                  aria-pressed={provider === pId}
+                  aria-pressed={values.provider === pId}
                   disabled={saving || settings === null}
                   onClick={() => {
                     if (pId === 'ollama') geminiTest.abort(); else ollamaTest.abort();
                     setSaveError(null);
-                    setProvider(pId);
+                    setValue('provider', pId, { shouldDirty: true });
                   }}
                   className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                    provider === pId ? 'bg-[#1F1B18] text-white shadow-xs' : 'text-[#6B6056] hover:text-[#1F1B18]'
+                    values.provider === pId ? 'bg-[#1F1B18] text-white shadow-xs' : 'text-[#6B6056] hover:text-[#1F1B18]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -355,18 +385,18 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {saveError && <Alert tone="error" size="sm">{saveError}</Alert>}
+          {displayError && <Alert tone="error" size="sm">{displayError}</Alert>}
 
-          {provider === 'ollama' ? (
-            <div className="space-y-4">
+          {values.provider === 'ollama' ? (
+            <div key="ollama" className="space-y-4">
               <Field
                 label="Ollama Base URL"
                 htmlFor="ollama-base-url"
                 hint={<>On Unraid: use your server LAN IP (e.g. <code className="font-mono">http://192.168.1.x:11434</code>) or container name (<code className="font-mono">http://ollama:11434</code>).</>}
               >
                 <div className="flex flex-col gap-2 sm:flex-row">
-                  <input id="ollama-base-url" type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://192.168.1.50:11434" className={urlInputCls} required />
-                  <Button variant="secondary" size="sm" onClick={() => void loadModels(baseUrl.trim())} disabled={ollamaTest.testing || saving || !baseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${ollamaTest.testing ? 'animate-spin' : ''}`} />}>
+                  <input id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className={urlInputCls} required {...register('baseUrl')} />
+                  <Button variant="secondary" size="sm" onClick={() => void loadModels(values.baseUrl.trim())} disabled={ollamaTest.testing || saving || !values.baseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${ollamaTest.testing ? 'animate-spin' : ''}`} />}>
                     Test &amp; Refresh
                   </Button>
                 </div>
@@ -374,7 +404,8 @@ export function SettingsPage() {
               <StatusBanner status={ollamaTest.status} />
               <ModelPickerField
                 id="ollama-model" label="Active Ollama Model" selectAriaLabel="Select installed Ollama model"
-                value={model} onChange={setModel} placeholder="qwen4:32b" required
+                value={values.model} onSelectOption={(v) => setValue('model', v, { shouldDirty: true })} registration={register('model')}
+                placeholder="qwen4:32b" required
                 options={ollamaTest.items.map((m) => ({
                   value: m.name,
                   label: `${m.name}${m.parameter_size ? ` (${m.parameter_size})` : ''}${m.quantization_level ? ` · ${m.quantization_level}` : ''}`,
@@ -382,7 +413,7 @@ export function SettingsPage() {
               />
             </div>
           ) : (
-            <div className="space-y-4">
+            <div key="gemini" className="space-y-4">
               <div>
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="gemini-api-key" className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
@@ -391,7 +422,7 @@ export function SettingsPage() {
                   <div className="flex items-center gap-2">
                     <Badge tone={geminiApiKeySet ? 'emerald' : 'amber'}>{geminiApiKeySet ? 'API key saved' : 'No key saved'}</Badge>
                     {geminiApiKeySet && (
-                      <Button variant="textDanger" size="xs" onClick={() => void handleClearGeminiKey()} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
+                      <Button variant="textDanger" size="xs" onClick={() => !saving && clearKeyMutation.mutate()} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
                         Clear key
                       </Button>
                     )}
@@ -400,11 +431,10 @@ export function SettingsPage() {
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     id="gemini-api-key" type="password" autoComplete="new-password" required={!geminiApiKeySet}
-                    value={geminiApiKeyInput} onChange={(e) => setGeminiApiKeyInput(e.target.value)}
                     placeholder={geminiApiKeySet ? 'Saved (enter a new key only to replace it)' : 'AIza... (from Google AI Studio)'}
-                    className={urlInputCls}
+                    className={urlInputCls} {...register('geminiApiKeyInput')}
                   />
-                  <Button variant="secondary" size="sm" onClick={() => void testGeminiConnection(geminiApiKeyInput)} disabled={geminiTest.testing || saving || (!geminiApiKeyInput.trim() && !geminiApiKeySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${geminiTest.testing ? 'animate-spin' : ''}`} />}>
+                  <Button variant="secondary" size="sm" onClick={() => void testGeminiConnection(values.geminiApiKeyInput)} disabled={geminiTest.testing || saving || (!values.geminiApiKeyInput.trim() && !geminiApiKeySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${geminiTest.testing ? 'animate-spin' : ''}`} />}>
                     Test &amp; Load Models
                   </Button>
                 </div>
@@ -415,7 +445,8 @@ export function SettingsPage() {
               <StatusBanner status={geminiTest.status} />
               <ModelPickerField
                 id="gemini-model" label="Active Gemini Model" selectAriaLabel="Select available Gemini model"
-                value={geminiModel} onChange={setGeminiModel} placeholder="gemini-2.5-flash" required
+                value={values.geminiModel} onSelectOption={(v) => setValue('geminiModel', v, { shouldDirty: true })} registration={register('geminiModel')}
+                placeholder="gemini-2.5-flash" required
                 options={geminiTest.items.map((m) => ({
                   value: m.name,
                   label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
@@ -445,8 +476,8 @@ export function SettingsPage() {
               hint={<>Point to an OpenAI-compatible Whisper container (e.g. <code className="font-mono">speaches</code> or <code className="font-mono">faster-whisper-server</code>) to transcribe spoken Instagram Reels &amp; TikToks.</>}
             >
               <div className="flex flex-col gap-2 sm:flex-row">
-                <input id="whisper-base-url" type="url" value={whisperBaseUrl} onChange={(e) => setWhisperBaseUrl(e.target.value)} placeholder="http://192.168.1.50:8001 (leave blank to disable)" className={urlInputCls} />
-                <Button variant="secondary" size="sm" onClick={() => testWhisperConnection(whisperBaseUrl)} disabled={whisperTest.testing || !whisperBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${whisperTest.testing ? 'animate-spin' : ''}`} />}>
+                <input id="whisper-base-url" type="url" placeholder="http://192.168.1.50:8001 (leave blank to disable)" className={urlInputCls} {...register('whisperBaseUrl')} />
+                <Button variant="secondary" size="sm" onClick={() => testWhisperConnection(values.whisperBaseUrl)} disabled={whisperTest.testing || !values.whisperBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${whisperTest.testing ? 'animate-spin' : ''}`} />}>
                   Test Whisper
                 </Button>
               </div>
@@ -454,7 +485,8 @@ export function SettingsPage() {
             <StatusBanner status={whisperTest.status} />
             <ModelPickerField
               id="whisper-model" label="Whisper Model" selectAriaLabel="Select Whisper model"
-              value={whisperModel} onChange={setWhisperModel} placeholder="Systran/faster-whisper-small"
+              value={values.whisperModel} onSelectOption={(v) => setValue('whisperModel', v, { shouldDirty: true })} registration={register('whisperModel')}
+              placeholder="Systran/faster-whisper-small"
               options={whisperTest.items.map((m) => ({ value: m, label: m }))}
             />
           </div>

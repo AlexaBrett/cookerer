@@ -1,41 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed } from 'lucide-react';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryClient';
 import { Alert, Button } from '../components/ui';
-import type { RecipeListItemOut } from '../types/recipe';
-import { errMsg, isAbortError } from '../utils/recipeHelpers';
+import { errMsg } from '../utils/recipeHelpers';
 
 export function CookbookPage() {
-  const [recipes, setRecipes] = useState<RecipeListItemOut[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
-  const isFirstMount = useRef(true);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const delay = isFirstMount.current ? 0 : 150;
-    isFirstMount.current = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        setFetching(true);
-        const list = await api.listRecipes(query, '', controller.signal);
-        if (controller.signal.aborted) return;
-        setRecipes(list);
-        setError(null);
-      } catch (err) {
-        if (!isAbortError(err)) setError(errMsg(err, 'Failed to load recipes'));
-      } finally {
-        if (!controller.signal.aborted) { setInitialLoading(false); setFetching(false); }
-      }
-    }, delay);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    const timer = window.setTimeout(() => setDebouncedQuery(query), query ? 150 : 0);
+    return () => window.clearTimeout(timer);
   }, [query]);
 
-  const hasFilters = Boolean(query.trim());
+  const trimmedQuery = debouncedQuery.trim();
+  const { data: recipes = [], isPending, isFetching, error } = useQuery({
+    queryKey: queryKeys.recipes(trimmedQuery),
+    queryFn: ({ signal }) => api.listRecipes(trimmedQuery, '', signal),
+    placeholderData: keepPreviousData,
+  });
+
+  const errorText = error ? errMsg(error, 'Failed to load recipes') : null;
+  const hasFilters = Boolean(trimmedQuery);
 
   return (
     <div className="space-y-6">
@@ -58,13 +48,13 @@ export function CookbookPage() {
         />
       </div>
 
-      {error && <Alert tone="error">{error}</Alert>}
+      {errorText && <Alert tone="error">{errorText}</Alert>}
 
-      {initialLoading ? (
+      {isPending ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((n) => <div key={n} className="h-44 animate-pulse rounded-2xl border border-[#E5DDD2] bg-white/70 p-5" />)}
         </div>
-      ) : recipes.length === 0 && !error ? (
+      ) : recipes.length === 0 && !errorText ? (
         <div className="rounded-3xl border border-dashed border-[#D8CEC0] bg-white/60 px-6 py-16 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FDF1EE] text-[#C8553D]"><UtensilsCrossed className="h-6 w-6" /></div>
           <h2 className="font-display text-xl font-semibold text-[#1F1B18]">{hasFilters ? 'No matching recipes' : 'Your recipe lab is empty'}</h2>
@@ -80,7 +70,7 @@ export function CookbookPage() {
           )}
         </div>
       ) : (
-        <div className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${fetching ? 'opacity-60' : 'opacity-100'}`}>
+        <div className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${isFetching ? 'opacity-60' : 'opacity-100'}`}>
           {recipes.map((recipe) => {
             const totalTime = (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
             const showCover = Boolean(recipe.image_url && !failedImages[recipe.image_url]);

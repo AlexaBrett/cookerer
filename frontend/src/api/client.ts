@@ -106,7 +106,7 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
 
 export const api = {
   health: (signal?: AbortSignal) => get<HealthResponse>('/health', signal),
-  getSettings: () => get<SettingsOut>('/settings'),
+  getSettings: (signal?: AbortSignal) => get<SettingsOut>('/settings', signal),
   updateSettings: (payload: {
     llm_provider?: LLMProvider; ollama_base_url?: string; ollama_model?: string;
     gemini_api_key?: string; gemini_model?: string; whisper_base_url?: string; whisper_model?: string;

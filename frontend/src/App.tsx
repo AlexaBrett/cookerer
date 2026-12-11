@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
+import { queryClient, queryKeys } from './api/queryClient';
 import { Button, Card, MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
 import { ImportRecipePage } from './pages/ImportRecipePage';
@@ -11,8 +13,6 @@ import { SettingsPage } from './pages/SettingsPage';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
-
-export const HEALTH_REFRESH_EVENT = 'cookerer:health-refresh';
 
 function getLlmStatus(health: HealthResponse | null) {
   if (!health) return null;
@@ -39,30 +39,25 @@ function getLlmStatus(health: HealthResponse | null) {
 
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const qc = useQueryClient();
+  const prevPathRef = useRef(location.pathname);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [recipeActions, setRecipeActions] = useState<RecipeHeaderActions | null>(null);
-  const healthAbortRef = useRef<AbortController | null>(null);
 
-  const refreshHealth = useCallback(() => {
-    healthAbortRef.current?.abort();
-    const controller = new AbortController();
-    healthAbortRef.current = controller;
-    api.health(controller.signal)
-      .then((res) => !controller.signal.aborted && setHealth(res))
-      .catch(() => !controller.signal.aborted && setHealth(null));
-  }, []);
+  const healthQuery = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: ({ signal }) => api.health(signal),
+    staleTime: 0,
+    retry: false,
+  });
 
   useEffect(() => {
-    refreshHealth();
-    window.addEventListener(HEALTH_REFRESH_EVENT, refreshHealth);
-    return () => {
-      healthAbortRef.current?.abort();
-      window.removeEventListener(HEALTH_REFRESH_EVENT, refreshHealth);
-    };
-  }, [location.pathname, refreshHealth]);
+    if (prevPathRef.current === location.pathname) return;
+    prevPathRef.current = location.pathname;
+    void qc.invalidateQueries({ queryKey: queryKeys.health });
+  }, [location.pathname, qc]);
 
-  const llmStatus = getLlmStatus(health);
+  const llmStatus = getLlmStatus(healthQuery.isError ? null : healthQuery.data ?? null);
   const isImportPage = location.pathname === '/import';
   const isSettingsPage = location.pathname === '/settings';
 
@@ -132,17 +127,19 @@ function NotFoundPage() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Layout>
-        <Routes>
-          <Route path="/" element={<CookbookPage />} />
-          <Route path="/import" element={<ImportRecipePage />} />
-          <Route path="/recipes/:id" element={<RecipeDetailPage />} />
-          <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </Layout>
-    </BrowserRouter>
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <Layout>
+          <Routes>
+            <Route path="/" element={<CookbookPage />} />
+            <Route path="/import" element={<ImportRecipePage />} />
+            <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+            <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Layout>
+      </BrowserRouter>
+    </QueryClientProvider>
   );
 }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { Alert, Button, Card, Field, INPUT_BASE_CLS, INPUT_WHITE_CLS } from '../components/ui';
@@ -44,6 +46,7 @@ function isSocialVideoUrl(raw: string): boolean {
 
 export function ImportRecipePage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [searchParams, setSearchParams] = useSearchParams();
   const [mode, setMode] = useState<'paste' | 'url' | 'manual'>('paste');
@@ -54,7 +57,6 @@ export function ImportRecipePage() {
   const [pendingAutoUrl, setPendingAutoUrl] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -208,21 +210,25 @@ export function ImportRecipePage() {
     setMode(nextMode);
   };
 
-  const handleSave = async ({ data, label }: { data: RecipeData; label: string }) => {
-    setSaving(true);
-    try {
-      const created = await api.createRecipe({
+  const createMutation = useMutation({
+    mutationFn: ({ data, label }: { data: RecipeData; label: string }) =>
+      api.createRecipe({
         source_type: parsedDraft?.sourceType ?? 'manual',
         source_url: parsedDraft ? parsedDraft.sourceUrl : null,
         source_raw: parsedDraft ? parsedDraft.sourceRaw : '',
         image_filename: activeImportImage?.filename ?? null,
         label: label || 'Original',
         data,
-      });
-      navigate(`/recipes/${created.id}`);
-    } finally {
-      setSaving(false);
-    }
+      }),
+    onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
+      queryClient.setQueryData(queryKeys.recipe(created.id), created);
+      if (mountedRef.current) navigate(`/recipes/${created.id}`);
+    },
+  });
+
+  const handleSave = async (payload: { data: RecipeData; label: string }) => {
+    await createMutation.mutateAsync(payload);
   };
 
   return (
@@ -374,7 +380,7 @@ export function ImportRecipePage() {
             key={parsedDraft ? `draft-${parsedDraft.extractionMethod}-${parsedDraft.data.title}` : 'manual'}
             initialData={parsedDraft?.data ?? EMPTY_RECIPE}
             submitLabel="Save Recipe as v1"
-            submitting={saving}
+            submitting={createMutation.isPending}
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
             defaultSyncOtherMode={mode !== 'manual'}
             onSyncModes={async (draftData, sourceMode, signal) => (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data}

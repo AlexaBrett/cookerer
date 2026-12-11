@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useFieldArray, useForm, useWatch, type Control, type UseFormRegister } from 'react-hook-form';
 import { BookOpen, ListChecks, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { IngredientItem, ModeSyncStale, PrepBowlColor, PrepTaskItem, RecipeData, RecipeEditMode, StepItem } from '../types/recipe';
 import { BOWL_COLOR_ORDER, BOWL_THEMES, SUGGESTED_BOWL_NAMES, getBowlTheme, stripStepBowlRefs } from '../utils/prepBowls';
@@ -20,7 +21,20 @@ interface RecipeEditorProps {
   onCancel?: () => void;
 }
 
-type Keyed<T> = T & { _key: string };
+interface RecipeEditorFormValues {
+  title: string;
+  description: string;
+  servings: string;
+  prepTime: string;
+  cookTime: string;
+  tagsText: string;
+  label: string;
+  changeSummary: string;
+  ingredients: IngredientItem[];
+  prepTasks: PrepTaskItem[];
+  steps: StepItem[];
+  cookbookSteps: StepItem[];
+}
 
 const serializeIngredients = (list: IngredientItem[]) =>
   JSON.stringify(list.filter((i) => i.item.trim()).map((i) => [i.item.trim(), i.amount.trim(), i.unit.trim(), i.notes.trim(), i.group.trim()]));
@@ -31,6 +45,57 @@ const serializePrep = (list: PrepTaskItem[]) =>
 const serializeSteps = (list: StepItem[], stripBowls = false) =>
   JSON.stringify(list.map((s) => ({ text: stripBowls ? stripStepBowlRefs(s.text).trim() : s.text.trim(), timer: s.timer_minutes ?? null })).filter((s) => s.text));
 
+function buildCleanedParts(
+  values: RecipeEditorFormValues,
+  initialData: RecipeData,
+  hadInitialCookbookSteps: boolean,
+  initialSnaps: { ingredients: string; prep: string; steps: string; cookbook: string }
+) {
+  const { title = '', description = '', servings = '', prepTime = '', cookTime = '', tagsText = '', label = '', changeSummary = '' } = values;
+  const ingredients = values.ingredients ?? [];
+  const prepTasks = values.prepTasks ?? [];
+  const steps = values.steps ?? [];
+  const cookbookSteps = values.cookbookSteps ?? [];
+
+  const ingredientsChanged = serializeIngredients(ingredients) !== initialSnaps.ingredients;
+  const miseChanged = serializePrep(prepTasks) !== initialSnaps.prep || serializeSteps(steps) !== initialSnaps.steps;
+  const cookbookChanged = serializeSteps(cookbookSteps, true) !== initialSnaps.cookbook;
+
+  const cleanIngredients: IngredientItem[] = ingredients.filter((i) => i.item.trim());
+  const cleanPrep: PrepTaskItem[] = prepTasks.filter((p) => p.text.trim()).map((rest) => {
+    const cleanBowl = (rest.bowl ?? '').trim().replace(/\s+/g, ' ').slice(0, 60).trim();
+    return { ...rest, bowl: cleanBowl, bowl_color: cleanBowl ? (rest.bowl_color ?? '') : '' };
+  });
+  const cleanSteps: StepItem[] = steps.filter((s) => s.text.trim());
+  const cleanCookbookSteps: StepItem[] = hadInitialCookbookSteps || cookbookChanged
+    ? cookbookSteps.map((rest) => ({ ...rest, text: stripStepBowlRefs(rest.text).trim() })).filter((s) => s.text)
+    : [];
+  const effectiveSteps = cleanSteps.length > 0 ? cleanSteps : cleanCookbookSteps.map((s) => ({ ...s, id: '' }));
+  const parsedPrep = prepTime.trim() ? Math.max(0, parseInt(prepTime, 10) || 0) : null;
+  const parsedCook = cookTime.trim() ? Math.max(0, parseInt(cookTime, 10) || 0) : null;
+  const cleanTags = tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+
+  const metadataChanged =
+    title.trim() !== initialData.title.trim() || description.trim() !== initialData.description.trim() ||
+    servings.trim() !== initialData.servings.trim() || parsedPrep !== initialData.prep_time_minutes ||
+    parsedCook !== initialData.cook_time_minutes || JSON.stringify(cleanTags) !== JSON.stringify(initialData.tags);
+
+  const data: RecipeData = {
+    title: title.trim() || initialData.title || 'Untitled Recipe', description: description.trim(), servings: servings.trim(),
+    prep_time_minutes: parsedPrep, cook_time_minutes: parsedCook, tags: cleanTags,
+    ingredients: cleanIngredients, prep_tasks: cleanPrep, steps: effectiveSteps, cookbook_steps: cleanCookbookSteps,
+    mode_sync_stale: initialData.mode_sync_stale ?? '',
+  };
+  return {
+    ingredientsChanged, miseChanged, cookbookChanged,
+    cleanPrep, cleanSteps, cleanCookbookSteps, effectiveSteps,
+    snapshot: {
+      data, label: label.trim(), changeSummary: changeSummary.trim(),
+      isDirty: metadataChanged || ingredientsChanged || miseChanged || cookbookChanged,
+    },
+  };
+}
+
 const ING_COLS = [
   { field: 'amount', label: 'Amount', placeholder: 'Amt', cls: 'col-span-3 sm:col-span-2 bg-[#FAF7F2]' },
   { field: 'unit', label: 'Unit', placeholder: 'Unit', cls: 'col-span-3 sm:col-span-2 bg-[#FAF7F2]' },
@@ -40,38 +105,44 @@ const ING_COLS = [
 ] as const;
 
 function StepListEditor({
-  heading, itemLabelPrefix, placeholder, steps, onAdd, onUpdate, onRemove,
+  heading, itemLabelPrefix, placeholder, name, control, register,
 }: {
-  heading: string; itemLabelPrefix: string; placeholder: string; steps: Keyed<StepItem>[];
-  onAdd: () => void; onUpdate: (key: string, patch: Partial<StepItem>) => void; onRemove: (key: string) => void;
+  heading: string; itemLabelPrefix: string; placeholder: string;
+  name: 'steps' | 'cookbookSteps';
+  control: Control<RecipeEditorFormValues>;
+  register: UseFormRegister<RecipeEditorFormValues>;
 }) {
+  const { fields, append, remove } = useFieldArray({ control, name, keyName: '_key' });
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-lg font-semibold text-[#1F1B18]">{heading}</h3>
-        <Button variant="secondary" size="xs" onClick={onAdd} icon={<Plus className="h-3.5 w-3.5" />}>Add Step</Button>
+        <Button variant="secondary" size="xs" onClick={() => append({ id: '', text: '', timer_minutes: null })} icon={<Plus className="h-3.5 w-3.5" />}>
+          Add Step
+        </Button>
       </div>
       <div className="space-y-2">
-        {steps.map((step, idx) => (
-          <div key={step._key} className="flex items-start gap-2.5 rounded-xl border border-[#E5DDD2] bg-white p-3">
+        {fields.map((field, idx) => (
+          <div key={field._key} className="flex items-start gap-2.5 rounded-xl border border-[#E5DDD2] bg-white p-3">
             <span className="mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F2ECE3] font-mono text-xs font-semibold text-[#1F1B18]">{idx + 1}</span>
             <div className="flex-1 space-y-2">
               <textarea
-                rows={2} aria-label={`${itemLabelPrefix} ${idx + 1}`} value={step.text}
-                onChange={(e) => onUpdate(step._key, { text: e.target.value })} placeholder={placeholder}
+                rows={2} aria-label={`${itemLabelPrefix} ${idx + 1}`} placeholder={placeholder}
                 className="w-full rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none"
+                {...register(`${name}.${idx}.text`)}
               />
               <div className="flex items-center gap-2 text-xs text-[#6B6056]">
                 <span>Timer (optional min):</span>
                 <input
-                  type="number" min={0} aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} value={step.timer_minutes ?? ''}
-                  onChange={(e) => onUpdate(step._key, { timer_minutes: e.target.value ? Math.max(0, parseInt(e.target.value, 10) || 0) : null })}
-                  placeholder="—"
+                  type="number" min={0} aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
                   className="w-20 rounded-md border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-1 text-xs focus:border-[#C8553D] focus:outline-none"
+                  {...register(`${name}.${idx}.timer_minutes`, {
+                    setValueAs: (v) => (v === '' || v == null ? null : Math.max(0, parseInt(String(v), 10) || 0)),
+                  })}
                 />
               </div>
             </div>
-            <button type="button" onClick={() => onRemove(step._key)} className="mt-1 rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700" title="Remove step" aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}>
+            <button type="button" onClick={() => remove(idx)} className="mt-1 rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700" title="Remove step" aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}>
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
@@ -86,8 +157,6 @@ export function RecipeEditor({
   initialLabel = '', initialChangeSummary = '', defaultEditMode = 'mise_en_place',
   defaultSyncOtherMode, onSyncModes, onDraftChange, onSubmit, onCancel,
 }: RecipeEditorProps) {
-  const keySeq = useRef(0);
-  const nextKey = (prefix: string) => `${prefix}_${++keySeq.current}`;
   const bowlSuggestionsId = useId();
   const syncAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -104,34 +173,35 @@ export function RecipeEditor({
   const [editMode, setEditMode] = useState<RecipeEditMode>(!hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : defaultEditMode);
   const [syncOtherMode, setSyncOtherMode] = useState(Boolean(onSyncModes) && (defaultSyncOtherMode ?? true));
   const [syncingModes, setSyncingModes] = useState(false);
-
-  const [title, setTitle] = useState(initialData.title);
-  const [description, setDescription] = useState(initialData.description);
-  const [servings, setServings] = useState(initialData.servings);
-  const [prepTime, setPrepTime] = useState(initialData.prep_time_minutes != null ? String(initialData.prep_time_minutes) : '');
-  const [cookTime, setCookTime] = useState(initialData.cook_time_minutes != null ? String(initialData.cook_time_minutes) : '');
-  const [tagsText, setTagsText] = useState(initialData.tags.join(', '));
-  const [ingredients, setIngredients] = useState<Keyed<IngredientItem>[]>(() =>
-    initialData.ingredients.length > 0
-      ? initialData.ingredients.map((i, idx) => ({ ...i, _key: i.id || `ing_init_${idx}` }))
-      : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: 'ing_init_0' }]
-  );
-  const [prepTasks, setPrepTasks] = useState<Keyed<PrepTaskItem>[]>(() =>
-    initialData.prep_tasks.map((p, idx) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '', _key: p.id || `prep_init_${idx}` }))
-  );
-  const [steps, setSteps] = useState<Keyed<StepItem>[]>(() =>
-    initialData.steps.length > 0
-      ? initialData.steps.map((s, idx) => ({ ...s, _key: s.id || `step_init_${idx}` }))
-      : [{ id: '', text: '', timer_minutes: null, _key: 'step_init_0' }]
-  );
-  const [cookbookSteps, setCookbookSteps] = useState<Keyed<StepItem>[]>(() =>
-    initialData.cookbook_steps?.length
-      ? initialData.cookbook_steps.map((s, idx) => ({ ...s, _key: s.id || `cstep_init_${idx}` }))
-      : [{ id: '', text: '', timer_minutes: null, _key: 'cstep_init_0' }]
-  );
-  const [label, setLabel] = useState(initialLabel);
-  const [changeSummary, setChangeSummary] = useState(initialChangeSummary);
   const [error, setError] = useState<string | null>(null);
+
+  const defaultValues = useMemo<RecipeEditorFormValues>(() => ({
+    title: initialData.title,
+    description: initialData.description,
+    servings: initialData.servings,
+    prepTime: initialData.prep_time_minutes != null ? String(initialData.prep_time_minutes) : '',
+    cookTime: initialData.cook_time_minutes != null ? String(initialData.cook_time_minutes) : '',
+    tagsText: initialData.tags.join(', '),
+    label: initialLabel,
+    changeSummary: initialChangeSummary,
+    ingredients: initialData.ingredients.length > 0
+      ? initialData.ingredients.map((i) => ({ ...i }))
+      : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }],
+    prepTasks: initialData.prep_tasks.map((p) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '' })),
+    steps: initialData.steps.length > 0
+      ? initialData.steps.map((s) => ({ ...s }))
+      : [{ id: '', text: '', timer_minutes: null }],
+    cookbookSteps: initialData.cookbook_steps?.length
+      ? initialData.cookbook_steps.map((s) => ({ ...s }))
+      : [{ id: '', text: '', timer_minutes: null }],
+  }), [initialData, initialLabel, initialChangeSummary]);
+
+  const { control, register, handleSubmit, getValues, setValue } = useForm<RecipeEditorFormValues>({ defaultValues });
+  const ingredientsArray = useFieldArray({ control, name: 'ingredients', keyName: '_key' });
+  const prepArray = useFieldArray({ control, name: 'prepTasks', keyName: '_key' });
+  const watched = useWatch({ control, defaultValue: defaultValues }) as RecipeEditorFormValues;
+  const ingredients = watched.ingredients ?? [];
+  const prepTasks = watched.prepTasks ?? [];
 
   const initialSnaps = useMemo(() => ({
     ingredients: serializeIngredients(initialData.ingredients),
@@ -140,31 +210,25 @@ export function RecipeEditor({
     cookbook: serializeSteps(initialData.cookbook_steps ?? [], true),
   }), [initialData]);
 
-  const ingredientsChanged = useMemo(() => serializeIngredients(ingredients) !== initialSnaps.ingredients, [ingredients, initialSnaps.ingredients]);
-  const miseChanged = useMemo(() => serializePrep(prepTasks) !== initialSnaps.prep || serializeSteps(steps) !== initialSnaps.steps, [prepTasks, steps, initialSnaps.prep, initialSnaps.steps]);
-  const cookbookChanged = useMemo(() => serializeSteps(cookbookSteps, true) !== initialSnaps.cookbook, [cookbookSteps, initialSnaps.cookbook]);
+  const syncBowlOnNameChange = (idx: number, rawBowl: string) => {
+    const nextBowlName = rawBowl.trim().replace(/\s+/g, ' ');
+    if (!nextBowlName) { setValue(`prepTasks.${idx}.bowl_color`, ''); return; }
+    const key = nextBowlName.toLowerCase();
+    const match = getValues('prepTasks').find((o, i) => i !== idx && (o.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === key && o.bowl_color);
+    if (match?.bowl_color) setValue(`prepTasks.${idx}.bowl_color`, match.bowl_color);
+  };
 
-  const updatePrepTask = (key: string, patch: Partial<PrepTaskItem>) =>
-    setPrepTasks((prev) => {
-      const target = prev.find((p) => p._key === key);
-      const nextBowlName = (patch.bowl !== undefined ? patch.bowl : target?.bowl ?? '').trim().replace(/\s+/g, ' ');
-      const nextBowlKey = nextBowlName.toLowerCase();
-      return prev.map((p) => {
-        if (p._key === key) {
-          const merged = { ...p, ...patch };
-          if (!nextBowlName) merged.bowl_color = '';
-          else if (patch.bowl !== undefined) {
-            const match = prev.find((o) => o._key !== key && (o.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === nextBowlKey && o.bowl_color);
-            if (match?.bowl_color) merged.bowl_color = match.bowl_color;
-          }
-          return merged;
-        }
-        if (patch.bowl_color !== undefined && nextBowlName && (p.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === nextBowlKey) {
-          return { ...p, bowl_color: patch.bowl_color };
-        }
-        return p;
-      });
+  const syncBowlColor = (idx: number, nextColor: PrepBowlColor) => {
+    const all = getValues('prepTasks');
+    const bowlKey = (all[idx]?.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    setValue(`prepTasks.${idx}.bowl_color`, nextColor);
+    if (!bowlKey) return;
+    all.forEach((p, i) => {
+      if (i !== idx && (p.bowl ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === bowlKey) {
+        setValue(`prepTasks.${i}.bowl_color`, nextColor);
+      }
     });
+  };
 
   const bowlNameSuggestions = useMemo(() => {
     const seen = new Set<string>();
@@ -175,81 +239,56 @@ export function RecipeEditor({
     return list;
   }, [prepTasks]);
 
-  const editedBothModes = cookbookChanged && miseChanged;
+  const cleanedParts = useMemo(
+    () => buildCleanedParts(watched, initialData, hadInitialCookbookSteps, initialSnaps),
+    [watched, initialData, hadInitialCookbookSteps, initialSnaps]
+  );
+
+  const editedBothModes = cleanedParts.cookbookChanged && cleanedParts.miseChanged;
   const authoritativeMode: RecipeEditMode =
-    cookbookChanged && !miseChanged ? 'cookbook'
-      : miseChanged && !cookbookChanged ? 'mise_en_place'
+    cleanedParts.cookbookChanged && !cleanedParts.miseChanged ? 'cookbook'
+      : cleanedParts.miseChanged && !cleanedParts.cookbookChanged ? 'mise_en_place'
       : !hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : editMode;
-
-  const cleanedParts = useMemo(() => {
-    const cleanIngredients: IngredientItem[] = ingredients.filter((i) => i.item.trim()).map(({ _key: _k, ...rest }) => rest);
-    const cleanPrep: PrepTaskItem[] = prepTasks.filter((p) => p.text.trim()).map(({ _key: _k, ...rest }) => {
-      const cleanBowl = (rest.bowl ?? '').trim().replace(/\s+/g, ' ').slice(0, 60).trim();
-      return { ...rest, bowl: cleanBowl, bowl_color: cleanBowl ? (rest.bowl_color ?? '') : '' };
-    });
-    const cleanSteps: StepItem[] = steps.filter((s) => s.text.trim()).map(({ _key: _k, ...rest }) => rest);
-    const cleanCookbookSteps: StepItem[] = hadInitialCookbookSteps || cookbookChanged
-      ? cookbookSteps.map(({ _key: _k, ...rest }) => ({ ...rest, text: stripStepBowlRefs(rest.text).trim() })).filter((s) => s.text)
-      : [];
-    const effectiveSteps = cleanSteps.length > 0 ? cleanSteps : cleanCookbookSteps.map((s) => ({ ...s, id: '' }));
-    const parsedPrep = prepTime.trim() ? Math.max(0, parseInt(prepTime, 10) || 0) : null;
-    const parsedCook = cookTime.trim() ? Math.max(0, parseInt(cookTime, 10) || 0) : null;
-    const cleanTags = tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
-
-    const metadataChanged =
-      title.trim() !== initialData.title.trim() || description.trim() !== initialData.description.trim() ||
-      servings.trim() !== initialData.servings.trim() || parsedPrep !== initialData.prep_time_minutes ||
-      parsedCook !== initialData.cook_time_minutes || JSON.stringify(cleanTags) !== JSON.stringify(initialData.tags);
-
-    const data: RecipeData = {
-      title: title.trim() || initialData.title || 'Untitled Recipe', description: description.trim(), servings: servings.trim(),
-      prep_time_minutes: parsedPrep, cook_time_minutes: parsedCook, tags: cleanTags,
-      ingredients: cleanIngredients, prep_tasks: cleanPrep, steps: effectiveSteps, cookbook_steps: cleanCookbookSteps,
-      mode_sync_stale: initialData.mode_sync_stale ?? '',
-    };
-    return {
-      cleanPrep, cleanSteps, cleanCookbookSteps, effectiveSteps,
-      snapshot: {
-        data, label: label.trim(), changeSummary: changeSummary.trim(),
-        isDirty: metadataChanged || ingredientsChanged || miseChanged || cookbookChanged,
-      },
-    };
-  }, [title, description, servings, prepTime, cookTime, tagsText, ingredients, prepTasks, steps, cookbookSteps, label, changeSummary, hadInitialCookbookSteps, cookbookChanged, ingredientsChanged, miseChanged, initialData]);
 
   useEffect(() => { onDraftChangeRef.current?.(cleanedParts.snapshot); }, [cleanedParts.snapshot]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const onValidSubmit = handleSubmit(async (formValues) => {
     if (submitting || syncingModes) return;
     setError(null);
-    if (!title.trim()) { setError('Recipe title is required.'); return; }
+    if (!formValues.title.trim()) { setError('Recipe title is required.'); return; }
 
-    const { cleanPrep, cleanSteps, cleanCookbookSteps, effectiveSteps, snapshot } = cleanedParts;
+    const submitted = buildCleanedParts(formValues, initialData, hadInitialCookbookSteps, initialSnaps);
+    const { ingredientsChanged, miseChanged, cookbookChanged, cleanPrep, cleanSteps, cleanCookbookSteps, effectiveSteps, snapshot } = submitted;
+    const submitEditedBoth = cookbookChanged && miseChanged;
+    const submitAuthMode: RecipeEditMode =
+      cookbookChanged && !miseChanged ? 'cookbook'
+        : miseChanged && !cookbookChanged ? 'mise_en_place'
+        : !hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : editMode;
     const modeContentChanged = cookbookChanged || miseChanged;
     const bothViewsPresent = hadInitialCookbookSteps && hadInitialMiseSteps && cleanCookbookSteps.length > 0 && cleanSteps.length > 0;
     const shouldAutoSync =
-      Boolean(onSyncModes) && syncOtherMode && !editedBothModes &&
+      Boolean(onSyncModes) && syncOtherMode && !submitEditedBoth &&
       (modeContentChanged || ingredientsChanged || !bothViewsPresent) &&
-      (authoritativeMode === 'cookbook' ? cleanCookbookSteps.length > 0 : effectiveSteps.length > 0);
+      (submitAuthMode === 'cookbook' ? cleanCookbookSteps.length > 0 : effectiveSteps.length > 0);
 
     let modeSyncStale: ModeSyncStale = initialData.mode_sync_stale ?? '';
-    if (editedBothModes) modeSyncStale = '';
+    if (submitEditedBoth) modeSyncStale = '';
     else if (!shouldAutoSync && modeContentChanged) {
-      modeSyncStale = authoritativeMode === 'cookbook'
+      modeSyncStale = submitAuthMode === 'cookbook'
         ? (cleanSteps.length > 0 || cleanPrep.length > 0 ? 'mise_en_place' : '')
         : (cleanCookbookSteps.length > 0 ? 'cookbook' : '');
     } else if (!shouldAutoSync && ingredientsChanged && bothViewsPresent) {
-      modeSyncStale = authoritativeMode === 'cookbook' ? 'mise_en_place' : 'cookbook';
+      modeSyncStale = submitAuthMode === 'cookbook' ? 'mise_en_place' : 'cookbook';
     }
 
-    let finalData: RecipeData = { ...snapshot.data, title: title.trim(), mode_sync_stale: modeSyncStale };
+    let finalData: RecipeData = { ...snapshot.data, title: formValues.title.trim(), mode_sync_stale: modeSyncStale };
     if (shouldAutoSync && onSyncModes) {
       syncAbortRef.current?.abort();
       const controller = new AbortController();
       syncAbortRef.current = controller;
       setSyncingModes(true);
       try {
-        finalData = await onSyncModes(finalData, authoritativeMode, controller.signal);
+        finalData = await onSyncModes(finalData, submitAuthMode, controller.signal);
         if (controller.signal.aborted || !mountedRef.current) return;
       } catch (err) {
         if (isAbortError(err)) return;
@@ -267,58 +306,58 @@ export function RecipeEditor({
     } catch (err) {
       if (mountedRef.current) setError(errMsg(err, 'Failed to save recipe.'));
     }
-  };
+  });
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={onValidSubmit} className="space-y-6">
       {error && <Alert tone="error">{error}</Alert>}
 
       {showVersionFields && (
         <div className="grid gap-4 rounded-2xl border border-[#C8553D]/25 bg-[#FDF1EE]/60 p-4 sm:grid-cols-2">
           <Field label="Version Label (optional)" htmlFor="editor-version-label">
-            <input id="editor-version-label" type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. More garlic & chili oil" className={INPUT_WHITE_CLS} />
+            <input id="editor-version-label" type="text" placeholder="e.g. More garlic & chili oil" className={INPUT_WHITE_CLS} {...register('label')} />
           </Field>
           <Field label="What changed & why?" htmlFor="editor-change-summary">
-            <input id="editor-change-summary" type="text" value={changeSummary} onChange={(e) => setChangeSummary(e.target.value)} placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" className={INPUT_WHITE_CLS} />
+            <input id="editor-change-summary" type="text" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" className={INPUT_WHITE_CLS} {...register('changeSummary')} />
           </Field>
         </div>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Title" htmlFor="editor-title" className="sm:col-span-2">
-          <input id="editor-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Spicy Chili Garlic Noodles" className={`${INPUT_WHITE_BASE_CLS} px-3.5 py-2.5 text-base font-medium`} required />
+          <input id="editor-title" type="text" placeholder="Spicy Chili Garlic Noodles" className={`${INPUT_WHITE_BASE_CLS} px-3.5 py-2.5 text-base font-medium`} required {...register('title')} />
         </Field>
         <Field label="Short Description" htmlFor="editor-description" className="sm:col-span-2">
-          <textarea id="editor-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Quick weeknight noodles with aromatic chili oil..." className={INPUT_WHITE_CLS} />
+          <textarea id="editor-description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className={INPUT_WHITE_CLS} {...register('description')} />
         </Field>
         <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-          <Field label="Servings" htmlFor="editor-servings"><input id="editor-servings" type="text" value={servings} onChange={(e) => setServings(e.target.value)} placeholder="2-4" className={INPUT_WHITE_CLS} /></Field>
-          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} value={prepTime} onChange={(e) => setPrepTime(e.target.value)} placeholder="15" className={INPUT_WHITE_CLS} /></Field>
-          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} value={cookTime} onChange={(e) => setCookTime(e.target.value)} placeholder="20" className={INPUT_WHITE_CLS} /></Field>
+          <Field label="Servings" htmlFor="editor-servings"><input id="editor-servings" type="text" placeholder="2-4" className={INPUT_WHITE_CLS} {...register('servings')} /></Field>
+          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} placeholder="15" className={INPUT_WHITE_CLS} {...register('prepTime')} /></Field>
+          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} placeholder="20" className={INPUT_WHITE_CLS} {...register('cookTime')} /></Field>
         </div>
         <Field label="Tags (comma separated)" htmlFor="editor-tags" className="sm:col-span-2">
-          <input id="editor-tags" type="text" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="noodles, spicy, weeknight" className={INPUT_WHITE_CLS} />
+          <input id="editor-tags" type="text" placeholder="noodles, spicy, weeknight" className={INPUT_WHITE_CLS} {...register('tagsText')} />
         </Field>
       </div>
 
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg font-semibold text-[#1F1B18]">Ingredients</h3>
-          <Button variant="secondary" size="xs" onClick={() => setIngredients((prev) => [...prev, { id: '', item: '', amount: '', unit: '', notes: '', group: '', _key: nextKey('ing') }])} icon={<Plus className="h-3.5 w-3.5" />}>
+          <Button variant="secondary" size="xs" onClick={() => ingredientsArray.append({ id: '', item: '', amount: '', unit: '', notes: '', group: '' })} icon={<Plus className="h-3.5 w-3.5" />}>
             Add Ingredient
           </Button>
         </div>
         <div className="space-y-2">
-          {ingredients.map((ing) => (
-            <div key={ing._key} className="grid grid-cols-12 gap-2 rounded-xl border border-[#E5DDD2] bg-white p-2.5">
+          {ingredientsArray.fields.map((field, idx) => (
+            <div key={field._key} className="grid grid-cols-12 gap-2 rounded-xl border border-[#E5DDD2] bg-white p-2.5">
               {ING_COLS.map((col) => (
                 <input
-                  key={col.field} type="text" aria-label={col.label} value={ing[col.field]} placeholder={col.placeholder}
-                  onChange={(e) => setIngredients((prev) => prev.map((i) => (i._key === ing._key ? { ...i, [col.field]: e.target.value } : i)))}
+                  key={col.field} type="text" aria-label={col.label} placeholder={col.placeholder}
                   className={`${col.cls} rounded-lg border border-[#E5DDD2] px-2.5 py-1.5 text-sm focus:border-[#C8553D] focus:outline-none`}
+                  {...register(`ingredients.${idx}.${col.field}`)}
                 />
               ))}
-              <button type="button" onClick={() => setIngredients((prev) => prev.filter((i) => i._key !== ing._key))} className="col-span-2 flex items-center justify-center rounded-lg text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 sm:col-span-1" title="Remove ingredient" aria-label={`Remove ${ing.item || 'ingredient'}`}>
+              <button type="button" onClick={() => ingredientsArray.remove(idx)} className="col-span-2 flex items-center justify-center rounded-lg text-[#6B6056] hover:bg-rose-50 hover:text-rose-700 sm:col-span-1" title="Remove ingredient" aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}>
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
@@ -347,64 +386,71 @@ export function RecipeEditor({
         </div>
 
         {editMode === 'cookbook' ? (
-          <div className="space-y-2.5">
-            {!hadInitialCookbookSteps && hadInitialMiseSteps && !cookbookChanged && (
+          <div key="cookbook" className="space-y-2.5">
+            {!hadInitialCookbookSteps && hadInitialMiseSteps && !cleanedParts.cookbookChanged && (
               <Alert tone="sage" size="sm">
                 No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to generate them from your existing Prepare &amp; Bowls steps, or write your own below.
               </Alert>
             )}
             <StepListEditor
-              heading="Cookbook Method" itemLabelPrefix="Cookbook step"
+              key="cookbookSteps" heading="Cookbook Method" itemLabelPrefix="Cookbook step" name="cookbookSteps" control={control} register={register}
               placeholder="Write this step in natural cookbook prose (including marinating, chopping, or prep done while simmering)..."
-              steps={cookbookSteps}
-              onAdd={() => setCookbookSteps((prev) => [...prev, { id: '', text: '', timer_minutes: null, _key: nextKey('cstep') }])}
-              onUpdate={(k, patch) => setCookbookSteps((prev) => prev.map((s) => (s._key === k ? { ...s, ...patch } : s)))}
-              onRemove={(k) => setCookbookSteps((prev) => prev.filter((s) => s._key !== k))}
             />
           </div>
         ) : (
-          <div className="space-y-5">
+          <div key="mise" className="space-y-5">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-display text-lg font-semibold text-[#1F1B18]">Prepare First (Prep Bowls)</h3>
                   <p className="text-xs text-[#6B6056]">Chopping, measuring, marinating, and preheating steps to finish before cooking.</p>
                 </div>
-                <Button variant="softSage" size="xs" onClick={() => setPrepTasks((prev) => [...prev, { id: '', text: '', ingredient_ids: [], bowl: '', bowl_color: '', _key: nextKey('prep') }])} icon={<Plus className="h-3.5 w-3.5" />}>
+                <Button variant="softSage" size="xs" onClick={() => prepArray.append({ id: '', text: '', ingredient_ids: [], bowl: '', bowl_color: '' })} icon={<Plus className="h-3.5 w-3.5" />}>
                   Add Prep Task
                 </Button>
               </div>
               <datalist id={bowlSuggestionsId}>{bowlNameSuggestions.map((b) => <option key={b} value={b} />)}</datalist>
 
-              {prepTasks.length === 0 ? (
+              {prepArray.fields.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-[#E5DDD2] bg-white px-4 py-3 text-xs text-[#6B6056]">
                   No explicit prep tasks yet — you can add them here or generate color-coded prep bowls with AI inside the recipe.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {prepTasks.map((task, idx) => {
-                    const hasBowl = Boolean(task.bowl?.trim());
-                    const activeTheme = hasBowl && task.bowl_color ? getBowlTheme(task.bowl_color) : null;
+                  {prepArray.fields.map((field, idx) => {
+                    const task = prepTasks[idx];
+                    const hasBowl = Boolean(task?.bowl?.trim());
+                    const activeTheme = hasBowl && task?.bowl_color ? getBowlTheme(task.bowl_color) : null;
                     return (
-                      <div key={task._key} className={`space-y-2 rounded-xl border bg-white p-3 ${activeTheme ? activeTheme.cardBorder : 'border-[#E5DDD2]'}`}>
+                      <div key={field._key} className={`space-y-2 rounded-xl border bg-white p-3 ${activeTheme ? activeTheme.cardBorder : 'border-[#E5DDD2]'}`}>
                         <div className="flex items-center gap-2">
                           <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs ${activeTheme ? `${activeTheme.headerBg} ${activeTheme.headerText}` : 'bg-[#EFF5F2] text-[#3D6B56]'}`}>{idx + 1}</span>
-                          <input type="text" aria-label={`Prep task ${idx + 1}`} value={task.text} onChange={(e) => updatePrepTask(task._key, { text: e.target.value })} placeholder="e.g. Finely mince 4 cloves of garlic and measure spices" className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#3D6B56] focus:outline-none" />
-                          <button type="button" onClick={() => setPrepTasks((prev) => prev.filter((p) => p._key !== task._key))} className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700" title="Remove prep task" aria-label={`Remove prep task ${idx + 1}`}>
+                          <input
+                            type="text" aria-label={`Prep task ${idx + 1}`}
+                            placeholder="e.g. Finely mince 4 cloves of garlic and measure spices"
+                            className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] px-3 py-1.5 text-sm focus:border-[#3D6B56] focus:outline-none"
+                            {...register(`prepTasks.${idx}.text`)}
+                          />
+                          <button type="button" onClick={() => prepArray.remove(idx)} className="rounded-lg p-1.5 text-[#6B6056] hover:bg-rose-50 hover:text-rose-700" title="Remove prep task" aria-label={`Remove prep task ${idx + 1}`}>
                             <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 pl-8">
-                          <input type="text" list={bowlSuggestionsId} maxLength={60} aria-label={`Prep bowl for task ${idx + 1}`} value={task.bowl ?? ''} onChange={(e) => updatePrepTask(task._key, { bowl: e.target.value })} placeholder="Prep bowl (e.g. Onion & Carrot, Whole Spices...)" className="min-w-[160px] flex-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 text-xs focus:border-[#3D6B56] focus:bg-white focus:outline-none sm:max-w-xs" />
+                          <input
+                            type="text" list={bowlSuggestionsId} maxLength={60} aria-label={`Prep bowl for task ${idx + 1}`}
+                            placeholder="Prep bowl (e.g. Onion & Carrot, Whole Spices...)"
+                            className="min-w-[160px] flex-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2.5 py-1 text-xs focus:border-[#3D6B56] focus:bg-white focus:outline-none sm:max-w-xs"
+                            {...register(`prepTasks.${idx}.bowl`, { onChange: (e) => syncBowlOnNameChange(idx, e.target.value) })}
+                          />
                           <div role="group" aria-label={`Bowl color for prep task ${idx + 1}`} className="flex items-center gap-1">
                             {BOWL_COLOR_ORDER.map((colorId) => {
                               const swatchTheme = BOWL_THEMES[colorId];
-                              const selected = hasBowl && task.bowl_color === colorId;
+                              const selected = hasBowl && task?.bowl_color === colorId;
                               return (
                                 <button
                                   key={colorId} type="button" disabled={!hasBowl} aria-label={`${swatchTheme.label} bowl color`} aria-pressed={selected}
                                   title={hasBowl ? swatchTheme.label : 'Enter a bowl name to pick a color'}
-                                  onClick={() => updatePrepTask(task._key, { bowl_color: (selected ? '' : colorId) as PrepBowlColor })}
+                                  onClick={() => syncBowlColor(idx, (selected ? '' : colorId) as PrepBowlColor)}
                                   className={`flex h-5 w-5 items-center justify-center rounded-full transition ${selected ? 'ring-2 ring-[#1F1B18] ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
                                 >
                                   <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />
@@ -421,12 +467,8 @@ export function RecipeEditor({
             </div>
 
             <StepListEditor
-              heading="Method Steps" itemLabelPrefix="Step"
+              key="steps" heading="Method Steps" itemLabelPrefix="Step" name="steps" control={control} register={register}
               placeholder="Describe this cooking step (e.g. Add the whole spices (Bowl B) and sizzle 30 seconds)..."
-              steps={steps}
-              onAdd={() => setSteps((prev) => [...prev, { id: '', text: '', timer_minutes: null, _key: nextKey('step') }])}
-              onUpdate={(k, patch) => setSteps((prev) => prev.map((s) => (s._key === k ? { ...s, ...patch } : s)))}
-              onRemove={(k) => setSteps((prev) => prev.filter((s) => s._key !== k))}
             />
           </div>
         )}
