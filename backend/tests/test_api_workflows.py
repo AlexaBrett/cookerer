@@ -1030,3 +1030,46 @@ def test_draft_version_returns_descriptive_suggested_label_and_fallback(
     )
     assert r3.status_code == 200
     assert r3.json()["suggested_label"] == "Tweaked Garlic"
+
+    # 4) Unit edge cases: punctuation outside quotes, no-change diffs, clamping, dedupe, non-scalar coercion
+    from app.routers.versions import (
+        _DraftVersionEnvelope,
+        _clamp_label,
+        _derive_fallback_label,
+        _normalize_draft_label,
+    )
+    from app.schemas import IngredientDiff, IngredientItem, RecipeDiff
+
+    changed_diff = RecipeDiff(
+        has_changes=True,
+        ingredients=IngredientDiff(
+            added=[
+                IngredientItem(id="ing_a", amount="1", unit="tsp", item="salt"),
+                IngredientItem(id="ing_b", amount="1", unit="tsp", item="Salt"),
+            ]
+        ),
+    )
+    noop_diff = RecipeDiff(has_changes=False)
+
+    assert _normalize_draft_label('v2 — "Extra Garlicky Broth".', changed_diff) == "Extra Garlicky Broth"
+    assert _normalize_draft_label("v3", changed_diff) == "Added Salt"
+    assert _normalize_draft_label("v2 - AI-refined", changed_diff) == "Added Salt"
+    assert _normalize_draft_label("Sweeter Sauce", noop_diff) == ""
+    assert _derive_fallback_label(changed_diff) == "Added Salt"
+
+    # Clamping preserves exact word boundary and strips dangling "&"
+    assert _clamp_label("Added Extra Virgin Olive Oil & Freshly Crushed Black Peppercorns Here", 31) == "Added Extra Virgin Olive Oil"
+    assert len(_clamp_label("a " * 40, 60)) <= 60
+
+    env_bool = _DraftVersionEnvelope(
+        version_label=False,
+        change_summary="Tweaked.",
+        proposed_data=RecipeData.model_validate(v1_data),
+    )
+    assert env_bool.version_label == ""
+    env_list = _DraftVersionEnvelope(
+        version_label=["bad"],
+        change_summary="Tweaked.",
+        proposed_data=RecipeData.model_validate(v1_data),
+    )
+    assert env_list.version_label == ""

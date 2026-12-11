@@ -63,46 +63,62 @@ def _clamp_label(text: str, max_len: int = _MAX_DRAFT_LABEL_LEN) -> str:
     cleaned = re.sub(r"\s+", " ", text).strip()
     if len(cleaned) <= max_len:
         return cleaned
+    if cleaned[max_len] == " ":
+        cut = cleaned[:max_len].rstrip(" ,;:-—–&(")
+        return cut or cleaned[:max_len]
     cut = cleaned[:max_len].rstrip()
     if " " in cut:
-        cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+        cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–&(")
     return cut or cleaned[:max_len]
+
+
+def _dedupe_names(items: list[str], limit: int = 2) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        item = raw.strip()
+        key = item.lower()
+        if not item or key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+        if len(out) == limit:
+            break
+    return out
 
 
 def _derive_fallback_label(diff: RecipeDiff) -> str:
     if not diff.has_changes:
         return ""
 
-    # Prioritize ingredient changes (usually the clearest culinary signal)
-    mod_items = [m.after.item.strip() for m in diff.ingredients.modified if m.after.item.strip()]
-    add_items = [i.item.strip() for i in diff.ingredients.added if i.item.strip()]
-    rem_items = [i.item.strip() for i in diff.ingredients.removed if i.item.strip()]
-
-    if mod_items or add_items or rem_items:
-        if add_items and not mod_items and not rem_items:
-            names = " & ".join(add_items[:2])
-            return _clamp_label(f"Added {names.title()}")
-        if rem_items and not mod_items and not add_items:
-            names = " & ".join(rem_items[:2])
-            return _clamp_label(f"Without {names.title()}")
-        combined: list[str] = []
-        for item in mod_items + add_items + rem_items:
-            if item.lower() not in {c.lower() for c in combined}:
-                combined.append(item)
-            if len(combined) == 2:
-                break
-        if combined:
-            names = " & ".join(combined)
-            return _clamp_label(f"Tweaked {names.title()}")
-
-    # Next check metadata (servings, timings, title)
+    # Check servings scale-up/down first (scaling modifies both servings and ingredient amounts)
     meta_by_field = {m.field: m for m in diff.metadata}
     if "servings" in meta_by_field and meta_by_field["servings"].after:
         after_s = str(meta_by_field["servings"].after).strip()
         if after_s:
             if re.search(r"serv|portion|yield", after_s, re.IGNORECASE):
-                return _clamp_label(f"Scaled ({after_s})")
+                inner = _clamp_label(after_s, _MAX_DRAFT_LABEL_LEN - len("Scaled ()"))
+                return f"Scaled ({inner})" if inner else "Scaled Recipe"
             return _clamp_label(f"Scaled to {after_s} Servings")
+
+    # Next prioritize ingredient changes (usually the clearest culinary signal)
+    mod_items = _dedupe_names([m.after.item for m in diff.ingredients.modified])
+    add_items = _dedupe_names([i.item for i in diff.ingredients.added])
+    rem_items = _dedupe_names([i.item for i in diff.ingredients.removed])
+
+    if mod_items or add_items or rem_items:
+        if add_items and not mod_items and not rem_items:
+            names = " & ".join(add_items)
+            return _clamp_label(f"Added {names.title()}")
+        if rem_items and not mod_items and not add_items:
+            names = " & ".join(rem_items)
+            return _clamp_label(f"Without {names.title()}")
+        combined = _dedupe_names(mod_items + add_items + rem_items)
+        if combined:
+            names = " & ".join(combined)
+            return _clamp_label(f"Tweaked {names.title()}")
+
+    # Remaining metadata (timings, title)
     if "cook_time_minutes" in meta_by_field or "prep_time_minutes" in meta_by_field:
         return "Adjusted Timings"
     if "title" in meta_by_field:
@@ -134,11 +150,16 @@ def _derive_fallback_label(diff: RecipeDiff) -> str:
 
 
 def _normalize_draft_label(raw_label: str, diff: RecipeDiff) -> str:
+    if not diff.has_changes:
+        return ""
     cleaned = re.sub(r"\s+", " ", (raw_label or "")).strip()
-    cleaned = cleaned.strip("\"'`“”‘’").strip()
-    cleaned = _LEADING_VERSION_PREFIX_RE.sub("", cleaned).strip()
-    cleaned = cleaned.strip("\"'`“”‘’").strip()
-    cleaned = cleaned.rstrip(".!;:,")
+    while True:
+        prev = cleaned
+        cleaned = cleaned.strip("\"'`“”‘’").strip()
+        cleaned = _LEADING_VERSION_PREFIX_RE.sub("", cleaned).strip()
+        cleaned = cleaned.rstrip(".!;:,")
+        if cleaned == prev:
+            break
     cleaned = _clamp_label(cleaned)
     if cleaned and cleaned.lower() not in _GENERIC_DRAFT_LABELS and not re.fullmatch(
         r"v\d+", cleaned, re.IGNORECASE
@@ -155,7 +176,7 @@ class _DraftVersionEnvelope(BaseModel):
     @field_validator("version_label", mode="before")
     @classmethod
     def _coerce_label(cls, v):
-        if v is None:
+        if v is None or isinstance(v, (bool, list, dict)):
             return ""
         return v.strip() if isinstance(v, str) else str(v).strip()
 
