@@ -11,7 +11,7 @@ import app.db as db_module
 from app.config import get_effective_llm_config
 from app.db import get_db
 from app.models import ChatMessage, Recipe
-from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData
+from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, ensure_item_ids
 from app.services import llm_client
 from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
@@ -64,7 +64,8 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
         )
         if payload.draft_data is not None:
             base_data = RecipeData.model_validate(active_ver.data_json)
-            draft_diff = compute_recipe_diff(base_data, payload.draft_data)
+            clean_draft = ensure_item_ids(payload.draft_data)
+            draft_diff = compute_recipe_diff(base_data, clean_draft)
             if draft_diff.has_changes:
                 diff_txt = format_diff_for_llm(
                     draft_diff,
@@ -72,7 +73,7 @@ def _prepare_chat_turn(recipe_id: str, payload: ChatRequest):
                     to_label="Working Draft",
                 )
                 draft_md = format_recipe_markdown(
-                    payload.draft_data, active_ver.version_number, "Working Draft"
+                    clean_draft, active_ver.version_number, "Working Draft"
                 )
                 system_prompt += (
                     "\n\n## Unsaved Working Draft (User is updating this recipe right now)\n"

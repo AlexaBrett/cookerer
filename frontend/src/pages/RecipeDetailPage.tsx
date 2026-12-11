@@ -133,14 +133,8 @@ export function RecipeDetailPage() {
   activeRecipeIdRef.current = id;
   const viewedVersionIdRef = useRef(viewedVersionId);
   viewedVersionIdRef.current = viewedVersionId;
-  const initialNavStateRef = useRef<{ versionId?: string; showDiff?: boolean } | null>(null);
-  const navStateObj =
-    location.state && typeof location.state === 'object'
-      ? (location.state as { versionId?: string; showDiff?: boolean })
-      : null;
-  if (navStateObj?.versionId || navStateObj?.showDiff) {
-    initialNavStateRef.current = navStateObj;
-  }
+  const locationStateRef = useRef(location.state);
+  locationStateRef.current = location.state;
 
   const loadRecipe = useCallback(
     async (targetVersionId?: string) => {
@@ -325,8 +319,14 @@ export function RecipeDetailPage() {
     prepAbortRef.current?.abort();
     syncAbortRef.current?.abort();
     compareSeqRef.current += 1;
-    const incomingState = initialNavStateRef.current;
-    initialNavStateRef.current = null;
+    const rawState =
+      locationStateRef.current && typeof locationStateRef.current === 'object'
+        ? (locationStateRef.current as Record<string, unknown>)
+        : null;
+    const incomingVersionId =
+      typeof rawState?.versionId === 'string' && rawState.versionId ? rawState.versionId : undefined;
+    const incomingShowDiff = rawState?.showDiff === true;
+
     setDetail(null);
     setViewedVersionId(undefined);
     setError(null);
@@ -336,7 +336,7 @@ export function RecipeDetailPage() {
     setCompareOpen(false);
     setCompareResult(null);
     setCompareLoading(false);
-    setShowInlineDiff(Boolean(incomingState?.showDiff));
+    setShowInlineDiff(incomingShowDiff);
     setShowRawSource(false);
     setChatMessages([]);
     setContextSummary(null);
@@ -344,8 +344,8 @@ export function RecipeDetailPage() {
     setIsStreaming(false);
     setStreamingText('');
     setLoading(true);
-    loadRecipe(incomingState?.versionId);
-    loadChat(incomingState?.versionId);
+    loadRecipe(incomingVersionId);
+    loadChat(incomingVersionId);
 
     return () => {
       chatAbortRef.current?.abort();
@@ -353,6 +353,23 @@ export function RecipeDetailPage() {
       syncAbortRef.current?.abort();
     };
   }, [id, loadRecipe, loadChat]);
+
+  // Clear one-shot versionId/showDiff navigation state from history so refresh never re-loads a deleted version
+  useEffect(() => {
+    const rawState =
+      location.state && typeof location.state === 'object'
+        ? (location.state as Record<string, unknown>)
+        : null;
+    if (!rawState || (!('versionId' in rawState) && !('showDiff' in rawState))) {
+      return;
+    }
+    const { versionId: _v, showDiff: _d, ...rest } = rawState;
+    const nextState = Object.keys(rest).length > 0 ? rest : null;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: nextState,
+    });
+  }, [location.state, location.pathname, location.search, location.hash, navigate]);
 
   const openUpdatePage = useCallback(
     (draftSource?: 'chat' | 'notes') => {

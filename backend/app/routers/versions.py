@@ -357,7 +357,8 @@ async def draft_next_version(
 
     draft_snippet = ""
     if payload.draft_data is not None:
-        working_diff = compute_recipe_diff(base_data, payload.draft_data)
+        clean_draft = ensure_item_ids(payload.draft_data)
+        working_diff = compute_recipe_diff(base_data, clean_draft)
         if working_diff.has_changes:
             working_diff_txt = format_diff_for_llm(
                 working_diff,
@@ -365,7 +366,7 @@ async def draft_next_version(
                 to_label="Working Draft",
             )
             working_md = format_recipe_markdown(
-                payload.draft_data, base_ver_num, "Working Draft"
+                clean_draft, base_ver_num, "Working Draft"
             )
             draft_snippet = (
                 "\n\nCurrent unsaved Working Draft (PRESERVE these user edits unless the instruction asks to change them):\n"

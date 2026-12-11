@@ -63,7 +63,9 @@ export function RecipeUpdatePage() {
   const diffSeqRef = useRef(0);
 
   // Right Panel: AI Update Chat + Cook Notes
-  const [rightTab, setRightTab] = useState<'chat' | 'notes'>('chat');
+  const [rightTab, setRightTab] = useState<'chat' | 'notes'>(
+    initialDraftTrigger === 'notes' ? 'notes' : 'chat'
+  );
   const [aiInstruction, setAiInstruction] = useState('');
   const [draftingAi, setDraftingAi] = useState(false);
 
@@ -142,11 +144,13 @@ export function RecipeUpdatePage() {
     chatAbortRef.current?.abort();
     draftAbortRef.current?.abort();
     diffAbortRef.current?.abort();
+    diffSeqRef.current += 1;
     autoDraftFiredRef.current = false;
     setDetail(null);
     setDraftSeedData(null);
     setError(null);
     setDraftingAi(false);
+    setDiffLoading(false);
     setSavingVersion(false);
     setChatMessages([]);
     setContextSummary(null);
@@ -195,7 +199,7 @@ export function RecipeUpdatePage() {
       );
       if (controller.signal.aborted || seq !== diffSeqRef.current) return;
       setPreviewDiff(res.diff);
-      setPreviewSummary(snapshot?.changeSummary || draftSeedSummary);
+      setPreviewSummary(snapshot ? snapshot.changeSummary : draftSeedSummary);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (seq === diffSeqRef.current) {
@@ -210,8 +214,11 @@ export function RecipeUpdatePage() {
 
   const handleApplyAiUpdate = useCallback(
     async (opts: { source: 'instruction' | 'chat' | 'notes'; customInstruction?: string }) => {
-      if (!id || !activeVer) return;
+      if (!id || !activeVer || savingVersion) return;
       draftAbortRef.current?.abort();
+      diffAbortRef.current?.abort();
+      diffSeqRef.current += 1;
+      setDiffLoading(false);
       const controller = new AbortController();
       draftAbortRef.current = controller;
 
@@ -242,8 +249,12 @@ export function RecipeUpdatePage() {
         );
         if (controller.signal.aborted || activeRecipeIdRef.current !== targetRecipeId) return;
 
-        const nextLabel = snapshot?.label || draftSeedLabel || 'AI-refined';
-        const nextSummary = draft.change_summary || snapshot?.changeSummary || '';
+        const latestSnapshot = liveDraftRef.current;
+        const nextLabel =
+          latestSnapshot !== null
+            ? latestSnapshot.label || 'AI-refined'
+            : draftSeedLabel || 'AI-refined';
+        const nextSummary = draft.change_summary || latestSnapshot?.changeSummary || '';
 
         setDraftSeedData(draft.proposed_data);
         setDraftSeedLabel(nextLabel);
@@ -274,15 +285,17 @@ export function RecipeUpdatePage() {
         }
       }
     },
-    [id, activeVer, draftSeedData, draftSeedLabel, hasUnsavedChanges]
+    [id, activeVer, draftSeedData, draftSeedLabel, hasUnsavedChanges, savingVersion]
   );
 
-  // Auto-run AI draft once when arriving via ?draft=chat or ?draft=notes
+  // Auto-run AI draft once when arriving via ?draft=chat or ?draft=notes (only after target recipe/base loads)
   useEffect(() => {
     if (
       loading ||
       !detail ||
       !activeVer ||
+      detail.id !== id ||
+      (requestedBaseId && activeVer.id !== requestedBaseId) ||
       autoDraftFiredRef.current ||
       (initialDraftTrigger !== 'chat' && initialDraftTrigger !== 'notes')
     ) {
@@ -298,6 +311,8 @@ export function RecipeUpdatePage() {
     loading,
     detail,
     activeVer,
+    id,
+    requestedBaseId,
     initialDraftTrigger,
     searchParams,
     setSearchParams,
@@ -315,6 +330,11 @@ export function RecipeUpdatePage() {
   }) => {
     if (!id || !activeVer) return;
     const targetRecipeId = id;
+    draftAbortRef.current?.abort();
+    diffAbortRef.current?.abort();
+    diffSeqRef.current += 1;
+    setDraftingAi(false);
+    setDiffLoading(false);
     setSavingVersion(true);
     setError(null);
     try {
@@ -327,9 +347,8 @@ export function RecipeUpdatePage() {
       });
       if (activeRecipeIdRef.current !== targetRecipeId) return;
       chatAbortRef.current?.abort();
-      draftAbortRef.current?.abort();
-      diffAbortRef.current?.abort();
       navigate(`/recipes/${encodeURIComponent(targetRecipeId)}`, {
+        replace: true,
         state: { versionId: created.id, showDiff: true },
       });
     } finally {
@@ -359,7 +378,9 @@ export function RecipeUpdatePage() {
     if (!window.confirm(`Reset your working draft back to v${activeVer.version_number}?`)) return;
     draftAbortRef.current?.abort();
     diffAbortRef.current?.abort();
+    diffSeqRef.current += 1;
     setDraftingAi(false);
+    setDiffLoading(false);
     setDraftSeedData(activeVer.data);
     setDraftSeedLabel('');
     setDraftSeedSummary('');
@@ -499,9 +520,16 @@ export function RecipeUpdatePage() {
     return (
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-900">
         <p className="font-medium">{error || 'Recipe not found.'}</p>
-        <Link to="/" className="mt-3 inline-block text-sm underline">
-          Back to Cookbook
-        </Link>
+        <div className="mt-3 flex items-center gap-4 text-sm">
+          {id && (
+            <Link to={`/recipes/${encodeURIComponent(id)}`} className="underline">
+              Back to Recipe
+            </Link>
+          )}
+          <Link to="/" className="underline">
+            Back to Cookbook
+          </Link>
+        </div>
       </div>
     );
   }
@@ -585,13 +613,13 @@ export function RecipeUpdatePage() {
 
       {/* Two-Column Update Studio */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Live Diff Preview + Recipe Editor */}
-        <div className="space-y-5 lg:col-span-7">
+        {/* Left: Diff Preview + Recipe Editor */}
+        <div className="min-w-0 space-y-5 lg:col-span-7">
           {diffOpen && (
             <div className="space-y-3 rounded-2xl border border-[#C8553D]/30 bg-white p-5 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DDD2] pb-2.5">
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
-                  Live Diff Preview vs v{activeVer.version_number}
+                  Diff Preview vs v{activeVer.version_number}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -628,17 +656,19 @@ export function RecipeUpdatePage() {
             </div>
           )}
 
-          <div className="rounded-2xl border border-[#E5DDD2] bg-white p-6 shadow-2xs">
+          <div className="rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs sm:p-6">
             <RecipeEditor
               key={`update-editor-${activeVer.id}-${editorSession}`}
               initialData={draftSeedData}
               submitLabel={`Save as v${nextVersionNumber}`}
-              submitting={savingVersion}
+              submitting={savingVersion || draftingAi}
               showVersionFields
               initialLabel={draftSeedLabel}
               initialChangeSummary={draftSeedSummary}
               defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
               onSyncModes={async (draftData, sourceMode, signal) => {
+                draftAbortRef.current?.abort();
+                setDraftingAi(false);
                 const res = await api.syncModes(
                   { data: draftData, source_mode: sourceMode },
                   signal
@@ -656,8 +686,8 @@ export function RecipeUpdatePage() {
         </div>
 
         {/* Right: Sticky AI Update Assistant + Cook Notes */}
-        <aside className="lg:col-span-5">
-          <div className="sticky top-20 flex flex-col rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs lg:max-h-[calc(100vh-6rem)]">
+        <aside className="min-w-0 lg:col-span-5">
+          <div className="sticky top-20 flex flex-col rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-2xs lg:h-[calc(100vh-6rem)]">
             <div className="mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
               <button
                 type="button"
@@ -713,7 +743,7 @@ export function RecipeUpdatePage() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (draftingAi || isStreaming) return;
+                    if (draftingAi || isStreaming || savingVersion) return;
                     handleApplyAiUpdate({
                       source: aiInstruction.trim() ? 'instruction' : 'chat',
                       customInstruction: aiInstruction,
@@ -726,7 +756,7 @@ export function RecipeUpdatePage() {
                     aria-label="Instruction to update recipe draft with AI"
                     value={aiInstruction}
                     onChange={(e) => setAiInstruction(e.target.value)}
-                    disabled={draftingAi || isStreaming}
+                    disabled={draftingAi || isStreaming || savingVersion}
                     placeholder='e.g. "Make it spicier" or leave blank to apply chat'
                     className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] bg-white px-2.5 py-1.5 text-xs focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
                   />
@@ -745,7 +775,7 @@ export function RecipeUpdatePage() {
                   ) : (
                     <button
                       type="submit"
-                      disabled={isStreaming}
+                      disabled={isStreaming || savingVersion}
                       className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#C8553D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#A9422D] disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
@@ -756,8 +786,8 @@ export function RecipeUpdatePage() {
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {rightTab === 'chat' ? (
+            {rightTab === 'chat' ? (
+              <div className="flex h-[500px] min-h-0 flex-1 flex-col overflow-hidden lg:h-full">
                 <ChatPanel
                   messages={chatMessages}
                   contextSummary={contextSummary}
@@ -768,9 +798,12 @@ export function RecipeUpdatePage() {
                   onClear={handleClearChat}
                   onDraftFromChat={() => handleApplyAiUpdate({ source: 'chat' })}
                   draftButtonLabel="Apply chat to draft"
-                  drafting={draftingAi}
+                  drafting={draftingAi || savingVersion}
+                  fillHeight
                 />
-              ) : (
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto">
                 <NotesPanel
                   notes={detail.notes}
                   activeVersionId={activeVer.id}
@@ -779,10 +812,10 @@ export function RecipeUpdatePage() {
                   onAddNote={handleAddNote}
                   onDeleteNote={handleDeleteNote}
                   onDraftFromNotes={() => handleApplyAiUpdate({ source: 'notes' })}
-                  drafting={draftingAi}
+                  drafting={draftingAi || savingVersion || isStreaming}
                 />
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </aside>
       </div>
