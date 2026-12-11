@@ -22,19 +22,13 @@ router = APIRouter(tags=["settings"])
 
 
 def _read_effective_llm_config() -> LLMConfig:
-    db = db_module.SessionLocal()
-    try:
+    with db_module.db_session() as db:
         return get_effective_llm_config(db)
-    finally:
-        db.close()
 
 
 def _read_effective_whisper_config() -> tuple[str, str]:
-    db = db_module.SessionLocal()
-    try:
+    with db_module.db_session() as db:
         return get_effective_whisper_config(db)
-    finally:
-        db.close()
 
 
 @router.get("/health/live")

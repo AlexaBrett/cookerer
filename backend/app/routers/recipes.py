@@ -28,10 +28,38 @@ from app.services.diff_engine import compute_recipe_diff
 router = APIRouter(prefix="/recipes", tags=["recipes"])
 
 
+def load_recipe_and_version(
+    db: Session,
+    recipe_id: str,
+    version_id: str | None = None,
+    *,
+    include_notes: bool = False,
+    empty_status: int = 400,
+    missing_version_detail: str = "Recipe version not found.",
+) -> tuple[Recipe, list[RecipeVersion], RecipeVersion]:
+    """Load a recipe, its sorted versions, and the requested (or active/latest) version."""
+    opts = [selectinload(Recipe.versions)]
+    if include_notes:
+        opts.append(selectinload(Recipe.notes))
+    recipe = db.query(Recipe).options(*opts).filter(Recipe.id == recipe_id).first()
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
+    versions = sorted(recipe.versions, key=lambda v: v.version_number)
+    if not versions:
+        raise HTTPException(status_code=empty_status, detail="Recipe has no versions.")
+
+    by_id = {v.id: v for v in versions}
+    if version_id is not None:
+        selected = by_id.get(version_id)
+        if not selected:
+            raise HTTPException(status_code=404, detail=missing_version_detail)
+    else:
+        selected = by_id.get(recipe.current_version_id or "") or versions[-1]
+    return recipe, versions, selected
+
+
 def build_version_summary(ver: RecipeVersion, notes_count: int = 0) -> VersionSummaryOut:
-    diff_stats: dict[str, int] = {}
-    if ver.diff_from_parent_json:
-        diff_stats = ver.diff_from_parent_json.get("stats") or {}
+    diff_stats = (ver.diff_from_parent_json or {}).get("stats") or {}
     return VersionSummaryOut(
         id=ver.id,
         recipe_id=ver.recipe_id,
@@ -46,11 +74,6 @@ def build_version_summary(ver: RecipeVersion, notes_count: int = 0) -> VersionSu
 
 
 def build_version_detail(ver: RecipeVersion) -> VersionDetailOut:
-    diff_obj = (
-        RecipeDiff.model_validate(ver.diff_from_parent_json)
-        if ver.diff_from_parent_json
-        else None
-    )
     return VersionDetailOut(
         id=ver.id,
         recipe_id=ver.recipe_id,
@@ -58,7 +81,7 @@ def build_version_detail(ver: RecipeVersion) -> VersionDetailOut:
         label=ver.label,
         parent_version_id=ver.parent_version_id,
         data=RecipeData.model_validate(ver.data_json),
-        diff_from_parent=diff_obj,
+        diff_from_parent=RecipeDiff.model_validate(ver.diff_from_parent_json) if ver.diff_from_parent_json else None,
         change_summary=ver.change_summary,
         created_at=ver.created_at,
     )
@@ -80,37 +103,14 @@ def build_note_out(note: Note, version_number_map: dict[str, int]) -> NoteOut:
 
 
 def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = None) -> RecipeDetailOut:
-    recipe = (
-        db.query(Recipe)
-        .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
-        .filter(Recipe.id == recipe_id)
-        .first()
+    recipe, versions, active_ver = load_recipe_and_version(
+        db, recipe_id, version_id, include_notes=True, empty_status=500
     )
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
-    if not recipe.versions:
-        raise HTTPException(status_code=500, detail="Recipe has no versions.")
-
-    versions = sorted(recipe.versions, key=lambda v: v.version_number)
     version_by_id = {v.id: v for v in versions}
     version_num_map = {v.id: v.version_number for v in versions}
-
     notes_count_by_ver: dict[str, int] = {}
     for n in recipe.notes:
         notes_count_by_ver[n.version_id] = notes_count_by_ver.get(n.version_id, 0) + 1
-
-    if version_id is not None:
-        active_ver = version_by_id.get(version_id)
-        if not active_ver:
-            raise HTTPException(status_code=404, detail="Recipe version not found.")
-    else:
-        active_ver = version_by_id.get(recipe.current_version_id or "") or versions[-1]
-
-    effective_current_id = (
-        recipe.current_version_id
-        if recipe.current_version_id in version_by_id
-        else versions[-1].id
-    )
 
     return RecipeDetailOut(
         id=recipe.id,
@@ -120,7 +120,7 @@ def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = Non
         source_type=recipe.source_type,
         source_raw=recipe.source_raw,
         image_url=image_store.image_url_for(recipe.image_path),
-        current_version_id=effective_current_id,
+        current_version_id=recipe.current_version_id if recipe.current_version_id in version_by_id else versions[-1].id,
         active_version=build_version_detail(active_ver),
         versions=[build_version_summary(v, notes_count_by_ver.get(v.id, 0)) for v in versions],
         notes=[build_note_out(n, version_num_map) for n in recipe.notes],
@@ -137,37 +137,25 @@ def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
         .order_by(Recipe.updated_at.desc())
         .all()
     )
-
-    q_norm = q.strip().lower()
-    tag_norm = tag.strip().lower()
+    q_norm, tag_norm = q.strip().lower(), tag.strip().lower()
     results: list[RecipeListItemOut] = []
 
     for recipe in recipes:
         versions = sorted(recipe.versions, key=lambda v: v.version_number)
         if not versions:
             continue
-        ver_map = {v.id: v for v in versions}
-        active = ver_map.get(recipe.current_version_id or "") or versions[-1]
+        active = next((v for v in versions if v.id == recipe.current_version_id), versions[-1])
         data = RecipeData.model_validate(active.data_json)
-
         if tag_norm and tag_norm not in data.tags:
             continue
-
         if q_norm:
             haystack = " ".join(
-                [
-                    recipe.title,
-                    recipe.description,
-                    " ".join(data.tags),
-                    " ".join(i.item for i in data.ingredients),
-                ]
+                [recipe.title, recipe.description, " ".join(data.tags), " ".join(i.item for i in data.ingredients)]
             ).lower()
             if q_norm not in haystack:
                 continue
 
-        rated_notes = [n for n in recipe.notes if n.rating is not None]
-        latest_rating = rated_notes[0].rating if rated_notes else None
-
+        latest_rating = next((n.rating for n in recipe.notes if n.rating is not None), None)
         results.append(
             RecipeListItemOut(
                 id=recipe.id,
@@ -187,32 +175,30 @@ def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
                 updated_at=recipe.updated_at,
             )
         )
-
     return results
 
 
 def _cleanup_unused_image(db: Session, filename: str | None) -> None:
-    if not filename or not image_store.is_safe_image_filename(filename):
-        return
-    still_used = db.query(Recipe.id).filter(Recipe.image_path == filename).first() is not None
-    if not still_used:
-        image_store.delete_image_file(filename)
+    if filename and image_store.is_safe_image_filename(filename):
+        if db.query(Recipe.id).filter(Recipe.image_path == filename).first() is None:
+            image_store.delete_image_file(filename)
 
 
 @router.post("", response_model=RecipeDetailOut, status_code=201)
 def create_recipe(payload: RecipeCreate, db: Session = Depends(get_db)):
     normalized = ensure_item_ids(payload.data)
-    stored_image_path: str | None = None
-    if payload.image_filename and image_store.resolve_image_file(payload.image_filename) is not None:
-        stored_image_path = payload.image_filename
-
+    stored_image = (
+        payload.image_filename
+        if payload.image_filename and image_store.resolve_image_file(payload.image_filename) is not None
+        else None
+    )
     recipe = Recipe(
         title=normalized.title,
         description=normalized.description,
         source_url=payload.source_url,
         source_type=payload.source_type,
         source_raw=payload.source_raw,
-        image_path=stored_image_path,
+        image_path=stored_image,
     )
     db.add(recipe)
     db.flush()
@@ -232,7 +218,6 @@ def create_recipe(payload: RecipeCreate, db: Session = Depends(get_db)):
     recipe.current_version_id = v1.id
     recipe.updated_at = utcnow()
     db.commit()
-
     return load_recipe_detail(db, recipe.id)
 
 
@@ -269,23 +254,18 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
             if active_ver.parent_version_id:
                 parent_ver = db.get(RecipeVersion, active_ver.parent_version_id)
                 if parent_ver and parent_ver.recipe_id == recipe.id:
-                    parent_data = RecipeData.model_validate(parent_ver.data_json)
                     active_ver.diff_from_parent_json = compute_recipe_diff(
-                        parent_data, updated_data
+                        RecipeData.model_validate(parent_ver.data_json), updated_data
                     ).model_dump()
 
-            child_versions = (
+            children = (
                 db.query(RecipeVersion)
-                .filter(
-                    RecipeVersion.recipe_id == recipe.id,
-                    RecipeVersion.parent_version_id == active_ver.id,
-                )
+                .filter(RecipeVersion.recipe_id == recipe.id, RecipeVersion.parent_version_id == active_ver.id)
                 .all()
             )
-            for child in child_versions:
-                child_data = RecipeData.model_validate(child.data_json)
+            for child in children:
                 child.diff_from_parent_json = compute_recipe_diff(
-                    updated_data, child_data
+                    updated_data, RecipeData.model_validate(child.data_json)
                 ).model_dump()
 
     recipe.updated_at = utcnow()
@@ -298,46 +278,41 @@ def delete_recipe(recipe_id: str, db: Session = Depends(get_db)):
     recipe = db.get(Recipe, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail="Recipe not found.")
-    old_image_path = recipe.image_path
+    old_image = recipe.image_path
     db.delete(recipe)
     db.commit()
-    _cleanup_unused_image(db, old_image_path)
+    _cleanup_unused_image(db, old_image)
 
 
 def _read_recipe_source_url(recipe_id: str) -> str | None:
-    db = db_module.SessionLocal()
-    try:
+    with db_module.db_session() as db:
         recipe = db.get(Recipe, recipe_id)
         if not recipe:
             raise HTTPException(status_code=404, detail="Recipe not found.")
         return recipe.source_url
-    finally:
-        db.close()
 
 
 def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut:
-    db = db_module.SessionLocal()
     committed = False
-    try:
-        recipe = db.get(Recipe, recipe_id)
-        if not recipe:
-            image_store.delete_image_file(new_filename)
-            raise HTTPException(status_code=404, detail="Recipe not found.")
-        old_image_path = recipe.image_path
-        recipe.image_path = new_filename
-        recipe.updated_at = utcnow()
-        db.commit()
-        committed = True
-        if old_image_path and old_image_path != new_filename:
-            _cleanup_unused_image(db, old_image_path)
-        return load_recipe_detail(db, recipe.id)
-    except BaseException:
-        if not committed:
-            db.rollback()
-            image_store.delete_image_file(new_filename)
-        raise
-    finally:
-        db.close()
+    with db_module.db_session() as db:
+        try:
+            recipe = db.get(Recipe, recipe_id)
+            if not recipe:
+                image_store.delete_image_file(new_filename)
+                raise HTTPException(status_code=404, detail="Recipe not found.")
+            old_image = recipe.image_path
+            recipe.image_path = new_filename
+            recipe.updated_at = utcnow()
+            db.commit()
+            committed = True
+            if old_image and old_image != new_filename:
+                _cleanup_unused_image(db, old_image)
+            return load_recipe_detail(db, recipe.id)
+        except BaseException:
+            if not committed:
+                db.rollback()
+                image_store.delete_image_file(new_filename)
+            raise
 
 
 @router.post("/{recipe_id}/thumbnail/fetch", response_model=RecipeDetailOut)
@@ -346,7 +321,6 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
     target_url = (payload.source_url or existing_source_url or "").strip()
     if not target_url:
         raise HTTPException(status_code=400, detail="This recipe has no source URL to fetch a photo from.")
-
     try:
         filename = await image_store.fetch_and_store_thumbnail_from_url(
             target_url, cookies_path=settings.ytdlp_cookies_path
@@ -355,15 +329,12 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
     return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
 
 
 @router.post("/{recipe_id}/thumbnail/upload", response_model=RecipeDetailOut)
 async def upload_recipe_thumbnail(recipe_id: str, request: Request):
-    # Verify recipe exists before buffering/storing the image
     await asyncio.to_thread(_read_recipe_source_url, recipe_id)
-
     try:
         raw_bytes = await image_store.read_limited_upload_bytes(request)
         filename = await image_store.store_image_bytes(raw_bytes)
@@ -371,7 +342,6 @@ async def upload_recipe_thumbnail(recipe_id: str, request: Request):
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
     return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
 
 
@@ -380,9 +350,9 @@ def delete_recipe_thumbnail(recipe_id: str, db: Session = Depends(get_db)):
     recipe = db.get(Recipe, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail="Recipe not found.")
-    old_image_path = recipe.image_path
+    old_image = recipe.image_path
     recipe.image_path = None
     recipe.updated_at = utcnow()
     db.commit()
-    _cleanup_unused_image(db, old_image_path)
+    _cleanup_unused_image(db, old_image)
     return load_recipe_detail(db, recipe.id)
