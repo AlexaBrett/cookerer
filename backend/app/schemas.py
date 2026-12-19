@@ -89,6 +89,7 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
     **{k: "during_step" for k in ("during_step", "during", "inline", "while_cooking", "in_step")},
 }
 _STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
+_ING_NUM_REF_RE = re.compile(r"^(?:ingredient[\s-]+(?:#\s*)?|#\s*)?(\d+)\.?$", re.IGNORECASE)
 _STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
 _MUST_BE_UPFRONT_RE = re.compile(
     r"\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|"
@@ -164,7 +165,10 @@ def _coerce_estimated_minutes(v: Any) -> int | None:
 class PrepTaskItem(BaseModel):
     id: TrimmedStr = ""
     text: TrimmedStr = Field(..., min_length=1, description="Concise prep action/item for this bowl.")
-    ingredient_ids: list[str] = Field(default_factory=list)
+    ingredient_ids: list[str] = Field(
+        default_factory=list,
+        description="Ingredient IDs (`ing_*`) or 1-based ingredient numbers (`'1'`, `'2'`) used by this prep task.",
+    )
     bowl: str = Field(default="", max_length=60, description="Name of ONE physical bowl/container entering the pan together.")
     bowl_color: PrepBowlColor = Field(default="", description="Color token: terracotta, amber, sage, teal, sky, indigo, plum, or rose.")
     estimated_minutes: int | None = Field(default=None, ge=1, le=1440, description="Integer minutes for this single prep task.")
@@ -267,8 +271,9 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     cloned = data.model_copy(deep=True)
 
     used_ing: set[str] = set()
-    for ing in cloned.ingredients:
-        _assign_unique_id(ing, used_ing, "ing")
+    ing_by_num: dict[int, str] = {}
+    for idx0, ing in enumerate(cloned.ingredients):
+        ing_by_num[idx0 + 1] = _assign_unique_id(ing, used_ing, "ing")
 
     used_step: set[str] = set()
     step_by_id: dict[str, StepItem] = {}
@@ -291,7 +296,14 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     used_minutes_by_step: dict[str, int] = {}
     for prep in cloned.prep_tasks:
         _assign_unique_id(prep, used_prep, "prep")
-        prep.ingredient_ids = list(dict.fromkeys(r for r in prep.ingredient_ids if r in used_ing))
+        resolved_ing_ids: list[str] = []
+        for raw_ref in prep.ingredient_ids:
+            ref = raw_ref.strip()
+            if ref in used_ing:
+                resolved_ing_ids.append(ref)
+            elif (m := _ING_NUM_REF_RE.fullmatch(ref)) and (mapped := ing_by_num.get(int(m.group(1)))):
+                resolved_ing_ids.append(mapped)
+        prep.ingredient_ids = list(dict.fromkeys(resolved_ing_ids))
         if not prep.bowl:
             prep.bowl_color = ""
         elif prep.bowl_color:

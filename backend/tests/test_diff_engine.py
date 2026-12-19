@@ -301,6 +301,32 @@ def test_ensure_item_ids_preserves_existing_deduplicates_and_prunes_refs():
     assert out.steps[0].id.startswith("step_")
 
 
+def test_ensure_item_ids_resolves_one_based_ingredient_refs_without_remapping_deleted_ids():
+    data = RecipeData(
+        title="Squid Risotto",
+        ingredients=[
+            IngredientItem(id="", item="small onion"),
+            IngredientItem(id="", item="garlic"),
+            IngredientItem(id="ing_3", item="risotto rice"),
+            IngredientItem(id="1", item="explicit numeric id salt"),
+        ],
+        prep_tasks=[
+            PrepTaskItem(id="", text="Chop onion", ingredient_ids=["2", "#2", "2."]),
+            PrepTaskItem(id="", text="Crush garlic & rice", ingredient_ids=["ingredient #2", "ing_3", "ing_1", "0", "99"]),
+            PrepTaskItem(id="", text="Measure salt", ingredient_ids=["1"]),
+        ],
+        steps=[StepItem(id="", text="Cook risotto")],
+    )
+    out = ensure_item_ids(data)
+    onion_id, garlic_id, rice_id, salt_id = [i.id for i in out.ingredients]
+    assert salt_id == "1"
+    assert out.prep_tasks[0].ingredient_ids == [garlic_id]
+    # "ing_1" (deleted ID) and "0"/"99" (out-of-range) are dropped without remapping
+    assert out.prep_tasks[1].ingredient_ids == [garlic_id, rice_id]
+    # Explicit existing ID "1" takes precedence over 1-based positional index 1 (onion)
+    assert out.prep_tasks[2].ingredient_ids == ["1"]
+
+
 def test_prep_task_bowls_coercion_diff_and_context_markdown():
     from app.schemas import RecipeDiff, ensure_item_ids
     from app.services.context_builder import format_recipe_markdown

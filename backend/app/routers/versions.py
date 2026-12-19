@@ -320,7 +320,7 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
         "IMPORTANT rules for clean diffs:\n"
         "- Keep the exact existing `id` values (`ing_*`, `prep_*`, `step_*`, `cstep_*`) for every item you keep or modify! "
         "Leave `id` blank only for brand-new items.\n"
-        f"- Keep `prep_tasks` and `steps` aligned:\n{PREP_BOWL_RULES}\n"
+        f"- Keep `prep_tasks` and `steps` aligned (reference each task's ingredient `ing_*` IDs or 1-based ingredient numbers in `ingredient_ids`):\n{PREP_BOWL_RULES}\n"
         f"- Preserve safe Prep-as-You-Go scheduling (use existing `step_xxxx` IDs for `jit_step_id`):\n{JIT_PREP_RULES}\n"
         f"- {BOWL_STEP_REF_RULE}\n"
         f"- ALSO keep `cookbook_steps` synchronized:\n{COOKBOOK_PROSE_RULES}\n"

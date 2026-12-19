@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { formatSeconds, useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
 import type { ChatContextSummary, ChatMessageOut, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
-import { buildPrepAsYouGoPlan, formatPrepMinutes, groupPrepTasksByBowl } from '../utils/prepBowls';
+import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, formatPrepMinutes, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { errMsg, groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { ChatPanel } from './ChatPanel';
 import { CheckablePrepTaskList, WhileRunningPrepCard } from './InlinePrepList';
@@ -59,8 +59,12 @@ export function CookModeView({
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
 
-  const [checkedPrep, setCheckedPrep] = useState<Record<string, boolean>>({});
-  const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({});
+  const [prepChecklist, setPrepChecklist] = useState<{
+    prep: Record<string, boolean>;
+    ingredients: Record<string, boolean>;
+  }>({ prep: {}, ingredients: {} });
+  const checkedPrep = prepChecklist.prep;
+  const checkedIngredients = prepChecklist.ingredients;
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
@@ -178,16 +182,37 @@ export function CookModeView({
       });
   }, [localPrepTasks, data.ingredients]);
 
-  const { hasBowls, groups: prepBowlGroups, ingredientBowls, bowlByLetter } = useMemo(
-    () => groupPrepTasksByBowl(effectivePrepTasks),
-    [effectivePrepTasks]
+  const { hasBowls, groups: prepBowlGroups, ingredientBowls, bowlByLetter, taskToIngredientIds, ingredientToTaskIds } = useMemo(
+    () => groupPrepTasksByBowl(effectivePrepTasks, data.ingredients),
+    [effectivePrepTasks, data.ingredients]
   );
   const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(effectivePrepTasks, localSteps), [effectivePrepTasks, localSteps]);
   const groupedIngredients = useMemo(() => groupIngredients(data.ingredients), [data.ingredients]);
 
-  const togglePrepTask = (taskId: string) => setCheckedPrep((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
-  const toggleBowlTasks = (taskIds: string[], checked: boolean) =>
-    setCheckedPrep((prev) => ({ ...prev, ...Object.fromEntries(taskIds.map((id) => [id, checked])) }));
+  const togglePrepTask = (taskId: string) =>
+    setPrepChecklist((prev) => {
+      const nextPrep = { ...prev.prep, [taskId]: !prev.prep[taskId] };
+      return {
+        prep: nextPrep,
+        ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, [taskId], taskToIngredientIds, ingredientToTaskIds),
+      };
+    });
+
+  const toggleBowlTasks = (taskIds: string[], checked: boolean) => {
+    if (taskIds.length === 0) return;
+    setPrepChecklist((prev) => {
+      const changedIds = taskIds.filter((id) => Boolean(prev.prep[id]) !== checked);
+      if (changedIds.length === 0) return prev;
+      const nextPrep = { ...prev.prep, ...Object.fromEntries(changedIds.map((id) => [id, checked])) };
+      return {
+        prep: nextPrep,
+        ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, changedIds, taskToIngredientIds, ingredientToTaskIds),
+      };
+    });
+  };
+
+  const toggleIngredient = (ingId: string) =>
+    setPrepChecklist((prev) => ({ ...prev, ingredients: { ...prev.ingredients, [ingId]: !prev.ingredients[ingId] } }));
 
   const totalPrepChecklist = effectivePrepTasks.length + data.ingredients.length;
   const donePrepChecklist =
@@ -206,7 +231,10 @@ export function CookModeView({
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return;
       if (generated.prep_tasks.length > 0 || generated.cookbook_steps?.length) {
-        if (generated.prep_tasks.length > 0) setLocalPrepTasks(generated.prep_tasks);
+        if (generated.prep_tasks.length > 0) {
+          setLocalPrepTasks(generated.prep_tasks);
+          setPrepChecklist((prev) => ({ ...prev, prep: {} }));
+        }
         setLocalSteps(generated.steps?.length ? generated.steps : data.steps);
         if (generated.cookbook_steps?.length) setLocalCookbookSteps(generated.cookbook_steps);
         setPrepUnsaved(true);
@@ -382,7 +410,7 @@ export function CookModeView({
                           const bowls = ingredientBowls.get(ing.id) ?? [];
                           return (
                             <li key={ing.id}>
-                              <CheckRow checked={done} onToggle={() => setCheckedIngredients((prev) => ({ ...prev, [ing.id]: !prev[ing.id] }))}>
+                              <CheckRow checked={done} onToggle={() => toggleIngredient(ing.id)}>
                                 <span className={`block text-base ${done ? 'line-through' : ''}`}>
                                   {qty && <strong className="font-semibold">{qty} </strong>}
                                   {ing.item}
