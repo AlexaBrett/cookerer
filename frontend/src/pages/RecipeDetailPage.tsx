@@ -454,7 +454,10 @@ export function RecipeDetailPage() {
     [detail, activeVer]
   );
   const groupedIngredients = useMemo(() => (activeVer ? groupIngredients(activeVer.data.ingredients) : []), [activeVer]);
-  const prepBowlData = useMemo(() => groupPrepTasksByBowl(activeVer?.data.prep_tasks ?? []), [activeVer]);
+  const prepBowlData = useMemo(
+    () => groupPrepTasksByBowl(activeVer?.data.prep_tasks ?? [], activeVer?.data.ingredients),
+    [activeVer]
+  );
   const prepAsYouGoPlan = useMemo(
     () => buildPrepAsYouGoPlan(activeVer?.data.prep_tasks ?? [], activeVer?.data.steps ?? []),
     [activeVer]

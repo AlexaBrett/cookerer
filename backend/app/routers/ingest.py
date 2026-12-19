@@ -49,6 +49,7 @@ _PARSE_SYSTEM_PROMPT = (
     "Rules:\n"
     "- Split every ingredient cleanly into `amount`, `unit`, `item`, `notes`, and optional `group`. Leave `id` empty.\n"
     f"- Extract `prep_tasks` for Mise en Place organized by **individual physical Prep Bowls / containers**:\n{PREP_BOWL_RULES}\n"
+    "- Set `ingredient_ids` on each prep task to the 1-based ingredient numbers (e.g. `['1', '3']`) of the ingredients used in that task.\n"
     "- Also set **Prep-as-You-Go** fields on every prep task (when `jit_placement` is `'during_step'`, set "
     f"`jit_step_id` to that earlier passive step's 1-based step number like `'2'`):\n{JIT_PREP_RULES}\n"
     f"- Keep `steps` clear, concise, and actionable with `timer_minutes` on timed steps. {BOWL_STEP_REF_RULE}\n"
