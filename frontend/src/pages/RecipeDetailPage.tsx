@@ -449,6 +449,19 @@ export function RecipeDetailPage() {
     () => (detail?.versions.length ? Math.max(...detail.versions.map((v) => v.version_number), 0) + 1 : 2),
     [detail]
   );
+  const latestVersionCreatedAt = useMemo(() => {
+    if (!detail?.versions.length) return null;
+    let latest: string | null = null;
+    let latestMs = -Infinity;
+    for (const v of detail.versions) {
+      const ms = Date.parse(v.created_at);
+      if (Number.isFinite(ms) && ms > latestMs) {
+        latestMs = ms;
+        latest = v.created_at;
+      }
+    }
+    return latest;
+  }, [detail?.versions]);
   const parentVer = useMemo(
     () => (detail && activeVer?.parent_version_id ? detail.versions.find((v) => v.id === activeVer.parent_version_id) ?? null : null),
     [detail, activeVer]
@@ -503,6 +516,8 @@ export function RecipeDetailPage() {
     onDraftFromChat: (instruction?: string) => openUpdatePage('chat', instruction),
     draftSuggestionTitle: `Suggested update for v${nextVersionNumber}`,
     draftSuggestionActionLabel: `Open Update Screen & Draft v${nextVersionNumber}`,
+    activeVersionId: activeVer.id,
+    latestVersionCreatedAt,
   };
 
   return (
