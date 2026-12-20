@@ -15,17 +15,29 @@ test('getTimerStatus and collectActiveTimerContexts handle all timer states and 
   assert.equal(getTimerStatus({ remainingSec: 0, endsAt: null, finished: true, ringing: true }, 600), 'ringing');
   assert.equal(getTimerStatus({ remainingSec: 0, endsAt: null, finished: true, ringing: false }, 600), 'finished');
 
-  const activeSteps = [{ id: 's1', text: 'Brine overnight', timer_minutes: 48 * 60 }];
-  const otherSteps = [{ id: 'cb1', text: 'Cookbook simmer', timer_minutes: 15 }];
+  const activeSteps = [
+    { id: 's0', text: 'Preheat oven', timer_minutes: null },
+    { id: 's1', text: 'Brine overnight', timer_minutes: 48 * 60 },
+  ];
+  const otherSteps = [
+    { id: 'cb0', text: 'Prep aromatics', timer_minutes: null },
+    { id: 'cb_idle', text: 'Idle simmer', timer_minutes: 10 },
+    { id: 'cb1', text: 'Cookbook simmer', timer_minutes: 15 },
+  ];
+  const customTimers = [{ id: 'custom-timer-1', label: 'Rest steak', totalSec: 300 }];
   const timers = {
     s1: pausedLong,
+    cb_idle: { remainingSec: 600, endsAt: null, finished: false, ringing: false },
     cb1: { remainingSec: 300, endsAt: Date.now() + 300_000, finished: false, ringing: false },
+    'custom-timer-1': { remainingSec: 180, endsAt: Date.now() + 180_000, finished: false, ringing: false },
   };
 
-  const collected = collectActiveTimerContexts(activeSteps, [...activeSteps, ...otherSteps], timers);
-  assert.equal(collected.length, 2);
-  assert.deepEqual(collected[0], { label: 'Step 1', remaining_seconds: 86400, total_seconds: 86400, status: 'paused' });
+  const collected = collectActiveTimerContexts(activeSteps, [...activeSteps, ...otherSteps], timers, customTimers);
+  assert.equal(collected.length, 3);
+  assert.deepEqual(collected[0], { label: 'Step 2', remaining_seconds: 86400, total_seconds: 86400, status: 'paused' });
+  // Leading untimed/idle steps must NOT inflate the background timer counter
   assert.deepEqual(collected[1], { label: 'Other view timer 1', remaining_seconds: 300, total_seconds: 900, status: 'running' });
+  assert.deepEqual(collected[2], { label: 'Rest steak', remaining_seconds: 180, total_seconds: 300, status: 'running' });
 });
 
 test('buildLiveCookContext matches prep counts per mode and omits current step during Prepare stage', () => {

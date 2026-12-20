@@ -10,13 +10,14 @@ from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
 
-_ACTION_TAG_INNER = r"\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*?"
+_ACTION_TAG_NAMES = r"(?:DRAFT_VERSION|APPLY_DRAFT|START_TIMER|SAVE_NOTE)"
+_ACTION_TAG_INNER = rf"\[\[\s*{_ACTION_TAG_NAMES}\s*:[\s\S]*?"
 _COMPLETE_CHAT_ACTION_TAG_RE = re.compile(
     rf"(?:(?:^|(?<=\s))`{_ACTION_TAG_INNER}\]\](?!\])`|{_ACTION_TAG_INNER}\]\](?!\]))",
     re.IGNORECASE,
 )
 _UNCLOSED_TRAILING_ACTION_TAG_RE = re.compile(
-    r"(?:(?:^|(?<=\s))`\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*|\[\[\s*(?:DRAFT_VERSION|APPLY_DRAFT)\s*:[\s\S]*)$",
+    rf"(?:(?:^|(?<=\s))`\[\[\s*{_ACTION_TAG_NAMES}\s*:[\s\S]*|\[\[\s*{_ACTION_TAG_NAMES}\s*:[\s\S]*)$",
     re.IGNORECASE,
 )
 
@@ -55,18 +56,22 @@ def build_chat_draft_action_instructions(*, in_update_mode: bool) -> str:
         )
 
     return (
-        "\n\n## Suggesting Recipe Updates (Action Tag)\n"
-        "Cookerer has a dedicated Update Recipe screen where the user can review a live side-by-side diff, "
-        "edit the recipe, and commit a new version. The app renders the tag below as a one-click "
-        "'Open Update Screen & Draft' button directly under your message.\n"
-        "- Whenever the user asks to draft, apply, save, or create a new version — OR whenever you recommend "
-        "concrete recipe changes worth saving as a new version (ingredient swaps, quantity tweaks, timing/temp "
-        "fixes, flavor balancing) — do NOT paste a full rewritten recipe into chat.\n"
-        "- Instead, give a concise bullet list of the exact key changes and append ONE action tag on its own "
-        "final line in this exact format:\n"
+        "\n\n## Interactive Kitchen & Draft Actions (Action Tags)\n"
+        "Cookerer turns the tags below into clean 1-click pill buttons directly under your message. "
+        "Never mention, quote, or explain the `[[...]]` syntax to the user.\n"
+        "- **Suggest a recipe update** (renders a one-click 'Open Update Screen & Draft' button): Whenever the user asks to "
+        "draft/apply/save a new version — OR whenever you recommend concrete recipe changes worth saving (ingredient swaps, "
+        "quantity tweaks, timing/temp fixes, flavor balancing) — do NOT paste a full rewritten recipe into chat. Give a concise "
+        "bullet list of the exact changes and append ONE tag on its own line:\n"
         "  [[DRAFT_VERSION: <short 1-sentence instruction summarizing the exact changes to apply>]]\n"
-        "- Omit the tag for pure Q&A, timing checks, or general cooking tips that do not change the saved recipe.\n"
-        "- Never mention or explain the [[DRAFT_VERSION: ...]] syntax to the user — it is hidden and turned into a button."
+        "- **Start a kitchen timer:** When the user asks to set/start a timer — OR when you advise timing a specific cooking step "
+        "right now (e.g. rest 5 min, simmer 12 min) — append a timer button tag on its own line:\n"
+        "  [[START_TIMER: <minutes> | <short 2-5 word label>]]\n"
+        "  (Use a decimal for seconds, e.g. `0.5` for 30s; keep minutes between 0.25 and 480.)\n"
+        "- **Save a cook note:** When the user shares a cook observation/outcome to remember for next time or asks you to log/save "
+        "a note on this version, append ONE note button tag on its own line:\n"
+        "  [[SAVE_NOTE: <concise, actionable cook note text>]]\n"
+        "- Omit all tags for pure Q&A or general cooking tips that need no button."
     )
 
 

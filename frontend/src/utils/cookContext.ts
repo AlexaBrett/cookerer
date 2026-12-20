@@ -1,4 +1,4 @@
-import type { TimerState } from '../hooks/useKitchenTimer';
+import type { CustomTimerMeta, TimerState } from '../hooks/useKitchenTimer';
 import type { ActiveTimerContext, CookModeContext, StepItem } from '../types/recipe';
 
 export function getTimerStatus(state: TimerState, rawTotalSec: number): ActiveTimerContext['status'] | null {
@@ -12,20 +12,21 @@ export function getTimerStatus(state: TimerState, rawTotalSec: number): ActiveTi
 export function collectActiveTimerContexts(
   activeSteps: StepItem[],
   allTimerSteps: StepItem[],
-  timers: Record<string, TimerState>
+  timers: Record<string, TimerState>,
+  customTimers: CustomTimerMeta[] = []
 ): ActiveTimerContext[] {
   const out: ActiveTimerContext[] = [];
   const seenIds = new Set<string>();
 
-  const pushStepTimer = (step: StepItem, label: string) => {
-    if (seenIds.has(step.id) || !step.timer_minutes || step.timer_minutes <= 0) return;
-    seenIds.add(step.id);
-    const state = timers[step.id];
-    const rawTotalSec = Math.max(1, Math.round(step.timer_minutes * 60));
+  const pushTimer = (id: string, rawTotalSec: number, resolveLabel: () => string) => {
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    if (rawTotalSec <= 0) return;
+    const state = timers[id];
     const status = state ? getTimerStatus(state, rawTotalSec) : null;
     if (!status) return;
     out.push({
-      label,
+      label: resolveLabel(),
       remaining_seconds: Math.max(0, Math.min(86400, Math.round(state.remainingSec))),
       total_seconds: Math.min(86400, rawTotalSec),
       status,
@@ -33,9 +34,16 @@ export function collectActiveTimerContexts(
   };
 
   let otherIdx = 0;
-  activeSteps.forEach((step, idx) => pushStepTimer(step, `Step ${idx + 1}`));
+  activeSteps.forEach((step, idx) => {
+    const rawTotal = step.timer_minutes && step.timer_minutes > 0 ? Math.max(1, Math.round(step.timer_minutes * 60)) : 0;
+    pushTimer(step.id, rawTotal, () => `Step ${idx + 1}`);
+  });
   allTimerSteps.forEach((step) => {
-    if (!seenIds.has(step.id)) pushStepTimer(step, `Other view timer ${++otherIdx}`);
+    const rawTotal = step.timer_minutes && step.timer_minutes > 0 ? Math.max(1, Math.round(step.timer_minutes * 60)) : 0;
+    pushTimer(step.id, rawTotal, () => `Other view timer ${++otherIdx}`);
+  });
+  customTimers.forEach((meta) => {
+    pushTimer(meta.id, Math.max(1, Math.round(meta.totalSec)), () => meta.label.slice(0, 120));
   });
   return out.slice(0, 20);
 }
@@ -73,6 +81,7 @@ export function buildLiveCookContext(opts: {
   totalPrepTasks: number;
   activeSteps: StepItem[];
   allTimerSteps: StepItem[];
+  customTimers?: CustomTimerMeta[];
   checkedSteps: Record<string, boolean>;
   timers: Record<string, TimerState>;
 }): CookModeContext {
@@ -105,6 +114,6 @@ export function buildLiveCookContext(opts: {
     total_steps_count: opts.activeSteps.length,
     current_step_number: effectiveStage === 'cook' ? currentStepNumber : null,
     current_step_text: effectiveStage === 'cook' ? currentStepText : null,
-    active_timers: collectActiveTimerContexts(opts.activeSteps, opts.allTimerSteps, opts.timers),
+    active_timers: collectActiveTimerContexts(opts.activeSteps, opts.allTimerSteps, opts.timers, opts.customTimers),
   };
 }

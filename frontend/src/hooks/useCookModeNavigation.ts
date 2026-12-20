@@ -60,12 +60,14 @@ export function useCookModeNavigation(
     else navigate(buildModeUrl(null), { replace: true });
   }, [cookHistory, navigate, buildModeUrl]);
 
-  const openCookMode = useCallback(() => {
-    if (cookModeOpen || pendingNavKeyRef.current === location.key) return;
+  const openCookMode = useCallback((forcedStage?: CookStage): boolean => {
+    if (cookModeOpen || pendingNavKeyRef.current === location.key) return false;
     pendingNavKeyRef.current = location.key;
-    navigate(buildModeUrl(miseEnPlaceEnabled ? 'prep' : 'cook'), {
+    const targetStage = forcedStage ?? (miseEnPlaceEnabled ? 'prep' : 'cook');
+    navigate(buildModeUrl(targetStage), {
       state: { cookOrigin: 'recipe', cookDepth: 1, pushedFromPrep: false } satisfies CookHistoryState,
     });
+    return true;
   }, [cookModeOpen, miseEnPlaceEnabled, location.key, navigate, buildModeUrl]);
 
   const toggleMiseEnPlace = useCallback((enabled: boolean) => {

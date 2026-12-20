@@ -182,11 +182,13 @@ def test_chat_endpoint_injects_cook_context_only_on_non_isolated_turns(client: T
 
     r_with = client.post(f"/api/recipes/{recipe_id}/chat", json={"message": "Almost done?", "version_id": ver_id, "cook_context": cook_payload})
     assert r_with.status_code == 200
+    assert len(captured) == 1
     assert "Live Kitchen State" in captured[-1]
     assert "Step 1 (running, 05:00 left of 10:00)" in captured[-1]
 
     r_without = client.post(f"/api/recipes/{recipe_id}/chat", json={"message": "Any tips?", "version_id": ver_id})
     assert r_without.status_code == 200
+    assert len(captured) == 2
     assert "Live Kitchen State" not in captured[-1]
 
     r_update = client.post(
@@ -194,4 +196,5 @@ def test_chat_endpoint_injects_cook_context_only_on_non_isolated_turns(client: T
         json={"message": "Should we add garlic?", "version_id": ver_id, "cook_context": cook_payload, "history": []},
     )
     assert r_update.status_code == 200
+    assert len(captured) == 3
     assert "Live Kitchen State" not in captured[-1]

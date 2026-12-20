@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
-import { CookModeView } from '../components/CookModeView';
+import { CookModeView, type PendingKitchenTimer } from '../components/CookModeView';
 import { DiffViewer } from '../components/DiffViewer';
 import { RecipePhotoCard } from '../components/RecipePhotoCard';
 import { RecipeCompareCard } from '../components/recipe/RecipeCompareCard';
@@ -13,6 +13,7 @@ import { PrepareFirstCard, RecipeMethodCard } from '../components/recipe/RecipeM
 import { RecipeSidebar, type RecipeSidebarTab } from '../components/recipe/RecipeSidebar';
 import { Alert, Card } from '../components/ui';
 import { useCookModeNavigation } from '../hooks/useCookModeNavigation';
+import { unlockKitchenAudio } from '../hooks/useKitchenTimer';
 import { useRecipeDetailActions } from '../hooks/useRecipeDetailActions';
 import { useStreamingChat } from '../hooks/useStreamingChat';
 import type { VersionSummaryOut } from '../types/recipe';
@@ -243,6 +244,8 @@ export function RecipeDetailPage() {
   const [showRawSource, setShowRawSource] = useState(false);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [compareState, setCompareState] = useState<{ recipeId: string | undefined; fromId: string; toId: string } | null>(null);
+  const [pendingTimer, setPendingTimer] = useState<PendingKitchenTimer | null>(null);
+  const pendingTimerSeqRef = useRef(0);
   const comparePair = compareState?.recipeId === id ? compareState : null;
 
   const compareContainerRef = useRef<HTMLDivElement | null>(null);
@@ -269,8 +272,13 @@ export function RecipeDetailPage() {
     onDeletedRecipe: () => navigate('/'),
   });
 
+  const handleBeforeCookClose = useCallback(() => {
+    actions.abortPrep();
+    setPendingTimer(null);
+  }, [actions.abortPrep]);
+
   const { cookStage, openCookMode, toggleMiseEnPlace, changeCookStage, closeCookMode } =
-    useCookModeNavigation(miseEnPlaceEnabled, setMiseEnPlaceEnabled, actions.abortPrep);
+    useCookModeNavigation(miseEnPlaceEnabled, setMiseEnPlaceEnabled, handleBeforeCookClose);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -283,6 +291,7 @@ export function RecipeDetailPage() {
       setVersionState({ recipeId: id, versionId: nav.versionId });
       setActionError(null);
       setCompareState(null);
+      setPendingTimer(null);
       setShowInlineDiff(nav.showDiff);
       setShowRawSource(false);
     }
@@ -310,6 +319,8 @@ export function RecipeDetailPage() {
       state: Object.keys(rest).length > 0 ? rest : null,
     });
   }, [location.state, location.pathname, location.search, location.hash, navigate]);
+
+  const handleConsumeInitialTimer = useCallback(() => setPendingTimer(null), []);
 
   const openUpdatePage = useCallback((draftSource?: 'chat' | 'notes', draftInstruction?: string) => {
     if (!id) return;
@@ -347,7 +358,7 @@ export function RecipeDetailPage() {
   const error = resolveRecipePageError(actionError, recipeQuery.error, Boolean(comparePair), compareQuery.error);
 
   useEffect(() => {
-    setRecipeHeaderActions(!loading && detail && activeVer ? { onStartCooking: openCookMode } : null);
+    setRecipeHeaderActions(!loading && detail && activeVer ? { onStartCooking: () => openCookMode() } : null);
     return () => setRecipeHeaderActions(null);
   }, [loading, detail, activeVer, openCookMode, setRecipeHeaderActions]);
 
@@ -366,12 +377,30 @@ export function RecipeDetailPage() {
   const upfrontInlineGroups = useMemo(() => groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId), [prepAsYouGoPlan]);
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
+  const savedNoteContents = useMemo(
+    () => new Set((detail?.notes ?? []).filter((n) => n.version_id === activeVer?.id).map((n) => n.content.trim())),
+    [detail?.notes, activeVer?.id]
+  );
+
   if (loading) return <RecipeDetailLoading />;
   if (!detail || !activeVer) return <RecipeDetailError error={error} />;
 
   const data = activeVer.data;
   const hasCookbookSteps = (data.cookbook_steps?.length ?? 0) > 0;
   const useCookbookProse = !miseEnPlaceEnabled && hasCookbookSteps;
+
+  const handleSaveNoteFromChat = async (content: string) => {
+    if (!id) return;
+    await api.createNote(id, { version_id: activeVer.id, content });
+    await actions.invalidateRecipe(id, true);
+  };
+
+  const handleStartTimerFromDetailChat = (seconds: number, label: string) => {
+    unlockKitchenAudio();
+    if (openCookMode('cook')) {
+      setPendingTimer({ id: ++pendingTimerSeqRef.current, seconds, label });
+    }
+  };
 
   const sharedChatProps = {
     messages: chat.messages,
@@ -382,6 +411,9 @@ export function RecipeDetailPage() {
     onSend: actions.handleSendChat,
     onClear: actions.handleClearChat,
     onDraftFromChat: (instruction?: string) => openUpdatePage('chat', instruction),
+    onSaveNote: handleSaveNoteFromChat,
+    savedNoteContents,
+    activeVersionNumber: activeVer.version_number,
     draftSuggestionTitle: `Suggested update for v${nextVersionNumber}`,
     draftSuggestionActionLabel: `Open Update Screen & Draft v${nextVersionNumber}`,
     activeVersionId: activeVer.id,
@@ -403,6 +435,8 @@ export function RecipeDetailPage() {
           onGenerateMiseEnPlace={actions.handleGenerateMiseEnPlaceForCookMode}
           onSaveMiseEnPlace={actions.handleSaveMiseEnPlaceTasks}
           chat={sharedChatProps}
+          initialTimer={pendingTimer}
+          onConsumeInitialTimer={handleConsumeInitialTimer}
           onClose={closeCookMode}
         />
       )}
@@ -415,8 +449,8 @@ export function RecipeDetailPage() {
           hasCookbookSteps={hasCookbookSteps}
           showInlineDiff={showInlineDiff}
           deletingRecipe={actions.deleteRecipeMutation.isPending}
-          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setViewedVersionId(versionId); }}
-          onOpenCookMode={openCookMode}
+          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
+          onOpenCookMode={() => openCookMode()}
           onOpenUpdatePage={() => openUpdatePage()}
           onToggleInlineDiff={() => setShowInlineDiff((v) => !v)}
           onOpenCompare={handleOpenCompare}
@@ -460,7 +494,7 @@ export function RecipeDetailPage() {
             onAbortThumbnail={actions.abortThumbnail}
             onGeneratePrep={() => void actions.handleGenerateAndSaveMiseEnPlace()}
             onSyncStaleMode={(src) => void actions.handleSyncStaleMode(src)}
-            onOpenCookMode={openCookMode}
+            onOpenCookMode={() => openCookMode()}
             onToggleRawSource={() => setShowRawSource((v) => !v)}
           />
 
@@ -470,12 +504,12 @@ export function RecipeDetailPage() {
             detail={detail}
             activeVer={activeVer}
             nextVersionNumber={nextVersionNumber}
-            chatProps={sharedChatProps}
+            chatProps={{ ...sharedChatProps, onStartTimer: handleStartTimerFromDetailChat }}
             deletingVersionId={resolveDeletingVersionId(actions.deleteVersionMutation)}
             onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await actions.invalidateRecipe(id, true); }}
             onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
             onDraftFromNotes={() => openUpdatePage('notes')}
-            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setViewedVersionId(versionId); }}
+            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
             onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
             onDeleteVersion={handleDeleteVersion}
             onCompareVersions={(aId, bId) => {
