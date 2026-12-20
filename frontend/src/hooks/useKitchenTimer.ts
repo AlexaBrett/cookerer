@@ -8,6 +8,12 @@ export interface TimerState {
   ringing: boolean;
 }
 
+export interface CustomTimerMeta {
+  id: string;
+  label: string;
+  totalSec: number;
+}
+
 interface WakeLockSentinelLike {
   release: () => Promise<void>;
   addEventListener: (event: 'release', handler: () => void) => void;
@@ -70,7 +76,7 @@ export function useScreenWakeLock(): boolean {
 }
 
 const makeIdleTimer = (minutes: number): TimerState => ({
-  remainingSec: minutes * 60, endsAt: null, finished: false, ringing: false,
+  remainingSec: Math.max(1, Math.round(minutes * 60)), endsAt: null, finished: false, ringing: false,
 });
 
 /** Wall-clock step timers with Web Audio kitchen beep alarm + iOS Safari silent-buffer unlock. */
@@ -162,9 +168,13 @@ export function useKitchenTimers(steps: StepItem[]) {
     audioUnlockedRef.current = false;
   }, []);
 
+  const [customTimers, setCustomTimers] = useState<CustomTimerMeta[]>([]);
+  const customSeqRef = useRef(0);
   const [timers, setTimers] = useState<Record<string, TimerState>>(() =>
     Object.fromEntries(steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => [s.id, makeIdleTimer(s.timer_minutes!)]))
   );
+  const timersRef = useRef(timers);
+  timersRef.current = timers;
 
   useEffect(() => {
     setTimers((prev) => {
@@ -255,7 +265,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       if (cur.endsAt !== null) {
         return { ...prev, [stepId]: { remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)), endsAt: null, finished: false, ringing: false } };
       }
-      const startSec = cur.remainingSec > 0 ? cur.remainingSec : defaultMinutes * 60;
+      const startSec = cur.remainingSec > 0 ? cur.remainingSec : Math.max(1, Math.round(defaultMinutes * 60));
       return { ...prev, [stepId]: { remainingSec: startSec, endsAt: Date.now() + startSec * 1000, finished: false, ringing: false } };
     });
   };
@@ -263,8 +273,32 @@ export function useKitchenTimers(steps: StepItem[]) {
   const resetTimer = (stepId: string, minutes: number) =>
     setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
 
+  const startCustomTimer = (seconds: number, label: string): string => {
+    ensureAudioUnlocked();
+    const clampedSec = Math.max(15, Math.min(480 * 60, Math.round(seconds)));
+    const id = `custom-timer-${++customSeqRef.current}`;
+    const cleanLabel = label.trim() || 'Kitchen timer';
+    setCustomTimers((prev) => [...prev, { id, label: cleanLabel, totalSec: clampedSec }]);
+    setTimers((prev) => ({
+      ...prev,
+      [id]: { remainingSec: clampedSec, endsAt: Date.now() + clampedSec * 1000, finished: false, ringing: false },
+    }));
+    return id;
+  };
+
+  const removeCustomTimer = (id: string) => {
+    if (timersRef.current[id]?.ringing) stopActiveBeep();
+    setCustomTimers((prev) => prev.filter((t) => t.id !== id));
+    setTimers((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
   return {
-    timers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
-    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer,
+    timers, customTimers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
+    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer, startCustomTimer, removeCustomTimer,
   };
 }
