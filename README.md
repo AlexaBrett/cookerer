@@ -37,8 +37,6 @@ curl -fsSL https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/coo
 
 Then open Unraid WebGUI → **Docker** → **Add Container** → select **`cookerer`** from the *Template* dropdown.
 
-> **Migrating an existing container to the template:** Check what host path `/data` was mapped to (usually `/mnt/user/appdata/cookerer`), optionally back it up (`cp -a /mnt/user/appdata/cookerer /mnt/user/appdata/cookerer-backup`), **Stop → Remove** the old container (your appdata folder is untouched), then add the `cookerer` template pointing **App Data (`/data`)** at the same path. All recipes, versions, notes, photos, and settings saved in Settings carry over automatically.
-
 ### Option B: Docker Compose (Unraid Compose Manager / Any Docker Host)
 
 Use [`docker-compose.yml`](docker-compose.yml) (change `./data` to `/mnt/user/appdata/cookerer` on Unraid):
