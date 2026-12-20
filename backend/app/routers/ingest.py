@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import app.db as db_module
-from app.config import LLMConfig, get_effective_llm_config, get_effective_whisper_config, settings
+from app.config import (
+    LLMConfig,
+    get_effective_llm_config,
+    get_effective_whisper_api_key,
+    get_effective_whisper_config,
+    settings,
+)
 from app.routers.recipes import load_recipe_and_version
 from app.schemas import (
     IngestParseRequest,
@@ -97,9 +104,48 @@ def _merge_bowl_annotated_steps(
     ]
 
 
-def _read_ingest_configs() -> tuple[LLMConfig, str, str]:
+_AUTO_AUDIO_MODEL_BY_HOST: dict[str, str] = {
+    "api.openai.com": "whisper-1",
+    "api.groq.com": "whisper-large-v3-turbo",
+}
+
+
+def _read_ingest_configs() -> tuple[LLMConfig, str, str, str]:
     with db_module.db_session() as db:
-        return get_effective_llm_config(db), *get_effective_whisper_config(db)
+        whisper_url, whisper_model = get_effective_whisper_config(db)
+        return get_effective_llm_config(db), whisper_url, whisper_model, get_effective_whisper_api_key(db)
+
+
+def _match_auto_audio_model(base_url: str) -> str:
+    """Return auto-transcription model only for strict HTTPS standard-port OpenAI/Groq origins."""
+    try:
+        parsed = urlparse((base_url or "").strip())
+        port = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme != "https" or port not in (None, 443):
+        return ""
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return _AUTO_AUDIO_MODEL_BY_HOST.get(host, "")
+
+
+def _resolve_social_audio_config(
+    llm_cfg: LLMConfig,
+    whisper_base_url: str,
+    whisper_model: str,
+    whisper_api_key: str,
+) -> tuple[str, str, str, str]:
+    """Return (whisper_url, whisper_model, whisper_key, gemini_key) for social audio transcription."""
+    if whisper_base_url:
+        return whisper_base_url, whisper_model, whisper_api_key, ""
+    if llm_cfg.provider == "gemini" and llm_cfg.gemini_api_key:
+        return "", "", "", llm_cfg.gemini_api_key
+    if llm_cfg.provider == "openai_compatible" and llm_cfg.openai_api_key:
+        if auto_model := _match_auto_audio_model(llm_cfg.openai_base_url):
+            return llm_cfg.openai_base_url, auto_model, llm_cfg.openai_api_key, ""
+    return "", "", "", ""
 
 
 def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[RecipeData, str, LLMConfig]:
@@ -115,15 +161,20 @@ async def _extract_url_source(
     llm_cfg: LLMConfig,
     whisper_base_url: str,
     whisper_model: str,
+    whisper_api_key: str,
 ) -> tuple[str, dict | None, str | None, str | None]:
     """Fetch recipe text + optional JSON-LD/social method/thumbnail candidate from a URL."""
     try:
         if social_extractor.is_social_video_url(url):
+            eff_w_url, eff_w_model, eff_w_key, eff_g_key = _resolve_social_audio_config(
+                llm_cfg, whisper_base_url, whisper_model, whisper_api_key
+            )
             social_res = await social_extractor.extract_social_recipe_text(
                 url,
-                whisper_base_url=whisper_base_url,
-                whisper_model=whisper_model,
-                gemini_api_key=llm_cfg.gemini_api_key if llm_cfg.provider == "gemini" else "",
+                whisper_base_url=eff_w_url,
+                whisper_model=eff_w_model,
+                whisper_api_key=eff_w_key,
+                gemini_api_key=eff_g_key,
                 gemini_model=llm_cfg.gemini_model,
                 transcribe_mode=transcribe_mode,
                 cookies_path=settings.ytdlp_cookies_path,
@@ -180,12 +231,12 @@ async def parse_recipe(payload: IngestParseRequest):
     jsonld_node: dict | None = None
     social_method: str | None = None
     candidate_image_url: str | None = None
-    llm_cfg, whisper_base_url, whisper_model = await asyncio.to_thread(_read_ingest_configs)
+    llm_cfg, whisper_base_url, whisper_model, whisper_api_key = await asyncio.to_thread(_read_ingest_configs)
 
     if url and not raw_text:
         source_type = "url"
         raw_text, jsonld_node, social_method, candidate_image_url = await _extract_url_source(
-            url, payload.transcribe_mode, llm_cfg, whisper_base_url, whisper_model
+            url, payload.transcribe_mode, llm_cfg, whisper_base_url, whisper_model, whisper_api_key
         )
 
     thumb_task = (
@@ -277,7 +328,7 @@ async def generate_mise_en_place(recipe_id: str, payload: MiseEnPlaceGenerateReq
 @router.post("/recipes/sync-modes", response_model=ModeSyncResponse)
 async def sync_recipe_modes(payload: ModeSyncRequest):
     """Regenerate the opposite viewing mode from a user-edited RecipeData and verify parity."""
-    llm_cfg, _, _ = await asyncio.to_thread(_read_ingest_configs)
+    llm_cfg, _, _, _ = await asyncio.to_thread(_read_ingest_configs)
     try:
         synced, parity_verified, parity_notes = await mode_parity.sync_recipe_modes(
             llm_cfg, payload.data, payload.source_mode

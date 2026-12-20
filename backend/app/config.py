@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-5"
     whisper_base_url: str = ""
+    whisper_api_key: str = ""
     whisper_model: str = "Systran/faster-whisper-small"
     ytdlp_cookies_path: str = "/data/cookies.txt"
     static_dir: str = ""
@@ -138,3 +139,9 @@ def get_effective_whisper_config(db: Session) -> tuple[str, str]:
         ov["whisper_base_url"] if "whisper_base_url" in ov else settings.whisper_base_url.strip()
     ).rstrip("/")
     return base_url, ov.get("whisper_model") or settings.whisper_model.strip()
+
+
+def get_effective_whisper_api_key(db: Session) -> str:
+    """Return effective optional Bearer API key for the transcription endpoint."""
+    ov = _load_overrides(db, ["whisper_api_key"])
+    return ov["whisper_api_key"] if "whisper_api_key" in ov else settings.whisper_api_key.strip()

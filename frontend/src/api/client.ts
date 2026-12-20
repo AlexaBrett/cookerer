@@ -129,7 +129,7 @@ export const api = {
     gemini_api_key?: string; gemini_model?: string;
     openai_base_url?: string; openai_api_key?: string; openai_model?: string;
     anthropic_api_key?: string; anthropic_model?: string;
-    whisper_base_url?: string; whisper_model?: string;
+    whisper_base_url?: string; whisper_api_key?: string; whisper_model?: string;
   }) => put<SettingsOut>('/settings', payload),
   listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     get<{ base_url: string; models: OllamaModelInfo[] }>(baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models', signal),
@@ -139,8 +139,8 @@ export const api = {
     post<{ base_url: string; reachable: boolean; models: OpenAIModelInfo[] }>('/settings/openai/test', payload, signal),
   testAnthropic: (apiKey?: string, signal?: AbortSignal) =>
     post<{ reachable: boolean; models: AnthropicModelInfo[] }>('/settings/anthropic/test', apiKey ? { api_key: apiKey } : {}, signal),
-  testWhisper: (baseUrl?: string, signal?: AbortSignal) =>
-    get<{ base_url: string; reachable: boolean; models: string[] }>(baseUrl ? `/settings/whisper/test?base_url=${enc(baseUrl)}` : '/settings/whisper/test', signal),
+  testWhisper: (payload: { base_url?: string; api_key?: string } = {}, signal?: AbortSignal) =>
+    post<{ base_url: string; reachable: boolean; models: string[] }>('/settings/whisper/test', payload, signal),
 
   parseIngest: (payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' }, signal?: AbortSignal) =>
     post<IngestParseResponse>('/ingest/parse', payload, signal),

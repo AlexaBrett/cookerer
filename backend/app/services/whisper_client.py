@@ -6,20 +6,31 @@ from pathlib import Path
 
 import httpx
 
-from app.services import ollama_client
+from app.services import ollama_client, openai_compat_client
 from app.services.safe_http import err_detail, make_client_kwargs
+
+_AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
 
 
 class WhisperError(Exception):
     """Raised when the external Whisper transcription server fails or is unreachable."""
 
 
+def validate_api_key_format(raw_key: str) -> str:
+    return openai_compat_client.validate_api_key_format(raw_key)
+
+
 def validate_whisper_base_url(raw_url: str) -> str:
-    """Validate and canonicalize an external OpenAI-compatible Whisper base URL."""
+    """Validate and canonicalize an OpenAI-compatible Whisper/transcription base URL."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    for suffix in ("/audio/transcriptions",):
+        if cleaned.lower().endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+            break
     try:
-        return ollama_client.validate_ollama_base_url(raw_url)
+        return openai_compat_client.validate_openai_base_url(cleaned)
     except ValueError as exc:
-        raise ValueError(str(exc).replace("Ollama", "Whisper")) from exc
+        raise ValueError(str(exc).replace("Base URL", "Whisper base URL")) from exc
 
 
 async def _ensure_whisper_host_safe(safe_url: str) -> None:
@@ -29,34 +40,65 @@ async def _ensure_whisper_host_safe(safe_url: str) -> None:
         raise WhisperError(str(exc).replace("Ollama", "Whisper")) from exc
 
 
+def _endpoint_url(safe_url: str, suffix: str) -> str:
+    if safe_url.lower().endswith("/v1"):
+        return f"{safe_url}/{suffix}"
+    return f"{safe_url}/v1/{suffix}"
+
+
+def _auth_headers(api_key: str) -> dict[str, str]:
+    clean_key = validate_api_key_format(api_key)
+    return {"Authorization": f"Bearer {clean_key}"} if clean_key else {}
+
+
+def _extract_models(resp: httpx.Response) -> list[str]:
+    try:
+        data = resp.json()
+    except Exception:
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        return []
+    models = [str(m["id"]) for m in data["data"] if isinstance(m, dict) and m.get("id")]
+    if len(models) > 10:
+        audio_only = [m for m in models if any(cue in m.lower() for cue in _AUDIO_MODEL_CUES)]
+        if audio_only:
+            return sorted(dict.fromkeys(audio_only))
+    return models
+
+
+def _health_url(safe_url: str) -> str:
+    root = safe_url[:-3].rstrip("/") if safe_url.lower().endswith("/v1") else safe_url
+    return f"{root}/health"
+
+
 async def check_connection(
-    base_url: str, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str,
+    *,
+    api_key: str = "",
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[bool, list[str], str | None]:
-    """Probe an OpenAI-compatible Whisper server (speaches / faster-whisper-server / whisper.cpp)."""
+    """Probe an OpenAI-compatible Whisper/transcription endpoint (local Speaches/Faster-Whisper or cloud Groq/OpenAI)."""
     try:
         safe_url = validate_whisper_base_url(base_url)
+        headers = _auth_headers(api_key)
         if transport is None:
             await _ensure_whisper_host_safe(safe_url)
     except (ValueError, WhisperError) as exc:
         return False, [], str(exc)
 
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport)) as client:
-            resp = await client.get(f"{safe_url}/v1/models")
+        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport), trust_env=False) as client:
+            resp = await client.get(_endpoint_url(safe_url, "models"), headers=headers)
             if resp.is_success:
-                models: list[str] = []
-                try:
-                    if isinstance(data := resp.json(), dict) and isinstance(data.get("data"), list):
-                        models = [str(m["id"]) for m in data["data"] if isinstance(m, dict) and m.get("id")]
-                except Exception:
-                    pass
-                return True, models, None
+                return True, _extract_models(resp), None
             if resp.status_code in (404, 405):
-                health_resp = await client.get(f"{safe_url}/health")
-                return (True, [], None) if health_resp.is_success else (False, [], f"Whisper server returned HTTP {health_resp.status_code}.")
-            return False, [], f"Whisper server returned HTTP {resp.status_code}."
+                health_resp = await client.get(_health_url(safe_url), headers=headers)
+                if health_resp.is_success:
+                    return True, [], None
+                return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
+            return False, [], f"Transcription server returned HTTP {resp.status_code}."
     except Exception as exc:
-        return False, [], f"Could not reach Whisper at {safe_url} ({err_detail(exc)})."
+        return False, [], f"Could not reach transcription server at {safe_url} ({err_detail(exc)})."
 
 
 def _parse_whisper_response(resp: httpx.Response) -> str:
@@ -76,11 +118,17 @@ def _parse_whisper_response(resp: httpx.Response) -> str:
 
 
 async def transcribe_audio(
-    base_url: str, model: str, audio_path: Path, *, transport: httpx.AsyncBaseTransport | None = None
+    base_url: str,
+    model: str,
+    audio_path: Path,
+    *,
+    api_key: str = "",
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
-    """Upload a short audio clip to an OpenAI-compatible /v1/audio/transcriptions endpoint."""
+    """Upload a short audio clip to an OpenAI-compatible /audio/transcriptions endpoint."""
     try:
         safe_url = validate_whisper_base_url(base_url)
+        headers = _auth_headers(api_key)
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
     if transport is None:
@@ -93,9 +141,10 @@ async def transcribe_audio(
     mime_type = mimetypes.guess_type(audio_path.name)[0] or "application/octet-stream"
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
+        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport), trust_env=False) as client:
             resp = await client.post(
-                f"{safe_url}/v1/audio/transcriptions",
+                _endpoint_url(safe_url, "audio/transcriptions"),
+                headers=headers,
                 data={"model": model or "Systran/faster-whisper-small", "response_format": "json"},
                 files={"file": (audio_path.name, audio_bytes, mime_type)},
             )

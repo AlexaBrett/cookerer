@@ -5,6 +5,7 @@ import type { StatusMsg } from '../../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, LLMProvider, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
 } from '../../types/recipe';
+import { describeAudioTranscriptionMode } from '../../utils/audioTranscriptionStatus';
 import { Alert, Badge, Button, Field, INPUT_BASE_CLS, INPUT_CLS } from '../ui';
 
 export interface SettingsFormValues {
@@ -19,13 +20,14 @@ export interface SettingsFormValues {
   anthropicApiKeyInput: string;
   anthropicModel: string;
   whisperBaseUrl: string;
+  whisperApiKeyInput: string;
   whisperModel: string;
 }
 
 export const DEFAULT_SETTINGS_FORM: SettingsFormValues = {
   provider: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '', geminiModel: 'gemini-2.5-flash',
   openaiBaseUrl: 'https://api.openai.com/v1', openaiApiKeyInput: '', openaiModel: 'gpt-4o-mini',
-  anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', whisperBaseUrl: '', whisperModel: '',
+  anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', whisperBaseUrl: '', whisperApiKeyInput: '', whisperModel: '',
 };
 
 const OPENAI_PRESETS = [
@@ -64,6 +66,7 @@ export function toFormValues(s: SettingsOut): SettingsFormValues {
     anthropicApiKeyInput: '',
     anthropicModel: s.anthropic_model || 'claude-sonnet-4-5',
     whisperBaseUrl: s.whisper_base_url || '',
+    whisperApiKeyInput: '',
     whisperModel: s.whisper_model || '',
   };
 }
@@ -74,11 +77,13 @@ function addIfNonEmpty(target: Record<string, string>, key: string, raw: string)
 }
 
 export function buildSettingsPayload(formData: SettingsFormValues): Record<string, string> {
+  const whisperUrl = formData.whisperBaseUrl.trim();
   const payload: Record<string, string> = {
     llm_provider: formData.provider,
-    whisper_base_url: formData.whisperBaseUrl.trim(),
+    whisper_base_url: whisperUrl,
   };
   addIfNonEmpty(payload, 'whisper_model', formData.whisperModel);
+  if (whisperUrl) addIfNonEmpty(payload, 'whisper_api_key', formData.whisperApiKeyInput);
   if (formData.provider === 'ollama') {
     addIfNonEmpty(payload, 'ollama_base_url', formData.baseUrl);
     addIfNonEmpty(payload, 'ollama_model', formData.model);
@@ -289,8 +294,10 @@ export function OpenAIPanel({
                 type="button"
                 disabled={saving}
                 onClick={() => {
+                  const originChanged = toOrigin(values.openaiBaseUrl) !== toOrigin(preset.url);
                   onResetTest();
                   setValue('openaiBaseUrl', preset.url, { shouldDirty: true });
+                  if (originChanged) setValue('openaiApiKeyInput', '');
                   if (preset.model) setValue('openaiModel', preset.model, { shouldDirty: true });
                 }}
                 className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
@@ -341,18 +348,37 @@ export function OpenAIPanel({
   );
 }
 
+const WHISPER_PRESETS = [
+  { label: 'Default / Auto', url: '', model: '' },
+  { label: 'Groq Whisper', url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+  { label: 'OpenAI Whisper', url: 'https://api.openai.com/v1', model: 'whisper-1' },
+  { label: 'Local Whisper (Speaches)', url: 'http://192.168.1.50:8001', model: 'Systran/faster-whisper-small' },
+] as const;
+
 export function WhisperSection({
-  values, register, setValue, settings, testing, status, items, onTest,
-}: Omit<ProviderPanelBase, 'saving'> & {
-  settings: SettingsOut | null; testing: boolean; status: StatusMsg; items: string[]; onTest: () => void;
+  values, register, setValue, saving, settings, testing, status, items, onResetTest, onTest, onClearKey,
+}: ProviderPanelBase & {
+  settings: SettingsOut | null; testing: boolean; status: StatusMsg; items: string[];
+  onResetTest: () => void; onTest: () => void; onClearKey: () => void;
 }) {
+  const summary = describeAudioTranscriptionMode({
+    provider: values.provider,
+    openaiBaseUrl: values.openaiBaseUrl,
+    whisperBaseUrl: values.whisperBaseUrl,
+  });
+  const hasCustomUrl = Boolean(values.whisperBaseUrl.trim());
+  const savedOrigin = toOrigin(settings?.whisper_base_url);
+  const originMatches = Boolean(savedOrigin) && toOrigin(values.whisperBaseUrl) === savedOrigin;
+  const whisperApiKeySet = Boolean(settings?.whisper_api_key_set);
+  const effectiveKeySet = whisperApiKeySet && originMatches;
+
   return (
     <div className="space-y-4 border-t border-border-warm pt-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Mic className="h-5 w-5 text-sage" />
           <h2 className="font-display text-lg font-semibold text-ink">
-            Whisper Audio Transcription <span className="text-xs font-normal text-ink-muted">(Optional)</span>
+            Reel &amp; Video Audio Transcription <span className="text-xs font-normal text-ink-muted">(Optional)</span>
           </h2>
         </div>
         {settings && (
@@ -362,25 +388,89 @@ export function WhisperSection({
         )}
       </div>
 
+      <p className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+        summary.tone === 'sage'
+          ? 'border-sage/30 bg-sage-soft/50 text-sage-deep'
+          : 'border-border-warm bg-cream text-ink-muted'
+      }`}>
+        {summary.text}
+      </p>
+
+      <div className="space-y-1.5">
+        <span className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">Transcription Presets</span>
+        <div className="flex flex-wrap gap-1.5">
+          {WHISPER_PRESETS.map((preset) => {
+            const normCur = values.whisperBaseUrl.trim().replace(/\/+$/, '').toLowerCase();
+            const active = normCur === preset.url.toLowerCase();
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const originChanged = toOrigin(values.whisperBaseUrl) !== toOrigin(preset.url);
+                  onResetTest();
+                  setValue('whisperBaseUrl', preset.url, { shouldDirty: true });
+                  if (!preset.url || originChanged) setValue('whisperApiKeyInput', '');
+                  if (preset.model) setValue('whisperModel', preset.model, { shouldDirty: true });
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                  active ? 'border-ink bg-ink text-white' : 'border-border-warm bg-cream text-ink-muted hover:border-terracotta/40 hover:text-ink'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <Field
-        label="Whisper Server Base URL"
+        label="Custom Transcription Base URL"
         htmlFor="whisper-base-url"
-        hint={<>Point to an OpenAI-compatible Whisper container (e.g. <code className="font-mono">speaches</code> or <code className="font-mono">faster-whisper-server</code>) to transcribe spoken Instagram Reels &amp; TikToks.</>}
+        hint={<>Leave blank to use your active provider automatically (Gemini / OpenAI / Groq), or point to Groq, OpenAI, or a local <code className="font-mono">speaches</code> / <code className="font-mono">faster-whisper-server</code> container.</>}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
-          <input id="whisper-base-url" type="url" placeholder="http://192.168.1.50:8001 (leave blank to disable)" className={URL_INPUT_CLS} {...register('whisperBaseUrl')} />
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || !values.whisperBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
-            Test Whisper
+          <input
+            id="whisper-base-url"
+            type="url"
+            placeholder="Leave blank for automatic / captions-only"
+            className={URL_INPUT_CLS}
+            {...register('whisperBaseUrl', {
+              onChange: (e) => {
+                if (!e.target.value.trim()) {
+                  onResetTest();
+                  setValue('whisperApiKeyInput', '');
+                }
+              },
+            })}
+          />
+          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !hasCustomUrl} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
+            Test Endpoint
           </Button>
         </div>
       </Field>
-      <StatusBanner status={status} />
-      <ModelPickerField
-        id="whisper-model" label="Whisper Model" selectAriaLabel="Select Whisper model"
-        value={values.whisperModel} onSelectOption={(v) => setValue('whisperModel', v, { shouldDirty: true })} registration={register('whisperModel')}
-        placeholder="Systran/faster-whisper-small"
-        options={items.map((m) => ({ value: m, label: m }))}
-      />
+
+      {hasCustomUrl && (
+        <>
+          <ApiKeyRow
+            id="whisper-api-key" label="Transcription API Key" keySet={effectiveKeySet} optional saving={saving}
+            placeholder="gsk_... or sk-... (leave blank for local Whisper)" registration={register('whisperApiKeyInput')} onClear={onClearKey}
+            hint={
+              whisperApiKeySet && !originMatches
+                ? 'Endpoint host changed — saving without entering a new key will clear the previously saved key.'
+                : 'Required for Groq / OpenAI Whisper; leave blank for keyless local Whisper servers.'
+            }
+          />
+          <StatusBanner status={status} />
+          <ModelPickerField
+            id="whisper-model" label="Transcription Model" selectAriaLabel="Select transcription model"
+            value={values.whisperModel} onSelectOption={(v) => setValue('whisperModel', v, { shouldDirty: true })} registration={register('whisperModel')}
+            placeholder="whisper-large-v3-turbo or Systran/faster-whisper-small"
+            options={items.map((m) => ({ value: m, label: m }))}
+          />
+        </>
+      )}
     </div>
   );
 }

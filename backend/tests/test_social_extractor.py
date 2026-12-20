@@ -130,7 +130,7 @@ async def test_extract_social_caption_only_and_never_mode():
         fail_fast_calls.append(args)
         return 0, "{}", ""
 
-    with pytest.raises(ValueError, match="neither Whisper nor Gemini is configured"):
+    with pytest.raises(ValueError, match="no transcription backend is configured"):
         await social_extractor.extract_social_recipe_text(
             "https://www.instagram.com/reel/C8salad/",
             whisper_base_url="",
@@ -512,5 +512,225 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert parsed["source_type"] == "url"
             assert parsed["extraction_method"] == "social_caption+whisper+ollama"
             assert parsed["data"]["title"] == "Crispy Tofu"
+    finally:
+        test_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_whisper_client_v1_paths_bearer_auth_and_audio_model_filter(tmp_path):
+    assert whisper_client.validate_whisper_base_url("https://api.groq.com/openai/v1/audio/transcriptions") == (
+        "https://api.groq.com/openai/v1"
+    )
+    assert whisper_client.validate_whisper_base_url("https://api.openai.com/v1/") == "https://api.openai.com/v1"
+
+    seen_headers: list[str] = []
+    seen_paths: list[str] = []
+
+    def groq_handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("authorization", ""))
+        seen_paths.append(request.url.path)
+        if request.url.path == "/openai/v1/models":
+            many_models = [{"id": f"llama-chat-{i}"} for i in range(12)] + [
+                {"id": "whisper-large-v3-turbo"},
+                {"id": "whisper-large-v3"},
+            ]
+            return httpx.Response(200, json={"data": many_models})
+        if request.url.path == "/openai/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "Simmer the garlic for 3 minutes."})
+        return httpx.Response(404)
+
+    ok, models, err = await whisper_client.check_connection(
+        "https://api.groq.com/openai/v1",
+        api_key="gsk_test_key_123",
+        transport=httpx.MockTransport(groq_handler),
+    )
+    assert ok is True
+    assert err is None
+    assert models == ["whisper-large-v3", "whisper-large-v3-turbo"]
+    assert seen_paths[-1] == "/openai/v1/models"
+    assert seen_headers[-1] == "Bearer gsk_test_key_123"
+
+    audio = tmp_path / "reel.mp3"
+    audio.write_bytes(b"FAKEAUDIO")
+    transcript = await whisper_client.transcribe_audio(
+        "https://api.groq.com/openai/v1",
+        "whisper-large-v3-turbo",
+        audio,
+        api_key="gsk_test_key_123",
+        transport=httpx.MockTransport(groq_handler),
+    )
+    assert transcript == "Simmer the garlic for 3 minutes."
+    assert seen_paths[-1] == "/openai/v1/audio/transcriptions"
+    assert seen_headers[-1] == "Bearer gsk_test_key_123"
+
+
+def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, monkeypatch):
+    from app.routers.ingest import _resolve_social_audio_config
+
+    # Auto-fallback for OpenAI and Groq when active and no explicit Whisper URL is set
+    openai_cfg = config_module.LLMConfig(
+        provider="openai_compatible",
+        ollama_base_url="http://localhost:11434",
+        ollama_model="qwen4:32b",
+        openai_base_url="https://api.openai.com/v1",
+        openai_api_key="sk-openai-test",
+        openai_model="gpt-4o-mini",
+    )
+    assert _resolve_social_audio_config(openai_cfg, "", "", "") == (
+        "https://api.openai.com/v1",
+        "whisper-1",
+        "sk-openai-test",
+        "",
+    )
+
+    groq_cfg = config_module.LLMConfig(
+        provider="openai_compatible",
+        ollama_base_url="http://localhost:11434",
+        ollama_model="qwen4:32b",
+        openai_base_url="https://api.groq.com/openai/v1",
+        openai_api_key="gsk-groq-test",
+        openai_model="llama-3.3-70b-versatile",
+    )
+    assert _resolve_social_audio_config(groq_cfg, "", "", "") == (
+        "https://api.groq.com/openai/v1",
+        "whisper-large-v3-turbo",
+        "gsk-groq-test",
+        "",
+    )
+
+    # Explicit Whisper URL overrides OpenAI/Groq auto-fallback
+    assert _resolve_social_audio_config(groq_cfg, "http://192.168.1.50:8001", "small", "") == (
+        "http://192.168.1.50:8001",
+        "small",
+        "",
+        "",
+    )
+
+    # Insecure HTTP, non-standard port, non-OpenAI/Groq host, or missing key must NOT auto-fallback
+    for bad_url, bad_key in (
+        ("http://api.openai.com/v1", "sk-test"),
+        ("https://api.openai.com:8443/v1", "sk-test"),
+        ("https://openrouter.ai/api/v1", "sk-or-test"),
+        ("https://api.openai.com/v1", ""),
+    ):
+        bad_cfg = config_module.LLMConfig(
+            provider="openai_compatible",
+            ollama_base_url="http://localhost:11434",
+            ollama_model="qwen4:32b",
+            openai_base_url=bad_url,
+            openai_api_key=bad_key,
+            openai_model="gpt-4o-mini",
+        )
+        assert _resolve_social_audio_config(bad_cfg, "", "", "") == ("", "", "", "")
+
+    # API-level origin scoping for whisper_api_key (including env default override & clearing with empty URL)
+    db_file = tmp_path / "whisper_key.db"
+    test_engine = db_module.make_engine(str(db_file))
+    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
+    db_module.init_db(test_engine)
+    monkeypatch.setattr(db_module, "engine", test_engine)
+    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(config_module.settings, "static_dir", "")
+    monkeypatch.setattr(config_module.settings, "whisper_api_key", "env_secret_key")
+
+    captured: list[tuple[str, str]] = []
+
+    async def fake_check(url: str, *, api_key: str = ""):
+        captured.append((url, api_key))
+        return True, ["whisper-large-v3-turbo"], None
+
+    monkeypatch.setattr(whisper_client, "check_connection", fake_check)
+
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            r1 = client.put(
+                "/api/settings",
+                json={
+                    "whisper_base_url": "https://api.groq.com/openai/v1",
+                    "whisper_api_key": "gsk_secret_1",
+                    "whisper_model": "whisper-large-v3-turbo",
+                },
+            )
+            assert r1.status_code == 200
+            assert r1.json()["whisper_api_key_set"] is True
+            assert "gsk_secret_1" not in r1.text
+
+            # POST test to matching origin forwards saved key; different origin does NOT
+            assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.groq.com/openai/v1"}).status_code == 200
+            assert captured[-1] == ("https://api.groq.com/openai/v1", "gsk_secret_1")
+
+            assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.openai.com/v1"}).status_code == 200
+            assert captured[-1] == ("https://api.openai.com/v1", "")
+
+            # POST test with explicit pre-save key forwards that explicit key to the target origin
+            assert (
+                client.post(
+                    "/api/settings/whisper/test",
+                    json={"base_url": "https://api.openai.com/v1", "api_key": "sk-explicit-test"},
+                ).status_code
+                == 200
+            )
+            assert captured[-1] == ("https://api.openai.com/v1", "sk-explicit-test")
+
+            # GET test also enforces origin-scoped key forwarding
+            assert client.get("/api/settings/whisper/test?base_url=https://api.groq.com/openai/v1").status_code == 200
+            assert captured[-1] == ("https://api.groq.com/openai/v1", "gsk_secret_1")
+            assert client.get("/api/settings/whisper/test?base_url=https://api.openai.com/v1").status_code == 200
+            assert captured[-1] == ("https://api.openai.com/v1", "")
+
+            # End-to-end ingest forwards explicit whisper_api_key to social_extractor
+            ingest_seen: list[dict] = []
+
+            async def fake_extract(url: str, **kwargs):
+                ingest_seen.append(kwargs)
+                return social_extractor.SocialExtractionResult(
+                    text="Title: Pasta\n\nSpoken Audio Transcript:\nBoil pasta 8 min.",
+                    extraction_method="social_whisper",
+                    caption="",
+                    transcript="Boil pasta 8 min.",
+                    title="Pasta",
+                    uploader="Chef",
+                    used_whisper=True,
+                )
+
+            async def fake_parse(**kwargs):
+                return RecipeData(
+                    title="Pasta",
+                    ingredients=[{"item": "pasta", "amount": "200", "unit": "g"}],
+                    steps=[{"text": "Boil pasta 8 min.", "timer_minutes": 8}],
+                )
+
+            monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_extract)
+            monkeypatch.setattr(ollama_client, "chat_structured", fake_parse)
+
+            r_ing = client.post(
+                "/api/ingest/parse",
+                json={"url": "https://www.instagram.com/reel/C8key/", "transcribe_mode": "auto"},
+            )
+            assert r_ing.status_code == 200
+            assert ingest_seen[-1]["whisper_base_url"] == "https://api.groq.com/openai/v1"
+            assert ingest_seen[-1]["whisper_api_key"] == "gsk_secret_1"
+
+            # Disabling custom transcription via whisper_base_url="" ALWAYS clears key even if env default or payload key is set
+            r_disable = client.put(
+                "/api/settings",
+                json={"whisper_base_url": "", "whisper_api_key": "should_not_persist"},
+            )
+            assert r_disable.status_code == 200
+            assert r_disable.json()["whisper_base_url"] == ""
+            assert r_disable.json()["whisper_api_key_set"] is False
+
+            # Changing whisper_base_url origin without a new key clears saved key
+            assert (
+                client.put(
+                    "/api/settings",
+                    json={"whisper_base_url": "https://api.groq.com/openai/v1", "whisper_api_key": "gsk_secret_2"},
+                ).json()["whisper_api_key_set"]
+                is True
+            )
+            r2 = client.put("/api/settings", json={"whisper_base_url": "https://api.openai.com/v1"})
+            assert r2.status_code == 200
+            assert r2.json()["whisper_api_key_set"] is False
     finally:
         test_engine.dispose()

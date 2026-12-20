@@ -24,7 +24,7 @@ const PROVIDER_TABS = [
   { id: 'openai_compatible', label: 'OpenAI API', icon: Globe },
 ] as const;
 
-type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key';
+type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key' | 'whisper_api_key';
 
 function validateBeforeSave(formData: SettingsFormValues, settings: SettingsOut): string | null {
   if (formData.provider === 'gemini' && !settings.gemini_api_key_set && !formData.geminiApiKeyInput.trim()) {
@@ -104,11 +104,14 @@ export function SettingsPage() {
   );
 
   const testWhisperConnection = useCallback(
-    (url: string) => {
+    (url: string, overrideKey?: string) => {
       const cleaned = url.trim();
       if (!cleaned) { whisperTest.reset(); return; }
       void whisperTest.run(async (sig) => {
-        const res = await api.testWhisper(cleaned, sig);
+        const res = await api.testWhisper(
+          { base_url: cleaned, ...(overrideKey?.trim() ? { api_key: overrideKey.trim() } : {}) },
+          sig
+        );
         return {
           items: res.models,
           message: res.models.length > 0 ? `Connected to ${res.base_url} — ${res.models.length} model(s) listed.` : `Connected to ${res.base_url}.`,
@@ -161,14 +164,21 @@ export function SettingsPage() {
       else void testOpenAIConnection(updated.openai_base_url);
     }
     if (!updated.whisper_base_url) whisperTest.reset();
-    else if (prev?.whisper_base_url !== updated.whisper_base_url) testWhisperConnection(updated.whisper_base_url);
+    else if (prev?.whisper_base_url !== updated.whisper_base_url || Boolean(formData.whisperApiKeyInput.trim())) {
+      testWhisperConnection(updated.whisper_base_url);
+    }
   };
 
   const clearKeyMutation = useMutation({
     mutationFn: (field: ClearKeyTarget) => api.updateSettings({ [field]: '' }),
     onMutate: (field) => {
       setSaveError(null);
-      ({ gemini_api_key: geminiTest, anthropic_api_key: anthropicTest, openai_api_key: openaiTest })[field].abort();
+      ({
+        gemini_api_key: geminiTest,
+        anthropic_api_key: anthropicTest,
+        openai_api_key: openaiTest,
+        whisper_api_key: whisperTest,
+      })[field].abort();
     },
     onSuccess: (updated, field) => {
       queryClient.setQueryData(queryKeys.settings, updated);
@@ -179,6 +189,7 @@ export function SettingsPage() {
         gemini_api_key: [geminiTest, 'geminiApiKeyInput'] as const,
         anthropic_api_key: [anthropicTest, 'anthropicApiKeyInput'] as const,
         openai_api_key: [openaiTest, 'openaiApiKeyInput'] as const,
+        whisper_api_key: [whisperTest, 'whisperApiKeyInput'] as const,
       }[field];
       map[0].reset();
       setValue(map[1], '');
@@ -302,9 +313,11 @@ export function SettingsPage() {
           )}
 
           <WhisperSection
-            values={values} register={register} setValue={setValue} settings={settings}
+            values={values} register={register} setValue={setValue} saving={saving} settings={settings}
             testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
-            onTest={() => testWhisperConnection(values.whisperBaseUrl)}
+            onResetTest={whisperTest.reset}
+            onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
+            onClearKey={() => !saving && clearKeyMutation.mutate('whisper_api_key')}
           />
 
           <div className="flex items-center justify-between pt-2">

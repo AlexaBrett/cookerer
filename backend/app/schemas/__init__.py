@@ -35,6 +35,7 @@ from .api import (
     VersionDeleteOut,
     VersionDetailOut,
     VersionSummaryOut,
+    WhisperTestRequest,
 )
 from .common import OptHttpUrl, OptInt, OptStrippedText, OptTrimmedStr, StrippedText, TrimmedStr
 from .diff import (
@@ -128,6 +129,7 @@ __all__ = [
     "VersionDeleteOut",
     "VersionDetailOut",
     "VersionSummaryOut",
+    "WhisperTestRequest",
     "bowl_index_to_letter",
     "ensure_item_ids",
     "get_bowl_letter_map",
