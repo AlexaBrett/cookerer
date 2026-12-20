@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/coo
 ```
 
 1. In Unraid WebGUI → **Docker** → **Add Container** → select **`cookerer`** from the *Template* dropdown.
-2. Confirm the icon loads, the `/data` path and port `8000` appear cleanly, advanced provider keys are masked (`***`), and clicking the container icon → **WebUI** opens Cookerer cleanly.
+2. Confirm the icon loads, the `/data` path and port `8000` appear cleanly (`PUID`/`PGID` under *Show more settings*), and clicking the container icon → **WebUI** opens Cookerer where you can configure your AI provider live in **Settings**.
 
 ## 3. Submit to Unraid Community Applications
 
