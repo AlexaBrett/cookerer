@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, type UseFormRegisterReturn } from 'react-hook-form';
 import {
-  Check, CheckCircle2, ChefHat, Copy, Database, KeyRound, Mic, RefreshCw,
+  Bot, Check, CheckCircle2, ChefHat, Copy, Database, Globe, KeyRound, Mic, RefreshCw,
   Server, Smartphone, Sparkles, Trash2, XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -11,7 +11,9 @@ import {
   Alert, Badge, Button, Card, Field, INPUT_BASE_CLS, INPUT_CLS, MiseEnPlaceToggle, ProgressBar,
 } from '../components/ui';
 import { useProviderTest, type StatusMsg } from '../hooks/useProviderTest';
-import type { GeminiModelInfo, LLMProvider, OllamaModelInfo, SettingsOut } from '../types/recipe';
+import type {
+  AnthropicModelInfo, GeminiModelInfo, LLMProvider, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
+} from '../types/recipe';
 import { hasStepBowlRefs } from '../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { buildPrepVersionPayload, buildSyncVersionPayload, errMsg, isAbortError } from '../utils/recipeHelpers';
@@ -22,9 +24,35 @@ interface SettingsFormValues {
   model: string;
   geminiApiKeyInput: string;
   geminiModel: string;
+  openaiBaseUrl: string;
+  openaiApiKeyInput: string;
+  openaiModel: string;
+  anthropicApiKeyInput: string;
+  anthropicModel: string;
   whisperBaseUrl: string;
   whisperModel: string;
 }
+
+const OPENAI_PRESETS = [
+  { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-4.5' },
+  { label: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'Mistral', url: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' },
+  { label: 'xAI', url: 'https://api.x.ai/v1', model: 'grok-3-mini' },
+  { label: 'LM Studio', url: 'http://192.168.1.50:1234/v1', model: '' },
+  { label: 'vLLM', url: 'http://192.168.1.50:8000/v1', model: '' },
+  { label: 'llama.cpp', url: 'http://192.168.1.50:8080/v1', model: '' },
+] as const;
+
+const toOrigin = (raw: string | undefined): string => {
+  try {
+    const u = new URL((raw ?? '').trim());
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+};
 
 const toFormValues = (s: SettingsOut): SettingsFormValues => ({
   provider: s.llm_provider || 'ollama',
@@ -32,6 +60,11 @@ const toFormValues = (s: SettingsOut): SettingsFormValues => ({
   model: s.ollama_model,
   geminiApiKeyInput: '',
   geminiModel: s.gemini_model || 'gemini-2.5-flash',
+  openaiBaseUrl: s.openai_base_url || 'https://api.openai.com/v1',
+  openaiApiKeyInput: '',
+  openaiModel: s.openai_model || 'gpt-4o-mini',
+  anthropicApiKeyInput: '',
+  anthropicModel: s.anthropic_model || 'claude-sonnet-4-5',
   whisperBaseUrl: s.whisper_base_url || '',
   whisperModel: s.whisper_model || '',
 });
@@ -74,20 +107,59 @@ function ModelPickerField({
   );
 }
 
+function ApiKeyRow({
+  id, label, keySet, optional = false, placeholder, registration, saving, onClear, action, hint,
+}: {
+  id: string; label: string; keySet: boolean; optional?: boolean; placeholder: string;
+  registration: UseFormRegisterReturn; saving: boolean; onClear: () => void; action?: ReactNode; hint: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor={id} className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
+          <KeyRound className="h-3.5 w-3.5 text-[#C8553D]" aria-hidden="true" /> {label}
+          {optional && <span className="font-normal normal-case tracking-normal">(optional for local servers)</span>}
+        </label>
+        <div className="flex items-center gap-2">
+          <Badge tone={keySet ? 'emerald' : optional ? 'neutral' : 'amber'}>{keySet ? 'API key saved' : 'No key saved'}</Badge>
+          {keySet && (
+            <Button variant="textDanger" size="xs" onClick={onClear} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
+              Clear key
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input
+          id={id} type="password" autoComplete="new-password" required={!optional && !keySet}
+          placeholder={keySet ? 'Saved (enter a new key only to replace it)' : placeholder}
+          className={`${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`}
+          {...registration}
+        />
+        {action}
+      </div>
+      <p className="mt-1.5 text-xs text-[#6B6056]">{hint}</p>
+    </div>
+  );
+}
+
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
 
   const { register, handleSubmit, reset, setValue, watch, formState } = useForm<SettingsFormValues>({
     defaultValues: {
-      provider: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '',
-      geminiModel: 'gemini-2.5-flash', whisperBaseUrl: '', whisperModel: '',
+      provider: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '', geminiModel: 'gemini-2.5-flash',
+      openaiBaseUrl: 'https://api.openai.com/v1', openaiApiKeyInput: '', openaiModel: 'gpt-4o-mini',
+      anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', whisperBaseUrl: '', whisperModel: '',
     },
   });
   const values = watch();
 
   const ollamaTest = useProviderTest<OllamaModelInfo>('Could not connect to Ollama.');
   const geminiTest = useProviderTest<GeminiModelInfo>('Could not connect to Gemini API.');
+  const openaiTest = useProviderTest<OpenAIModelInfo>('Could not connect to OpenAI-compatible endpoint.');
+  const anthropicTest = useProviderTest<AnthropicModelInfo>('Could not connect to Anthropic API.');
   const whisperTest = useProviderTest<string>('Could not connect to Whisper server.');
 
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -134,6 +206,27 @@ export function SettingsPage() {
     [geminiTest.run]
   );
 
+  const testOpenAIConnection = useCallback(
+    (baseUrl: string, overrideKey?: string) =>
+      openaiTest.run(async (sig) => {
+        const res = await api.testOpenAI(
+          { base_url: baseUrl.trim() || undefined, ...(overrideKey?.trim() ? { api_key: overrideKey.trim() } : {}) },
+          sig
+        );
+        return { items: res.models, message: `Connected to ${res.base_url} — found ${res.models.length} model(s).` };
+      }),
+    [openaiTest.run]
+  );
+
+  const testAnthropicConnection = useCallback(
+    (overrideKey?: string) =>
+      anthropicTest.run(async (sig) => {
+        const res = await api.testAnthropic(overrideKey?.trim() || undefined, sig);
+        return { items: res.models, message: `Connected to Anthropic Claude API — found ${res.models.length} model(s).` };
+      }),
+    [anthropicTest.run]
+  );
+
   const testWhisperConnection = useCallback(
     (url: string) => {
       const cleaned = url.trim();
@@ -155,6 +248,8 @@ export function SettingsPage() {
   });
   const settings = settingsQuery.data ?? null;
   const geminiApiKeySet = Boolean(settings?.gemini_api_key_set);
+  const openaiApiKeySet = Boolean(settings?.openai_api_key_set);
+  const anthropicApiKeySet = Boolean(settings?.anthropic_api_key_set);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const hasSettings = Boolean(settings);
@@ -169,26 +264,33 @@ export function SettingsPage() {
   useEffect(() => {
     const s = settingsRef.current;
     if (!hasSettings || !s) return;
-    if ((s.llm_provider || 'ollama') === 'gemini') {
-      if (s.gemini_api_key_set) void testGeminiConnection();
-    } else {
-      void loadModels(s.ollama_base_url);
-    }
+    const active = s.llm_provider || 'ollama';
+    if (active === 'gemini') { if (s.gemini_api_key_set) void testGeminiConnection(); }
+    else if (active === 'anthropic') { if (s.anthropic_api_key_set) void testAnthropicConnection(); }
+    else if (active === 'openai_compatible') { if (s.openai_base_url) void testOpenAIConnection(s.openai_base_url); }
+    else void loadModels(s.ollama_base_url);
     if (s.whisper_base_url) testWhisperConnection(s.whisper_base_url);
-  }, [hasSettings, loadModels, testGeminiConnection, testWhisperConnection]);
+  }, [hasSettings, loadModels, testGeminiConnection, testOpenAIConnection, testAnthropicConnection, testWhisperConnection]);
 
+  type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key';
   const clearKeyMutation = useMutation({
-    mutationFn: () => api.updateSettings({ gemini_api_key: '' }),
-    onMutate: () => { setSaveError(null); geminiTest.abort(); },
-    onSuccess: (updated) => {
+    mutationFn: (field: ClearKeyTarget) => api.updateSettings({ [field]: '' }),
+    onMutate: (field) => {
+      setSaveError(null);
+      if (field === 'gemini_api_key') geminiTest.abort();
+      else if (field === 'anthropic_api_key') anthropicTest.abort();
+      else openaiTest.abort();
+    },
+    onSuccess: (updated, field) => {
       queryClient.setQueryData(queryKeys.settings, updated);
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
       if (!mountedRef.current) return;
-      geminiTest.reset();
-      setValue('geminiApiKeyInput', '');
+      if (field === 'gemini_api_key') { geminiTest.reset(); setValue('geminiApiKeyInput', ''); }
+      else if (field === 'anthropic_api_key') { anthropicTest.reset(); setValue('anthropicApiKeyInput', ''); }
+      else { openaiTest.reset(); setValue('openaiApiKeyInput', ''); }
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear Gemini API key.')); },
+    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear API key.')); },
   });
 
   const saveMutation = useMutation({
@@ -201,15 +303,28 @@ export function SettingsPage() {
               ...(formData.baseUrl.trim() ? { ollama_base_url: formData.baseUrl.trim() } : {}),
               ...(formData.model.trim() ? { ollama_model: formData.model.trim() } : {}),
             }
-          : {
-              ...(formData.geminiModel.trim() ? { gemini_model: formData.geminiModel.trim() } : {}),
-              ...(formData.geminiApiKeyInput.trim() ? { gemini_api_key: formData.geminiApiKeyInput.trim() } : {}),
-            }),
+          : formData.provider === 'gemini'
+            ? {
+                ...(formData.geminiModel.trim() ? { gemini_model: formData.geminiModel.trim() } : {}),
+                ...(formData.geminiApiKeyInput.trim() ? { gemini_api_key: formData.geminiApiKeyInput.trim() } : {}),
+              }
+            : formData.provider === 'anthropic'
+              ? {
+                  ...(formData.anthropicModel.trim() ? { anthropic_model: formData.anthropicModel.trim() } : {}),
+                  ...(formData.anthropicApiKeyInput.trim() ? { anthropic_api_key: formData.anthropicApiKeyInput.trim() } : {}),
+                }
+              : {
+                  ...(formData.openaiBaseUrl.trim() ? { openai_base_url: formData.openaiBaseUrl.trim() } : {}),
+                  ...(formData.openaiModel.trim() ? { openai_model: formData.openaiModel.trim() } : {}),
+                  ...(formData.openaiApiKeyInput.trim() ? { openai_api_key: formData.openaiApiKeyInput.trim() } : {}),
+                }),
         ...(formData.whisperModel.trim() ? { whisper_model: formData.whisperModel.trim() } : {}),
       }),
     onSuccess: (updated, formData) => {
       const prev = queryClient.getQueryData<SettingsOut>(queryKeys.settings);
-      const replacedKey = formData.provider === 'gemini' && Boolean(formData.geminiApiKeyInput.trim());
+      const replacedGemini = formData.provider === 'gemini' && Boolean(formData.geminiApiKeyInput.trim());
+      const replacedAnthropic = formData.provider === 'anthropic' && Boolean(formData.anthropicApiKeyInput.trim());
+      const replacedOpenAI = formData.provider === 'openai_compatible' && Boolean(formData.openaiApiKeyInput.trim());
       queryClient.setQueryData(queryKeys.settings, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
       if (!mountedRef.current) return;
@@ -220,8 +335,14 @@ export function SettingsPage() {
       if (updated.llm_provider === 'ollama' && (!prev || prev.llm_provider !== 'ollama' || prev.ollama_base_url !== updated.ollama_base_url)) {
         void loadModels(updated.ollama_base_url);
       }
-      if (updated.llm_provider === 'gemini' && updated.gemini_api_key_set && (!prev || prev.llm_provider !== 'gemini' || replacedKey || geminiTest.items.length === 0)) {
+      if (updated.llm_provider === 'gemini' && updated.gemini_api_key_set && (!prev || prev.llm_provider !== 'gemini' || replacedGemini || geminiTest.items.length === 0)) {
         void testGeminiConnection();
+      }
+      if (updated.llm_provider === 'anthropic' && updated.anthropic_api_key_set && (!prev || prev.llm_provider !== 'anthropic' || replacedAnthropic || anthropicTest.items.length === 0)) {
+        void testAnthropicConnection();
+      }
+      if (updated.llm_provider === 'openai_compatible' && (!prev || prev.llm_provider !== 'openai_compatible' || prev.openai_base_url !== updated.openai_base_url || replacedOpenAI || openaiTest.items.length === 0)) {
+        void testOpenAIConnection(updated.openai_base_url);
       }
       if (!updated.whisper_base_url) whisperTest.reset();
       else if (prev?.whisper_base_url !== updated.whisper_base_url) testWhisperConnection(updated.whisper_base_url);
@@ -319,6 +440,10 @@ export function SettingsPage() {
       setSaveError('Enter a Google Gemini API key before activating Gemini.');
       return;
     }
+    if (formData.provider === 'anthropic' && !anthropicApiKeySet && !formData.anthropicApiKeyInput.trim()) {
+      setSaveError('Enter an Anthropic API key before activating Claude.');
+      return;
+    }
     setSaveError(null);
     setSavedToast(false);
     saveMutation.mutate(formData);
@@ -342,13 +467,16 @@ export function SettingsPage() {
 
   const displayError = saveError ?? (settingsQuery.error ? errMsg(settingsQuery.error, 'Failed to load settings.') : null);
   const urlInputCls = `${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`;
+  const savedOpenaiOrigin = toOrigin(settings?.openai_base_url);
+  const openaiOriginMatchesSaved = Boolean(savedOpenaiOrigin) && toOrigin(values.openaiBaseUrl) === savedOpenaiOrigin;
+  const effectiveOpenaiKeySet = openaiApiKeySet && openaiOriginMatchesSaved;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">Settings</h1>
         <p className="mt-1 text-sm text-[#6B6056]">
-          Switch live between your local Unraid Ollama server and Google Gemini API without restarting the container.
+          Switch live between local LLMs (Ollama, LM Studio, vLLM, llama.cpp) and cloud APIs (Gemini, Claude, OpenAI, OpenRouter, Groq) without restarting.
         </p>
       </div>
 
@@ -359,10 +487,12 @@ export function SettingsPage() {
               <Sparkles className="h-5 w-5 text-[#C8553D]" />
               <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-[#1F1B18]">AI Provider</h2>
             </div>
-            <div role="group" aria-labelledby="ai-provider-heading" className="grid grid-cols-2 gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1">
+            <div role="group" aria-labelledby="ai-provider-heading" className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-1 sm:grid-cols-4">
               {([
-                { id: 'ollama', label: 'Local Ollama', icon: Server },
-                { id: 'gemini', label: 'Google Gemini API', icon: Sparkles },
+                { id: 'ollama', label: 'Ollama', icon: Server },
+                { id: 'gemini', label: 'Gemini', icon: Sparkles },
+                { id: 'anthropic', label: 'Claude', icon: Bot },
+                { id: 'openai_compatible', label: 'OpenAI API', icon: Globe },
               ] as const).map(({ id: pId, label, icon: Icon }) => (
                 <button
                   key={pId}
@@ -370,16 +500,19 @@ export function SettingsPage() {
                   aria-pressed={values.provider === pId}
                   disabled={saving || settings === null}
                   onClick={() => {
-                    if (pId === 'ollama') geminiTest.abort(); else ollamaTest.abort();
+                    if (pId !== 'ollama') ollamaTest.abort();
+                    if (pId !== 'gemini') geminiTest.abort();
+                    if (pId !== 'anthropic') anthropicTest.abort();
+                    if (pId !== 'openai_compatible') openaiTest.abort();
                     setSaveError(null);
                     setValue('provider', pId, { shouldDirty: true });
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
                     values.provider === pId ? 'bg-[#1F1B18] text-white shadow-xs' : 'text-[#6B6056] hover:text-[#1F1B18]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
             </div>
@@ -387,7 +520,7 @@ export function SettingsPage() {
 
           {displayError && <Alert tone="error" size="sm">{displayError}</Alert>}
 
-          {values.provider === 'ollama' ? (
+          {values.provider === 'ollama' && (
             <div key="ollama" className="space-y-4">
               <Field
                 label="Ollama Base URL"
@@ -412,36 +545,21 @@ export function SettingsPage() {
                 }))}
               />
             </div>
-          ) : (
+          )}
+
+          {values.provider === 'gemini' && (
             <div key="gemini" className="space-y-4">
-              <div>
-                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="gemini-api-key" className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B6056]">
-                    <KeyRound className="h-3.5 w-3.5 text-[#C8553D]" aria-hidden="true" /> Gemini API Key
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Badge tone={geminiApiKeySet ? 'emerald' : 'amber'}>{geminiApiKeySet ? 'API key saved' : 'No key saved'}</Badge>
-                    {geminiApiKeySet && (
-                      <Button variant="textDanger" size="xs" onClick={() => !saving && clearKeyMutation.mutate()} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
-                        Clear key
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    id="gemini-api-key" type="password" autoComplete="new-password" required={!geminiApiKeySet}
-                    placeholder={geminiApiKeySet ? 'Saved (enter a new key only to replace it)' : 'AIza... (from Google AI Studio)'}
-                    className={urlInputCls} {...register('geminiApiKeyInput')}
-                  />
+              <ApiKeyRow
+                id="gemini-api-key" label="Gemini API Key" keySet={geminiApiKeySet} saving={saving}
+                placeholder="AIza... (from Google AI Studio)" registration={register('geminiApiKeyInput')}
+                onClear={() => !saving && clearKeyMutation.mutate('gemini_api_key')}
+                action={
                   <Button variant="secondary" size="sm" onClick={() => void testGeminiConnection(values.geminiApiKeyInput)} disabled={geminiTest.testing || saving || (!values.geminiApiKeyInput.trim() && !geminiApiKeySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${geminiTest.testing ? 'animate-spin' : ''}`} />}>
                     Test &amp; Load Models
                   </Button>
-                </div>
-                <p className="mt-1.5 text-xs text-[#6B6056]">
-                  Stored server-side and never sent back to the browser. Bonus: when Gemini is active and no Whisper server is set, spoken Instagram Reels are automatically transcribed via Gemini&apos;s native audio input.
-                </p>
-              </div>
+                }
+                hint="Stored server-side and never sent back to the browser. Bonus: when Gemini is active and no Whisper server is set, spoken Instagram Reels are automatically transcribed via Gemini's native audio input."
+              />
               <StatusBanner status={geminiTest.status} />
               <ModelPickerField
                 id="gemini-model" label="Active Gemini Model" selectAriaLabel="Select available Gemini model"
@@ -450,6 +568,99 @@ export function SettingsPage() {
                 options={geminiTest.items.map((m) => ({
                   value: m.name,
                   label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
+                }))}
+              />
+            </div>
+          )}
+
+          {values.provider === 'anthropic' && (
+            <div key="anthropic" className="space-y-4">
+              <ApiKeyRow
+                id="anthropic-api-key" label="Anthropic API Key" keySet={anthropicApiKeySet} saving={saving}
+                placeholder="sk-ant-... (from console.anthropic.com)" registration={register('anthropicApiKeyInput')}
+                onClear={() => !saving && clearKeyMutation.mutate('anthropic_api_key')}
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => void testAnthropicConnection(values.anthropicApiKeyInput)} disabled={anthropicTest.testing || saving || (!values.anthropicApiKeyInput.trim() && !anthropicApiKeySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${anthropicTest.testing ? 'animate-spin' : ''}`} />}>
+                    Test &amp; Load Models
+                  </Button>
+                }
+                hint="Stored server-side and never sent back to the browser. Uses Anthropic's Messages API with structured tool output."
+              />
+              <StatusBanner status={anthropicTest.status} />
+              <ModelPickerField
+                id="anthropic-model" label="Active Claude Model" selectAriaLabel="Select available Claude model"
+                value={values.anthropicModel} onSelectOption={(v) => setValue('anthropicModel', v, { shouldDirty: true })} registration={register('anthropicModel')}
+                placeholder="claude-sonnet-4-5" required
+                options={anthropicTest.items.map((m) => ({
+                  value: m.name,
+                  label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
+                }))}
+              />
+            </div>
+          )}
+
+          {values.provider === 'openai_compatible' && (
+            <div key="openai_compatible" className="space-y-4">
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold uppercase tracking-wider text-[#6B6056]">Quick Presets</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {OPENAI_PRESETS.map((preset) => {
+                    const active = values.openaiBaseUrl.trim().replace(/\/+$/, '').toLowerCase() === preset.url.toLowerCase();
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          openaiTest.reset();
+                          setValue('openaiBaseUrl', preset.url, { shouldDirty: true });
+                          if (preset.model) setValue('openaiModel', preset.model, { shouldDirty: true });
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? 'border-[#1F1B18] bg-[#1F1B18] text-white'
+                            : 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056] hover:border-[#C8553D]/40 hover:text-[#1F1B18]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Field
+                label="OpenAI-Compatible Base URL"
+                htmlFor="openai-base-url"
+                hint={<>Works with OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp, LocalAI, and LiteLLM (include <code className="font-mono">/v1</code>).</>}
+              >
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input id="openai-base-url" type="url" placeholder="https://api.openai.com/v1" className={urlInputCls} required {...register('openaiBaseUrl')} />
+                  <Button variant="secondary" size="sm" onClick={() => void testOpenAIConnection(values.openaiBaseUrl, values.openaiApiKeyInput)} disabled={openaiTest.testing || saving || !values.openaiBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${openaiTest.testing ? 'animate-spin' : ''}`} />}>
+                    Test &amp; Load Models
+                  </Button>
+                </div>
+              </Field>
+
+              <ApiKeyRow
+                id="openai-api-key" label="API Key" keySet={effectiveOpenaiKeySet} optional saving={saving}
+                placeholder="sk-... (leave blank for keyless local servers)" registration={register('openaiApiKeyInput')}
+                onClear={() => !saving && clearKeyMutation.mutate('openai_api_key')}
+                hint={
+                  openaiApiKeySet && !openaiOriginMatchesSaved
+                    ? 'Endpoint host changed — saving without entering a new key will clear the previously saved key so it is never sent to a different server.'
+                    : 'Stored server-side and never sent back to the browser. Saved keys are only sent to the matching saved endpoint host.'
+                }
+              />
+
+              <StatusBanner status={openaiTest.status} />
+              <ModelPickerField
+                id="openai-model" label="Active Model" selectAriaLabel="Select available model"
+                value={values.openaiModel} onSelectOption={(v) => setValue('openaiModel', v, { shouldDirty: true })} registration={register('openaiModel')}
+                placeholder="gpt-4o-mini" required
+                options={openaiTest.items.map((m) => ({
+                  value: m.name,
+                  label: `${m.name}${m.owned_by ? ` (${m.owned_by})` : ''}`,
                 }))}
               />
             </div>
@@ -608,6 +819,8 @@ export function SettingsPage() {
             <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}
             <code className="font-mono">{settings.env_defaults.ollama_model}</code>
             {settings.env_defaults.gemini_model && <> · <code className="font-mono">{settings.env_defaults.gemini_model}</code></>}
+            {settings.env_defaults.anthropic_model && <> · <code className="font-mono">{settings.env_defaults.anthropic_model}</code></>}
+            {settings.env_defaults.openai_model && <> · <code className="font-mono">{settings.env_defaults.openai_model}</code></>}
           </div>
         </Card>
       )}

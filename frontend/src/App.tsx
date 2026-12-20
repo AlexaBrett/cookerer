@@ -14,15 +14,22 @@ import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
 
+const PROVIDER_NAMES = {
+  ollama: 'Ollama',
+  gemini: 'Gemini',
+  anthropic: 'Claude',
+  openai_compatible: 'OpenAI API',
+} as const;
+
 function getLlmStatus(health: HealthResponse | null) {
   if (!health) return null;
   const llm = health.llm ?? { provider: 'ollama' as const, target: health.ollama.base_url, ...health.ollama };
-  const name = llm.provider === 'gemini' ? 'Gemini' : 'Ollama';
+  const name = PROVIDER_NAMES[llm.provider] ?? 'LLM';
   if (!llm.reachable) {
-    const missingKey = llm.provider === 'gemini' && Boolean(llm.error?.toLowerCase().includes('not configured'));
+    const missingKey = (llm.provider === 'gemini' || llm.provider === 'anthropic') && Boolean(llm.error?.toLowerCase().includes('not configured'));
     return {
       healthy: false, dot: 'bg-rose-500', pill: 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100',
-      label: missingKey ? 'Gemini key needed' : `${name} offline`, title: llm.error ?? `${name} unreachable`,
+      label: missingKey ? `${name} key needed` : `${name} offline`, title: llm.error ?? `${name} unreachable`,
     };
   }
   if (!llm.model_available) {
@@ -33,7 +40,7 @@ function getLlmStatus(health: HealthResponse | null) {
   }
   return {
     healthy: true, dot: 'bg-emerald-500', pill: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-    label: llm.provider === 'gemini' ? `Gemini · ${llm.model}` : llm.model, title: `${name} (${llm.model}) — Connected`,
+    label: llm.provider === 'ollama' ? llm.model : `${name} · ${llm.model}`, title: `${name} (${llm.model}) — Connected`,
   };
 }
 

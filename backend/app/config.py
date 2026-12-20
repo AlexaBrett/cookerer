@@ -7,6 +7,16 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.orm import Session
 
+LLMProvider = Literal["ollama", "gemini", "openai_compatible", "anthropic"]
+_VALID_PROVIDERS: set[str] = {"ollama", "gemini", "openai_compatible", "anthropic"}
+
+
+def normalize_provider(raw: str | None) -> LLMProvider:
+    cleaned = (raw or "").strip().lower()
+    if cleaned in _VALID_PROVIDERS:
+        return cleaned  # type: ignore[return-value]
+    return "ollama"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -17,6 +27,11 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen4:32b"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-4-5"
     whisper_base_url: str = ""
     whisper_model: str = "Systran/faster-whisper-small"
     ytdlp_cookies_path: str = "/data/cookies.txt"
@@ -33,15 +48,36 @@ settings = Settings()
 
 @dataclass(frozen=True)
 class LLMConfig:
-    provider: Literal["ollama", "gemini"]
+    provider: LLMProvider
     ollama_base_url: str
     ollama_model: str
-    gemini_api_key: str = field(repr=False)
-    gemini_model: str
+    gemini_api_key: str = field(repr=False, default="")
+    gemini_model: str = "gemini-2.5-flash"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str = field(repr=False, default="")
+    openai_model: str = "gpt-4o-mini"
+    anthropic_api_key: str = field(repr=False, default="")
+    anthropic_model: str = "claude-sonnet-4-5"
 
     @property
     def active_model(self) -> str:
-        return self.gemini_model if self.provider == "gemini" else self.ollama_model
+        if self.provider == "gemini":
+            return self.gemini_model
+        if self.provider == "openai_compatible":
+            return self.openai_model
+        if self.provider == "anthropic":
+            return self.anthropic_model
+        return self.ollama_model
+
+    @property
+    def active_target(self) -> str:
+        if self.provider == "gemini":
+            return "Google Gemini API"
+        if self.provider == "anthropic":
+            return "Anthropic Claude API"
+        if self.provider == "openai_compatible":
+            return self.openai_base_url
+        return self.ollama_base_url
 
 
 def cookies_file_exists() -> bool:
@@ -57,16 +93,35 @@ def _load_overrides(db: Session, keys: list[str]) -> dict[str, str]:
 
 
 def get_effective_llm_config(db: Session) -> LLMConfig:
-    """Return full effective LLM configuration (Ollama + Gemini) with DB overrides applied."""
-    ov = _load_overrides(db, ["llm_provider", "ollama_base_url", "ollama_model", "gemini_api_key", "gemini_model"])
-    raw_provider = (ov.get("llm_provider") or settings.llm_provider or "ollama").strip().lower()
+    """Return full effective LLM configuration across all providers with DB overrides applied."""
+    ov = _load_overrides(
+        db,
+        [
+            "llm_provider",
+            "ollama_base_url",
+            "ollama_model",
+            "gemini_api_key",
+            "gemini_model",
+            "openai_base_url",
+            "openai_api_key",
+            "openai_model",
+            "anthropic_api_key",
+            "anthropic_model",
+        ],
+    )
+    provider = normalize_provider(ov.get("llm_provider") or settings.llm_provider)
     raw_gemini_model = (ov.get("gemini_model") or settings.gemini_model).strip().removeprefix("models/")
     return LLMConfig(
-        provider="gemini" if raw_provider == "gemini" else "ollama",
+        provider=provider,
         ollama_base_url=(ov.get("ollama_base_url") or settings.ollama_base_url).strip().rstrip("/"),
         ollama_model=(ov.get("ollama_model") or settings.ollama_model).strip(),
         gemini_api_key=ov["gemini_api_key"] if "gemini_api_key" in ov else settings.gemini_api_key.strip(),
         gemini_model=raw_gemini_model or "gemini-2.5-flash",
+        openai_base_url=(ov.get("openai_base_url") or settings.openai_base_url).strip().rstrip("/"),
+        openai_api_key=ov["openai_api_key"] if "openai_api_key" in ov else settings.openai_api_key.strip(),
+        openai_model=(ov.get("openai_model") or settings.openai_model).strip() or "gpt-4o-mini",
+        anthropic_api_key=ov["anthropic_api_key"] if "anthropic_api_key" in ov else settings.anthropic_api_key.strip(),
+        anthropic_model=(ov.get("anthropic_model") or settings.anthropic_model).strip() or "claude-sonnet-4-5",
     )
 
 

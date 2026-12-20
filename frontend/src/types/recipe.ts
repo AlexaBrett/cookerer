@@ -2,7 +2,7 @@ export type PrepBowlColor = '' | 'terracotta' | 'amber' | 'sage' | 'teal' | 'sky
 export type PrepJitPlacement = '' | 'upfront' | 'during_step';
 export type ModeSyncStale = '' | 'mise_en_place' | 'cookbook';
 export type RecipeEditMode = 'cookbook' | 'mise_en_place';
-export type LLMProvider = 'ollama' | 'gemini';
+export type LLMProvider = 'ollama' | 'gemini' | 'openai_compatible' | 'anthropic';
 
 export interface IngredientItem {
   id: string; item: string; amount: string; unit: string; notes: string; group: string;
@@ -133,17 +133,29 @@ export interface HealthResponse {
 
 export interface SettingsOut {
   llm_provider: LLMProvider; ollama_base_url: string; ollama_model: string;
-  gemini_model: string; gemini_api_key_set: boolean; whisper_base_url: string; whisper_model: string;
+  gemini_model: string; gemini_api_key_set: boolean;
+  openai_base_url: string; openai_model: string; openai_api_key_set: boolean;
+  anthropic_model: string; anthropic_api_key_set: boolean;
+  whisper_base_url: string; whisper_model: string;
   cookies_file_present: boolean; ytdlp_cookies_path: string; database_path: string;
   env_defaults: {
     llm_provider?: LLMProvider; ollama_base_url: string; ollama_model: string;
-    gemini_model?: string; whisper_base_url?: string; whisper_model?: string;
+    gemini_model?: string; openai_base_url?: string; openai_model?: string; anthropic_model?: string;
+    whisper_base_url?: string; whisper_model?: string;
   };
 }
 
 export interface GeminiModelInfo {
   name: string; display_name: string; description: string;
   input_token_limit: number | null; output_token_limit: number | null;
+}
+
+export interface OpenAIModelInfo {
+  name: string; owned_by: string;
+}
+
+export interface AnthropicModelInfo {
+  name: string; display_name: string;
 }
 
 export interface OllamaModelInfo {
