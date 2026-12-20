@@ -1,10 +1,10 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, Bot, Send, Sparkles, Trash2, User } from 'lucide-react';
+import { ArrowRight, Bot, Check, Clock, NotebookPen, Send, Sparkles, Trash2, User } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
-import { isChatDraftActionActive, parseChatMessage } from '../utils/chatActions';
-import { getSafeExternalUrl } from '../utils/recipeHelpers';
+import { formatTimerDurationLabel, isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../utils/chatActions';
+import { errMsg, getSafeExternalUrl } from '../utils/recipeHelpers';
 import { Alert, Button } from './ui';
 
 interface ChatPanelProps {
@@ -16,6 +16,10 @@ interface ChatPanelProps {
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
+  onStartTimer?: (seconds: number, label: string) => void;
+  onSaveNote?: (content: string) => Promise<void>;
+  savedNoteContents?: ReadonlySet<string>;
+  activeVersionNumber?: number;
   showHeaderDraftButton?: boolean;
   draftButtonLabel?: string;
   draftSuggestionTitle?: string;
@@ -67,13 +71,92 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, isUser = false }: { text
 function resolveVisibleAssistantText(
   rawContent: string,
   parsed: ReturnType<typeof parseChatMessage>,
-  showDraftCard: boolean
+  showDraftCard: boolean,
+  hasVisibleKitchenAction: boolean
 ): string {
   if (parsed.displayText) return parsed.displayText;
   if (showDraftCard) return 'Ready to draft these changes:';
   if (parsed.applyDraftInstruction) return 'Updating the draft...';
+  if (hasVisibleKitchenAction) return '';
   if (parsed.draftSuggestion) return parsed.draftSuggestion;
-  return parsed.hadDraftTag ? '' : rawContent;
+  return parsed.hadActionTag ? '' : rawContent;
+}
+
+function TimerActionButton({
+  action, disabled, onStart,
+}: {
+  action: ChatTimerAction; disabled: boolean; onStart: (seconds: number, label: string) => void;
+}) {
+  const [recentlyStarted, setRecentlyStarted] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+  const dur = formatTimerDurationLabel(action.seconds);
+
+  useEffect(() => () => {
+    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+  }, []);
+
+  const handleClick = () => {
+    onStart(action.seconds, action.label);
+    setRecentlyStarted(true);
+    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => setRecentlyStarted(false), 2500);
+  };
+
+  return (
+    <Button
+      variant={recentlyStarted ? 'softSage' : 'secondary'}
+      size="xs"
+      disabled={disabled}
+      onClick={handleClick}
+      icon={recentlyStarted ? <Check className="h-3 w-3 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 text-terracotta" aria-hidden="true" />}
+    >
+      {recentlyStarted ? `Started · ${dur} (${action.label})` : `Start ${dur} timer · ${action.label}`}
+    </Button>
+  );
+}
+
+function SaveNoteActionCard({
+  noteText, versionNumber, alreadySaved, disabled, onSaveNote,
+}: {
+  noteText: string; versionNumber?: number; alreadySaved: boolean; disabled: boolean; onSaveNote: (content: string) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const verLabel = versionNumber ? `v${versionNumber}` : 'this version';
+  const isSaved = alreadySaved || justSaved;
+
+  const handleSave = async () => {
+    if (saving || isSaved) return;
+    setSaving(true);
+    setSaveErr(null);
+    try {
+      await onSaveNote(noteText);
+      setJustSaved(true);
+    } catch (err) {
+      setSaveErr(errMsg(err, 'Could not save note. Try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 rounded-xl border border-sage/30 bg-sage-soft/50 p-2.5">
+      <p title={noteText} className="line-clamp-3 text-xs leading-snug text-ink-soft">“{noteText}”</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button
+          variant={isSaved ? 'softSage' : 'sage'}
+          size="xs"
+          disabled={disabled || saving || isSaved}
+          onClick={() => void handleSave()}
+          icon={isSaved ? <Check className="h-3 w-3" aria-hidden="true" /> : <NotebookPen className="h-3 w-3" aria-hidden="true" />}
+        >
+          {isSaved ? `Saved to ${verLabel} notes` : saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
+        </Button>
+        {saveErr && <span className="text-[11px] text-rose-700">{saveErr}</span>}
+      </div>
+    </div>
+  );
 }
 
 function DraftSuggestionCard({
@@ -116,42 +199,124 @@ function ChatAvatar({ role }: { role: 'user' | 'assistant' }) {
   );
 }
 
+function AssistantMessageActions({
+  messageId, activeVersionId, timerActions, noteAction, savedNoteContents, activeSuggestion, activeVersionNumber, draftSuggestionTitle,
+  draftSuggestionActionLabel, drafting, isStreaming, onStartTimer, onSaveNote, onDraftFromChat,
+}: {
+  messageId: string;
+  activeVersionId?: string;
+  timerActions: ChatTimerAction[];
+  noteAction: string | null;
+  savedNoteContents?: ReadonlySet<string>;
+  activeSuggestion: string | null;
+  activeVersionNumber?: number;
+  draftSuggestionTitle: string;
+  draftSuggestionActionLabel: string;
+  drafting: boolean;
+  isStreaming: boolean;
+  onStartTimer?: (seconds: number, label: string) => void;
+  onSaveNote?: (content: string) => Promise<void>;
+  onDraftFromChat?: (instruction?: string) => void;
+}) {
+  return (
+    <>
+      {timerActions.length > 0 && onStartTimer && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {timerActions.map((act) => (
+            <TimerActionButton key={`${act.seconds}-${act.label}`} action={act} disabled={isStreaming} onStart={onStartTimer} />
+          ))}
+        </div>
+      )}
+      {noteAction && onSaveNote && (
+        <SaveNoteActionCard
+          key={`${messageId}-${activeVersionId ?? ''}`}
+          noteText={noteAction}
+          versionNumber={activeVersionNumber}
+          alreadySaved={Boolean(savedNoteContents?.has(noteAction.trim()))}
+          disabled={isStreaming}
+          onSaveNote={onSaveNote}
+        />
+      )}
+      {activeSuggestion && onDraftFromChat && (
+        <DraftSuggestionCard
+          title={draftSuggestionTitle}
+          actionLabel={draftSuggestionActionLabel}
+          suggestion={activeSuggestion}
+          drafting={drafting}
+          isStreaming={isStreaming}
+          onDraft={onDraftFromChat}
+        />
+      )}
+    </>
+  );
+}
+
+function resolveBubbleContent(
+  msg: ChatMessageOut,
+  opts: {
+    activeVersionId?: string;
+    latestVersionCreatedAt?: string | null;
+    hasDraftHandler: boolean;
+    hasTimerHandler: boolean;
+    hasNoteHandler: boolean;
+  }
+) {
+  if (msg.role === 'user') {
+    return { isUserMsg: true, visibleText: msg.content, activeSuggestion: null, timerActions: [] as ChatTimerAction[], noteAction: null };
+  }
+  const parsed = parseChatMessage(msg.content, false);
+  const canDraft = Boolean(parsed.draftSuggestion && opts.hasDraftHandler && isChatDraftActionActive(msg, opts.activeVersionId, opts.latestVersionCreatedAt));
+  const versionMatches = !opts.activeVersionId || msg.version_id === opts.activeVersionId;
+  const timerActions = opts.hasTimerHandler ? parsed.timerActions : [];
+  const noteAction = opts.hasNoteHandler && versionMatches ? parsed.noteAction : null;
+  const hasVisibleKitchenAction = timerActions.length > 0 || Boolean(noteAction);
+  return {
+    isUserMsg: false,
+    visibleText: resolveVisibleAssistantText(msg.content, parsed, canDraft, hasVisibleKitchenAction),
+    activeSuggestion: canDraft ? parsed.draftSuggestion : null,
+    timerActions,
+    noteAction,
+  };
+}
+
 function ChatMessageBubble({
-  msg, activeVersionId, latestVersionCreatedAt, onDraftFromChat,
+  msg, activeVersionId, activeVersionNumber, savedNoteContents, latestVersionCreatedAt, onDraftFromChat, onStartTimer, onSaveNote,
   draftSuggestionTitle, draftSuggestionActionLabel, drafting, isStreaming,
 }: {
   msg: ChatMessageOut;
   activeVersionId?: string;
+  activeVersionNumber?: number;
+  savedNoteContents?: ReadonlySet<string>;
   latestVersionCreatedAt?: string | null;
   onDraftFromChat?: (instruction?: string) => void;
+  onStartTimer?: (seconds: number, label: string) => void;
+  onSaveNote?: (content: string) => Promise<void>;
   draftSuggestionTitle: string;
   draftSuggestionActionLabel: string;
   drafting: boolean;
   isStreaming: boolean;
 }) {
-  const isUserMsg = msg.role === 'user';
-  const parsed = isUserMsg ? null : parseChatMessage(msg.content, false);
-  const activeSuggestion =
-    parsed?.draftSuggestion && onDraftFromChat && isChatDraftActionActive(msg, activeVersionId, latestVersionCreatedAt)
-      ? parsed.draftSuggestion
-      : null;
-  const visibleText = isUserMsg ? msg.content : resolveVisibleAssistantText(msg.content, parsed!, Boolean(activeSuggestion));
+  const { isUserMsg, visibleText, activeSuggestion, timerActions, noteAction } = resolveBubbleContent(msg, {
+    activeVersionId, latestVersionCreatedAt,
+    hasDraftHandler: Boolean(onDraftFromChat),
+    hasTimerHandler: Boolean(onStartTimer),
+    hasNoteHandler: Boolean(onSaveNote),
+  });
 
-  if (!visibleText && !activeSuggestion) return null;
+  if (!visibleText && !activeSuggestion && timerActions.length === 0 && !noteAction) return null;
 
   return (
     <div className={`flex gap-2.5 ${isUserMsg ? 'justify-end' : 'justify-start'}`}>
       {!isUserMsg && <ChatAvatar role="assistant" />}
       <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-ink text-white' : 'border border-border-warm bg-white text-ink'}`}>
         {visibleText && <ChatMarkdown text={visibleText} isUser={isUserMsg} />}
-        {activeSuggestion && (
-          <DraftSuggestionCard
-            title={draftSuggestionTitle}
-            actionLabel={draftSuggestionActionLabel}
-            suggestion={activeSuggestion}
-            drafting={drafting}
-            isStreaming={isStreaming}
-            onDraft={onDraftFromChat!}
+        {!isUserMsg && (
+          <AssistantMessageActions
+            messageId={msg.id} activeVersionId={activeVersionId} savedNoteContents={savedNoteContents}
+            timerActions={timerActions} noteAction={noteAction} activeSuggestion={activeSuggestion}
+            activeVersionNumber={activeVersionNumber} draftSuggestionTitle={draftSuggestionTitle}
+            draftSuggestionActionLabel={draftSuggestionActionLabel} drafting={drafting} isStreaming={isStreaming}
+            onStartTimer={onStartTimer} onSaveNote={onSaveNote} onDraftFromChat={onDraftFromChat}
           />
         )}
       </div>
@@ -160,13 +325,45 @@ function ChatMessageBubble({
   );
 }
 
-function StreamingBubble({ streamingText, hasDraftAction }: { streamingText: string; hasDraftAction: boolean }) {
+const PENDING_STREAM_LABELS: Record<'apply' | 'timer' | 'note' | 'draft' | 'unknown', string> = {
+  apply: 'Preparing draft update...',
+  timer: 'Preparing timer shortcut...',
+  note: 'Preparing cook note shortcut...',
+  draft: 'Preparing update shortcut...',
+  unknown: 'Preparing shortcut...',
+};
+
+function resolvePendingStreamLabel(
+  parsed: ReturnType<typeof parseChatMessage>,
+  enabled: { draft: boolean; timer: boolean; note: boolean }
+): string | null {
+  const candidates: Array<[boolean, keyof typeof PENDING_STREAM_LABELS]> = [
+    [enabled.draft && Boolean(parsed.applyDraftInstruction), 'apply'],
+    [enabled.timer && parsed.timerActions.length > 0, 'timer'],
+    [enabled.note && Boolean(parsed.noteAction), 'note'],
+    [enabled.draft && Boolean(parsed.draftSuggestion), 'draft'],
+  ];
+  const matched = candidates.find(([active]) => active)?.[1];
+  if (matched) return PENDING_STREAM_LABELS[matched];
+  const pending = parsed.pendingActionKind;
+  if (!pending) return null;
+  const allowMap: Record<keyof typeof PENDING_STREAM_LABELS, boolean> = {
+    apply: enabled.draft,
+    draft: enabled.draft,
+    timer: enabled.timer,
+    note: enabled.note,
+    unknown: enabled.draft || enabled.timer || enabled.note,
+  };
+  return allowMap[pending] ? PENDING_STREAM_LABELS[pending] : null;
+}
+
+function StreamingBubble({
+  streamingText, enabled,
+}: {
+  streamingText: string; enabled: { draft: boolean; timer: boolean; note: boolean };
+}) {
   const parsed = parseChatMessage(streamingText, true);
-  const showPending = hasDraftAction && Boolean(parsed.pendingDraftTag || parsed.draftSuggestion || parsed.applyDraftInstruction);
-  const pendingLabel =
-    parsed.applyDraftInstruction || parsed.pendingDraftKind === 'apply'
-      ? 'Preparing draft update...'
-      : 'Preparing update shortcut...';
+  const pendingLabel = resolvePendingStreamLabel(parsed, enabled);
 
   return (
     <div className="flex gap-2.5">
@@ -175,7 +372,7 @@ function StreamingBubble({ streamingText, hasDraftAction }: { streamingText: str
       </span>
       <div className="max-w-[85%] rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
         {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">Thinking...</span>}
-        {showPending && (
+        {pendingLabel && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-[11px] font-medium text-terracotta-dark">
             <Sparkles className="h-3 w-3 animate-pulse text-terracotta" aria-hidden="true" />
             <span>{pendingLabel}</span>
@@ -231,6 +428,7 @@ function ChatHeaderBar({
 
 export function ChatPanel({
   messages, contextSummary, streamingText, isStreaming, error, onSend, onClear, onDraftFromChat,
+  onStartTimer, onSaveNote, savedNoteContents, activeVersionNumber,
   showHeaderDraftButton = true, draftButtonLabel = 'Draft next version',
   draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
   activeVersionId, latestVersionCreatedAt,
@@ -297,13 +495,20 @@ export function ChatPanel({
           <>
             {messages.map((msg) => (
               <ChatMessageBubble
-                key={msg.id} msg={msg} activeVersionId={activeVersionId}
+                key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
+                savedNoteContents={savedNoteContents}
                 latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
+                onStartTimer={onStartTimer} onSaveNote={onSaveNote}
                 draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
                 drafting={drafting} isStreaming={isStreaming}
               />
             ))}
-            {isStreaming && <StreamingBubble streamingText={streamingText} hasDraftAction={Boolean(onDraftFromChat)} />}
+            {isStreaming && (
+              <StreamingBubble
+                streamingText={streamingText}
+                enabled={{ draft: Boolean(onDraftFromChat), timer: Boolean(onStartTimer), note: Boolean(onSaveNote) }}
+              />
+            )}
           </>
         )}
         {statusBanner}
