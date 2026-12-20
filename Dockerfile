@@ -11,8 +11,9 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="Cookerer" \
-      org.opencontainers.image.description="Self-hosted AI cooking lab with versioned recipes, diffs, Mise en Place, and Reels import" \
-      org.opencontainers.image.source="https://github.com/AlexaBrett/cookerer"
+      org.opencontainers.image.description="Self-hosted AI cooking lab with versioned recipes, diffs, lettered prep bowls, Cookbook mode, and Reels import" \
+      org.opencontainers.image.source="https://github.com/AlexaBrett/cookerer" \
+      org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,6 +24,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OLLAMA_MODEL=qwen4:32b \
     GEMINI_API_KEY="" \
     GEMINI_MODEL=gemini-2.5-flash \
+    ANTHROPIC_API_KEY="" \
+    ANTHROPIC_MODEL=claude-sonnet-4-5 \
+    OPENAI_BASE_URL=https://api.openai.com/v1 \
+    OPENAI_API_KEY="" \
+    OPENAI_MODEL=gpt-4o-mini \
     WHISPER_BASE_URL="" \
     WHISPER_MODEL=Systran/faster-whisper-small \
     YTDLP_COOKIES_PATH=/data/cookies.txt \

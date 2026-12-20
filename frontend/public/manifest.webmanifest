@@ -1,7 +1,7 @@
 {
-  "name": "Cookerer — Local AI Recipe Lab",
+  "name": "Cookerer — AI Recipe Lab",
   "short_name": "Cookerer",
-  "description": "Self-hosted local-LLM cooking lab with versioned recipes, diffs, and Mise en Place.",
+  "description": "Self-hosted AI cooking lab with versioned recipes, diffs, lettered prep bowls, and Cookbook mode.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
