@@ -11,7 +11,7 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="Cookerer" \
-      org.opencontainers.image.description="Self-hosted AI cooking lab with versioned recipes, diffs, lettered prep bowls, Cookbook mode, and Reels import" \
+      org.opencontainers.image.description="Self-hosted recipe manager and kitchen notebook with versioned recipes, diffs, lettered prep bowls, Cookbook mode, and Reels import" \
       org.opencontainers.image.source="https://github.com/AlexaBrett/cookerer" \
       org.opencontainers.image.licenses="MIT"
 
