@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
@@ -79,6 +81,9 @@ def test_parse_and_format_kitchen_numbers_and_overflow_safety():
     assert format_kitchen_number(0.362) == "3/8"
     assert format_kitchen_number(0.654) == "2/3"
     assert format_kitchen_number(5 / 48) == "0.1"
+    # Relative tolerance caps fraction-snap error near 1/8 (e.g. 25 ml -> 0.1057 cup != 1/8)
+    assert format_kitchen_number(25 / 236.5882365) == "0.11"
+    assert format_kitchen_number(13 / 120) == "0.11"
     # Small & large numbers avoid scientific notation and never snap small non-zero to "0"
     assert format_kitchen_number(0.01, allow_fractions=False) == "0.01"
     assert format_kitchen_number(0.00493, allow_fractions=False) == "0.00493"
@@ -121,14 +126,28 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(1, "cup", "g", "condensed milk").value == pytest.approx(306.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "powdered milk").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "instant dry milk").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "instant nonfat dry milk").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "instant nonfat milk powder").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "nonfat dry milk").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "dry whole milk").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "Morton coarse kosher salt").value == pytest.approx(240.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "coarse salt").value == pytest.approx(230.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "cooked basmati rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "steel-cut oats").value == pytest.approx(156.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "shredded parmesan").value == pytest.approx(80.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "parmesan, shredded").value == pytest.approx(80.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "corn flour").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "corn starch").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "oat flour").value == pytest.approx(92.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "potato flour").value == pytest.approx(160.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "clarified butter").value == pytest.approx(205.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "cooked rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "rice flour").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "butter, melted").value == pytest.approx(227.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "confectioners' sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
 
     # Modifier-word collisions & unknown ingredients must return None instead of wrong densities
-    for unknown in ("mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans", "milk chocolate", "cream of tartar"):
+    for unknown in ("mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans", "milk chocolate", "cream of tartar", "puffed rice"):
         assert convert_measurement(1, "cup", "g", unknown) is None
 
     # Negative non-temperature values are rejected
@@ -142,6 +161,10 @@ def test_scale_amount_text_handles_fractions_hyphenated_mixed_and_ranges():
     assert scale_amount_text("2 to 3", 2.0) == "4–6"
     assert scale_amount_text("½", 0.5) == "1/4"
     assert scale_amount_text("a pinch", 2.0) == "a pinch"
+    # Metric units stay decimal instead of snapping to imperial fractions
+    assert scale_amount_text("0.22", 0.5, "kg") == "0.11"
+    assert scale_amount_text("1.5", 1.5, "g") == "2.25"
+    assert scale_amount_text("1 1/2", 1.5, "cup") == "2 1/4"
 
 
 def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
@@ -164,13 +187,31 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "500 ml of water in L-shaped pan",
         "Convert 2c cashews to g",
         "Can you convert 2c butter?",
+        "Convert 1-2 cups of flour to g",
+        "Convert -5 cups to ml",
         "Is this recipe enough for 6 people?",
         "I cooked for 6 people last time",
+        "Scale to 100 servings",
+        "Scale to 8 inch pan",
+        "Scale to 10 oz",
+        "Scale to 10g",
+        "Scale to 12 cookies",
+        "Scale by 15%",
         "Convert " + "9" * 400 + "°C",
         "Convert " + "9" * 310 + "/1 cup to ml",
         "Convert " + "9" * 4305 + "/2 cup to ml",
     ]:
         assert compute_verified_kitchen_math(benign, recipe) == "", f"Unexpected match for: {benign}"
+
+    # When base servings are missing, servings phrases must NOT backtrack into fake scale factors
+    no_servings_recipe = RecipeData(title="No Servings", servings="", ingredients=recipe.ingredients)
+    for bad_scale in ("Scale to 24 servings", "Scale to 20 guests", "Scale to 2.5 servings"):
+        assert compute_verified_kitchen_math(bad_scale, no_servings_recipe) == ""
+
+    # "Scale this recipe by/to N" works (including KitchenToolsPanel's button instruction without servings)
+    assert "1.5×" in compute_verified_kitchen_math("Scale this recipe by 1.5", no_servings_recipe)
+    assert "2×" in compute_verified_kitchen_math("Scale this recipe by 2× and adjust ingredient quantities accordingly.", no_servings_recipe)
+    assert "2×" in compute_verified_kitchen_math("Scale this recipe to 2×", no_servings_recipe)
 
     # "scale to 6 servings" and "scale to 2 servings" must scale by servings ratio, NOT 6x / 2x!
     six_serv = compute_verified_kitchen_math("scale to 6 servings", recipe)
@@ -208,12 +249,26 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "176.7°C" in compute_verified_kitchen_math("What is 350 degrees F in C?", recipe)
     assert "-0.4°F" in compute_verified_kitchen_math("Freeze at -18°C", recipe)
     assert "oven ~" not in compute_verified_kitchen_math("Freeze at -18°C", recipe)
+    assert "oven ~" not in compute_verified_kitchen_math("Boil at 100°C", recipe)
     assert "-0°C" not in compute_verified_kitchen_math("What is 31.95°F in C?", recipe)
 
     range_temp = compute_verified_kitchen_math("Bake at 180°C -200°C", recipe)
     assert "356°F" in range_temp and "392°F" in range_temp and "-328°F" not in range_temp
     spaced_range_temp = compute_verified_kitchen_math("Convert 180 C -200 C to F", recipe)
     assert "356°F" in spaced_range_temp and "392°F" in spaced_range_temp and "-328°F" not in spaced_range_temp
+    to_range_temp = compute_verified_kitchen_math("Bake at 180 to 200°C", recipe)
+    assert "356°F" in to_range_temp and "392°F" in to_range_temp
+    neg_range_temp = compute_verified_kitchen_math("Freeze at -18 - -10°C", recipe)
+    assert "-0.4°F" in neg_range_temp and "14°F" in neg_range_temp
+
+    # Reversed conversion phrasing including "is"
+    assert "120 g" in compute_verified_kitchen_math("How many grams is 1 cup of flour?", recipe)
+
+    # ReDoS regression guard: whitespace-padded temperature strings must run in linear time
+    t0 = time.perf_counter()
+    for adversarial in ("180" + " " * 2000 + "C", "180 C to" + " " * 2000 + "X", "180" + " " * 2000 + "to" + " " * 2000 + "X"):
+        compute_verified_kitchen_math(adversarial, recipe)
+    assert (time.perf_counter() - t0) < 0.25
 
     # Multi-word UK/US aliases & clean unit labels in chat text
     uk_pt_msg = compute_verified_kitchen_math("Convert 1 UK pt to ml", recipe)

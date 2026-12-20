@@ -28,6 +28,7 @@ interface CookModeHeaderProps {
   chatToggleBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleChatDrawer: () => void;
   showKitchenTools: boolean;
+  kitchenToolsToggleBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleKitchenTools: () => void;
   onRequestClose: () => void;
 }
@@ -64,7 +65,7 @@ export function CookModeHeader({
   useCookbookProse, wakeLockActive, ringingTimerCount, runningTimerCount, finishedTimerCount,
   onDismissAllRinging, donePrepChecklist, totalPrepChecklist, doneStepsCount, localStepsCount,
   activeStepsCount, hasChat, chatIsStreaming, chatMessageCount, showChatDrawer, chatToggleBtnRef,
-  onToggleChatDrawer, showKitchenTools, onToggleKitchenTools, onRequestClose,
+  onToggleChatDrawer, showKitchenTools, kitchenToolsToggleBtnRef, onToggleKitchenTools, onRequestClose,
 }: CookModeHeaderProps) {
   const backToPrepare = miseEnPlaceEnabled && stage === 'cook';
   const backLabel = backToPrepare ? 'Back to Prepare' : 'Back to recipe';
@@ -116,6 +117,7 @@ export function CookModeHeader({
 
       <div className="flex items-center gap-2">
         <Button
+          ref={kitchenToolsToggleBtnRef}
           variant={showKitchenTools ? 'softSage' : 'secondary'} size="sm" className="h-9"
           title="Scale & Convert"
           aria-expanded={showKitchenTools} aria-label={showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert'}

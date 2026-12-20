@@ -28,6 +28,7 @@ test('parseKitchenNumber and formatKitchenNumber handle fractions, hyphenated mi
   assert.equal(formatKitchenNumber(0.362), '3/8');
   assert.equal(formatKitchenNumber(0.654), '2/3');
   assert.equal(formatKitchenNumber(5 / 48), '0.1');
+  assert.equal(formatKitchenNumber(25 / 236.5882365), '0.11');
 });
 
 test('convertKitchenValue handles weight, US/UK volume, temperature, and calibrated densities', () => {
@@ -51,6 +52,11 @@ test('convertKitchenValue handles weight, US/UK volume, temperature, and calibra
 
   const instantDryMilk = convertKitchenValue(1, 'cup', 'g', 'milk_powder_instant');
   assert.equal(instantDryMilk?.formatted, '68');
+
+  assert.equal(convertKitchenValue(1, 'cup', 'g', 'oats_steel_cut')?.formatted, '156');
+  assert.equal(convertKitchenValue(1, 'cup', 'g', 'parmesan_shredded')?.formatted, '80');
+  assert.equal(convertKitchenValue(25, 'ml', 'cup')?.formatted, '0.11');
+  assert.equal(convertKitchenValue(100, 'c', 'f')?.note, undefined);
 
   const waterKg = convertKitchenValue(1, 'l', 'g', 'water');
   assert.equal(waterKg?.formatted, '1000');
@@ -101,6 +107,9 @@ test('scaleAmountText and parseBaseServings scale cleanly across ranges, "to", a
   assert.equal(scaleAmountText('2 to 3', 2), '4–6');
   assert.equal(scaleAmountText('½', 0.5), '1/4');
   assert.equal(scaleAmountText('to taste', 2), 'to taste');
+  assert.equal(scaleAmountText('0.22', 0.5, 'kg'), '0.11');
+  assert.equal(scaleAmountText('1.5', 1.5, 'g'), '2.25');
+  assert.equal(scaleAmountText('1 1/2', 1.5, 'cup'), '2 1/4');
 
   assert.equal(parseBaseServings('4 servings'), 4);
   assert.equal(parseBaseServings('4-6'), 4);

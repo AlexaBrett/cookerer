@@ -121,6 +121,7 @@ function formatFinishedTimerAnnouncement(count: number): string {
 
 function renderKitchenToolsBar(
   open: boolean,
+  inert: boolean,
   ingredients: IngredientItem[],
   servings: string | undefined,
   onDraftScaled: ((instruction: string) => void) | undefined,
@@ -128,12 +129,28 @@ function renderKitchenToolsBar(
 ) {
   if (!open) return null;
   return (
-    <div className="max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
+    <div inert={inert} className="shrink-0 max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
       <div className="mx-auto max-w-3xl">
         <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
       </div>
     </div>
   );
+}
+
+function useRestoreFocusOnClose(
+  isOpen: boolean,
+  blockedRef: React.RefObject<boolean>,
+  dialogRef: React.RefObject<HTMLElement | null>,
+  toggleBtnRef: React.RefObject<HTMLButtonElement | null>
+) {
+  const prevOpenRef = useRef(false);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (wasOpen && !isOpen && !blockedRef.current && !dialogRef.current?.contains(document.activeElement)) {
+      toggleBtnRef.current?.focus();
+    }
+  }, [isOpen, blockedRef, dialogRef, toggleBtnRef]);
 }
 
 function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
@@ -167,6 +184,7 @@ export function CookModeView({
   showKitchenToolsRef.current = showKitchenTools;
   const prevShowChatDrawerRef = useRef(false);
   const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const kitchenToolsToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const chatDrawerRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -229,6 +247,8 @@ export function CookModeView({
     if (!wasOpen && showChatDrawer) chatDrawerRef.current?.focus();
     else if (wasOpen && !showChatDrawer && !dialogRef.current?.contains(document.activeElement)) chatToggleBtnRef.current?.focus();
   }, [showChatDrawer]);
+
+  useRestoreFocusOnClose(showKitchenTools, showChatDrawerRef, dialogRef, kitchenToolsToggleBtnRef);
 
   const effectivePrepTasks = useMemo(() => derivePrepTasks(localPrepTasks, data.ingredients), [localPrepTasks, data.ingredients]);
   const { hasBowls, groups: prepBowlGroups, ingredientBowls, bowlByLetter, taskToIngredientIds, ingredientToTaskIds } = useMemo(
@@ -314,6 +334,13 @@ export function CookModeView({
   };
 
   const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, () => void handleSavePrep());
+  const chatDrawerOpen = Boolean(chat && showChatDrawer);
+  const toggleChatDrawer = () => {
+    setShowChatDrawer((v) => {
+      if (!v) setShowKitchenTools(false);
+      return !v;
+    });
+  };
 
   return createPortal(
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="fixed inset-0 z-50 m-0 flex flex-col bg-cream outline-none">
@@ -328,14 +355,16 @@ export function CookModeView({
         doneStepsCount={doneStepsCount} localStepsCount={localSteps.length} activeStepsCount={activeSteps.length}
         hasChat={Boolean(chat)} chatIsStreaming={Boolean(chat?.isStreaming)} chatMessageCount={chat?.messages.length ?? 0}
         showChatDrawer={showChatDrawer} chatToggleBtnRef={chatToggleBtnRef}
-        onToggleChatDrawer={() => setShowChatDrawer((v) => !v)}
+        onToggleChatDrawer={toggleChatDrawer}
         showKitchenTools={showKitchenTools}
+        kitchenToolsToggleBtnRef={kitchenToolsToggleBtnRef}
         onToggleKitchenTools={() => setShowKitchenTools((v) => !v)}
         onRequestClose={requestClose}
       />
 
       {renderKitchenToolsBar(
         showKitchenTools,
+        chatDrawerOpen,
         data.ingredients,
         data.servings,
         chat?.onDraftFromChat ? handleDraftFromCookChat : undefined,
@@ -343,7 +372,7 @@ export function CookModeView({
       )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <main ref={mainRef} inert={Boolean(chat && showChatDrawer)} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <main ref={mainRef} inert={chatDrawerOpen} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <CookPrepStage
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}

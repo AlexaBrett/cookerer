@@ -70,6 +70,7 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'rice', label: 'Uncooked rice (basmati/long-grain)', gramsPerCup: 185 },
   { id: 'rice_cooked', label: 'Cooked rice', gramsPerCup: 158 },
   { id: 'oats', label: 'Rolled oats', gramsPerCup: 90 },
+  { id: 'oats_steel_cut', label: 'Steel-cut oats', gramsPerCup: 156 },
   { id: 'breadcrumbs_dry', label: 'Dry breadcrumbs', gramsPerCup: 108 },
   { id: 'breadcrumbs_panko', label: 'Panko breadcrumbs', gramsPerCup: 60 },
   { id: 'breadcrumbs_fresh', label: 'Fresh soft breadcrumbs', gramsPerCup: 45 },
@@ -83,6 +84,7 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'baking_powder', label: 'Baking powder', gramsPerCup: 192 },
   { id: 'baking_soda', label: 'Baking soda', gramsPerCup: 220 },
   { id: 'parmesan', label: 'Grated parmesan', gramsPerCup: 100 },
+  { id: 'parmesan_shredded', label: 'Shredded parmesan', gramsPerCup: 80 },
   { id: 'tomato_paste', label: 'Tomato purée / paste', gramsPerCup: 262 },
   { id: 'peanut_butter', label: 'Peanut butter', gramsPerCup: 258 },
 ] as const;
@@ -176,7 +178,7 @@ export function formatKitchenNumber(val: number, allowFractions = true): string 
       const err = Math.abs(frac - target);
       if (err < bestErr) { bestErr = err; bestSym = sym; }
     }
-    if (bestErr < 0.02) return whole > 0 ? `${whole} ${bestSym}` : bestSym;
+    if (bestErr < Math.min(0.02, val * 0.05)) return whole > 0 ? `${whole} ${bestSym}` : bestSym;
   }
   if (Math.abs(val) < 0.1) {
     const exp = Math.floor(Math.log10(Math.abs(val)));
@@ -209,7 +211,7 @@ function convertTempValue(amount: number, from: KitchenUnit, to: KitchenUnit): C
   if (!isTempUnit(from) || !isTempUnit(to) || !isValidTempRange(amount, from)) return null;
   const val = from === to ? amount : from === 'c' ? (amount * 9) / 5 + 32 : ((amount - 32) * 5) / 9;
   const unitLabel = formatUnitLabel(to);
-  const isOven = to === 'c' ? val >= 100 && val <= 300 : val >= 212 && val <= 572;
+  const isOven = to === 'c' ? val >= 110 && val <= 300 : val >= 225 && val <= 572;
   return {
     value: val,
     formatted: formatFixedDecimal(val, 1),
@@ -264,23 +266,29 @@ export function convertKitchenValue(
   return convertDensityValue(amount, from, to, densityId, useFractions);
 }
 
-export function scaleAmountText(rawAmount: string, factor: number): string {
+const METRIC_UNIT_TOKENS = new Set([
+  'mg', 'milligram', 'milligrams', 'g', 'gram', 'grams', 'gr', 'kg', 'kilogram', 'kilograms', 'kilo', 'kilos',
+  'ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres', 'l', 'liter', 'liters', 'litre', 'litres',
+]);
+
+export function scaleAmountText(rawAmount: string, factor: number, unit = ''): string {
   const s = rawAmount.trim();
   if (!s || !Number.isFinite(factor) || factor <= 0) return rawAmount;
+  const allowFractions = !METRIC_UNIT_TOKENS.has(unit.trim().toLowerCase().replace(/\.$/, ''));
   if (/^\d+-\d+\/\d+$/.test(s)) {
     const num = parseKitchenNumber(s);
-    return num !== null ? formatKitchenNumber(num * factor) : rawAmount;
+    return num !== null ? formatKitchenNumber(num * factor, allowFractions) : rawAmount;
   }
   const rangeMatch = s.match(RANGE_RE);
   if (rangeMatch) {
     const lo = parseKitchenNumber(rangeMatch[1]);
     const hi = parseKitchenNumber(rangeMatch[2]);
     if (lo !== null && hi !== null && lo >= 0 && hi >= lo) {
-      return `${formatKitchenNumber(lo * factor)}–${formatKitchenNumber(hi * factor)}`;
+      return `${formatKitchenNumber(lo * factor, allowFractions)}–${formatKitchenNumber(hi * factor, allowFractions)}`;
     }
   }
   const num = parseKitchenNumber(s);
-  return num !== null && num >= 0 ? formatKitchenNumber(num * factor) : rawAmount;
+  return num !== null && num >= 0 ? formatKitchenNumber(num * factor, allowFractions) : rawAmount;
 }
 
 export function parseBaseServings(servings: string | undefined): number | null {

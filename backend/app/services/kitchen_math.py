@@ -79,12 +79,16 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "strong flour": ("strong bread flour", 127.0),
     "00 flour": ("00 pizza/pasta flour", 120.0),
     "cake flour": ("cake flour", 114.0),
+    "oat flour": ("oat flour", 92.0),
+    "potato flour": ("potato flour", 160.0),
     "self raising flour": ("self-raising flour", 120.0),
     "all purpose flour": ("all-purpose / plain flour", 120.0),
     "plain flour": ("all-purpose / plain flour", 120.0),
     "flour": ("all-purpose / plain flour", 120.0),
     "cornstarch": ("cornstarch / cornflour", 128.0),
+    "corn starch": ("cornstarch / cornflour", 128.0),
     "cornflour": ("cornstarch / cornflour", 128.0),
+    "corn flour": ("cornstarch / cornflour", 128.0),
     "cornmeal": ("cornmeal / polenta", 150.0),
     "polenta": ("cornmeal / polenta", 150.0),
     # Sugars & syrups
@@ -102,6 +106,7 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     # Fats & oils
     "peanut butter": ("peanut butter", 258.0),
     "almond butter": ("almond butter", 250.0),
+    "clarified butter": ("ghee / clarified butter", 205.0),
     "butter": ("butter", 227.0),
     "ghee": ("ghee", 205.0),
     "olive oil": ("olive oil", 216.0),
@@ -125,12 +130,16 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "sweetened condensed milk": ("sweetened condensed milk", 306.0),
     "condensed milk": ("sweetened condensed milk", 306.0),
     "evaporated milk": ("evaporated milk", 252.0),
+    "instant nonfat dry milk": ("instant nonfat dry milk", 68.0),
+    "instant nonfat milk powder": ("instant nonfat dry milk", 68.0),
     "instant dry milk": ("instant nonfat dry milk", 68.0),
     "instant milk powder": ("instant nonfat dry milk", 68.0),
     "instant powdered milk": ("instant nonfat dry milk", 68.0),
     "nonfat dry milk": ("nonfat dry milk", 120.0),
     "skim milk powder": ("nonfat dry milk", 120.0),
     "whole milk powder": ("whole dry milk powder", 128.0),
+    "dry whole milk": ("whole dry milk powder", 128.0),
+    "powdered whole milk": ("whole dry milk powder", 128.0),
     "powdered milk": ("whole dry milk powder", 128.0),
     "milk powder": ("whole dry milk powder", 128.0),
     "dry milk": ("whole dry milk powder", 128.0),
@@ -146,6 +155,7 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "risotto rice": ("uncooked risotto rice", 200.0),
     "arborio rice": ("uncooked risotto rice", 200.0),
     "rice": ("uncooked rice", 185.0),
+    "steel cut oats": ("steel-cut oats", 156.0),
     "rolled oats": ("rolled oats", 90.0),
     "oats": ("rolled oats", 90.0),
     "panko breadcrumbs": ("panko breadcrumbs", 60.0),
@@ -154,10 +164,12 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "breadcrumbs": ("dry breadcrumbs", 108.0),
     "cocoa powder": ("cocoa powder", 85.0),
     "cocoa": ("cocoa powder", 85.0),
+    "shredded parmesan": ("shredded parmesan", 80.0),
     "parmesan": ("grated parmesan", 100.0),
     "tomato paste": ("tomato purée / paste", 262.0),
     "tomato puree": ("tomato purée / paste", 262.0),
     # Salts & leaveners
+    "morton coarse kosher salt": ("Morton kosher salt", 240.0),
     "morton kosher salt": ("Morton kosher salt", 240.0),
     "diamond crystal kosher salt": ("Diamond Crystal kosher salt", 128.0),
     "kosher salt": ("kosher salt (Diamond Crystal; Morton ~240 g/cup)", 128.0),
@@ -166,6 +178,7 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "flaky sea salt": ("flaky sea salt", 120.0),
     "flaky salt": ("flaky sea salt", 120.0),
     "coarse sea salt": ("coarse sea salt", 230.0),
+    "coarse salt": ("coarse sea salt", 230.0),
     "fine sea salt": ("fine sea salt", 288.0),
     "sea salt": ("fine sea salt", 288.0),
     "fine salt": ("fine table salt", 288.0),
@@ -180,9 +193,10 @@ _DENSITY_PATTERNS: list[tuple[re.Pattern[str], str, float]] = [
     for key, (label, grams_per_cup) in sorted(INGREDIENT_GRAMS_PER_CUP.items(), key=lambda kv: len(kv[0]), reverse=True)
 ]
 _TRAILING_STATE_RE = re.compile(
-    r"(?:(?:,\s*|\s+)(?:melted|softened|sifted|packed|grated|finely grated|shredded|room temperature|chilled|cold|warm|hot|unsalted|salted|dry|uncooked|raw))+$",
+    r"(?:(?:,\s*|\s+)(?:melted|softened|sifted|packed|grated|finely grated|room temperature|chilled|cold|warm|hot|unsalted|salted|dry|uncooked|raw))+$",
     re.IGNORECASE,
 )
+_METRIC_UNITS: frozenset[str] = frozenset({"mg", "g", "kg", "ml", "l"})
 
 _UNICODE_FRACS: dict[str, float] = {
     "¼": 0.25, "½": 0.5, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3,
@@ -205,23 +219,26 @@ _UNIT_PATTERN = "|".join(re.escape(k).replace(r"\ ", r"[ \t]+") + r"\.?" for k i
 _NUM_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+[ \t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?)"
 _ING_TOKEN = r"[a-z0-9][a-z0-9 \t\-'’%éèêîïàâç]{0,32}?"
 _CONVERSION_RE = re.compile(
-    rf"(?<!\w)({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
+    rf"(?<![\w\-–—.])({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
     rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?"
     rf"[ \t]+(?:to|in|into|as)[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)",
     re.IGNORECASE,
 )
 _REVERSED_CONVERSION_RE = re.compile(
-    rf"\bhow[ \t]+many[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)[ \t]+(?:are[ \t]+)?(?:in|make)[ \t]+"
+    rf"\bhow[ \t]+many[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)[ \t]+(?:(?:are[ \t]+)?(?:in|make)|is)[ \t]+"
     rf"({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
     rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?(?=[?.,!\n]|$)",
     re.IGNORECASE,
 )
 
-# Explicit temperature signals: °C/°F, "degrees C/F", "celsius/fahrenheit", or "<num> C/F to/in F/C".
+# Explicit temperature signals (linear-time O(N): each optional [ \t]* is anchored after a required token).
 _TEMP_RANGE_OR_SINGLE_RE = re.compile(
-    r"(?<![\w°])(-?\d+(?:\.\d+)?)(?:[ \t]*°?[ \t]*(?:c|f)?[ \t]*[-–—][ \t]*(\d+(?:\.\d+)?))?"
+    r"(?<![\w°])(-?\d+(?:\.\d+)?)"
+    r"(?:[ \t]*(?:°[ \t]*)?(?:[cf][ \t]*)?[-–—][ \t]*(-?\d+(?:\.\d+)?)"
+    r"|(?:[ \t]+(?:°[ \t]*)?(?:[cf][ \t]+)?|°[ \t]*(?:[cf][ \t]+)?)to[ \t]+(-?\d+(?:\.\d+)?))?"
     r"(?:[ \t]*°[ \t]*(c|f)|[ \t]*(?:degrees?|deg\.?)[ \t]*(c|f|celsius|fahrenheit|centigrade)|"
-    r"[ \t]+(celsius|fahrenheit|centigrade)|[ \t]*(c|f)(?=[ \t]+(?:to|in|into)[ \t]+°?[ \t]*(?:c|f|celsius|fahrenheit)\b))\b",
+    r"[ \t]+(celsius|fahrenheit|centigrade)|"
+    r"[ \t]*(c|f)(?=[ \t]+(?:to|in|into)[ \t]+(?:°[ \t]*)?(?:c|f|celsius|fahrenheit)\b))\b",
     re.IGNORECASE,
 )
 
@@ -233,7 +250,9 @@ _TARGET_SERVINGS_RE = re.compile(
 )
 _FACTOR_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 _SCALE_BY_RE = re.compile(
-    rf"\bscale\s+(?:(?:this|the\s+recipe|it)\s+)?(?:down\s+|up\s+)?(?:by|to)\s+({_FACTOR_TOKEN})(?![ \t]*(?:servings?|portions?|people|guests)\b)(?!\s*/)",
+    rf"\bscale[ \t]+(?:(?:(?:this|the)[ \t]+recipe|this|it)[ \t]+)?(?:(?:down|up)[ \t]+)?(?:by|to)[ \t]+"
+    rf"({_FACTOR_TOKEN})(?![\d./%])"
+    r"(?:[ \t]*(?:[x×](?!\w)|times\b)|(?=$|[.,!?;:\n)]|[ \t]+(?:and|or|for|please|then|so|but|if|before|after|when|while|with|instead|right|now)\b))",
     re.IGNORECASE,
 )
 _BATCH_MULT_RE = re.compile(
@@ -301,7 +320,7 @@ def format_kitchen_number(val: float, *, allow_fractions: bool = True) -> str:
         whole = int(math.floor(val))
         frac = val - whole
         best_sym, best_err = min(((sym, abs(frac - target)) for target, sym in _FRAC_LABELS), key=lambda p: p[1])
-        if best_err < 0.02:
+        if best_err < min(0.02, val * 0.05):
             return f"{whole} {best_sym}" if whole > 0 else best_sym
     if abs(val) < 0.1:
         exp = math.floor(math.log10(abs(val)))
@@ -324,12 +343,42 @@ def _normalize_ingredient_name(ingredient: str) -> str:
     return _TRAILING_STATE_RE.sub("", norm).strip(" ,.")
 
 
+_QUALIFIED_DENSITY_RULES: tuple[tuple[frozenset[str], str | None, tuple[str, float] | None], ...] = (
+    (frozenset({"puffed"}), "rice", None),
+    (frozenset({"cooked"}), "rice", ("cooked rice", 158.0 / US_CUP_ML)),
+    (frozenset({"shredded", "parmesan"}), None, ("shredded parmesan", 80.0 / US_CUP_ML)),
+    (frozenset({"morton", "kosher", "salt"}), None, ("Morton kosher salt", 240.0 / US_CUP_ML)),
+)
+
+
+def _resolve_dry_milk_density(norm: str, words: set[str]) -> tuple[bool, tuple[str, float] | None]:
+    if "instant" in words and any(p in norm for p in ("dry milk", "milk powder", "powdered milk")):
+        return True, ("instant nonfat dry milk", 68.0 / US_CUP_ML)
+    if norm.endswith("milk") and words & {"dry", "powdered"}:
+        if words & {"nonfat", "skim"}:
+            return True, ("nonfat dry milk", 120.0 / US_CUP_ML)
+        return True, ("whole dry milk powder", 128.0 / US_CUP_ML)
+    return False, None
+
+
+def _resolve_qualified_density(norm: str) -> tuple[bool, tuple[str, float] | None]:
+    """Handle multi-word qualifier combos & block misleading 1-word suffix fallbacks."""
+    words = set(re.findall(r"[a-z0-9]+", norm))
+    for req_words, suffix, result in _QUALIFIED_DENSITY_RULES:
+        if req_words <= words and (suffix is None or norm.endswith(suffix)):
+            return True, result
+    return _resolve_dry_milk_density(norm, words)
+
+
 def lookup_ingredient_density(ingredient: str | None) -> tuple[str, float] | None:
     if not ingredient:
         return None
     norm = _normalize_ingredient_name(ingredient)
     if not norm:
         return None
+    handled, qualified = _resolve_qualified_density(norm)
+    if handled:
+        return qualified
     for pattern, label, g_per_ml in _DENSITY_PATTERNS:
         if pattern.search(norm):
             return label, g_per_ml
@@ -384,20 +433,23 @@ def convert_measurement(amount: float, from_raw: str, to_raw: str, ingredient: s
     return _convert_with_density(amount, from_u, to_u, ingredient)
 
 
-def scale_amount_text(raw_amount: str, factor: float) -> str:
+def scale_amount_text(raw_amount: str, factor: float, unit: str = "") -> str:
     s = raw_amount.strip()
     if not s or not math.isfinite(factor) or factor <= 0:
         return raw_amount
+    allow_fracs = normalize_unit(unit) not in _METRIC_UNITS
     if re.fullmatch(r"\d+-\d+/\d+", s):
         num = parse_kitchen_number(s)
-        return format_kitchen_number(num * factor) if num is not None else raw_amount
+        return format_kitchen_number(num * factor, allow_fractions=allow_fracs) if num is not None else raw_amount
     if m := re.fullmatch(rf"({_NUM_TOKEN})(?:\s*[-–—]\s*|\s+to\s+)({_NUM_TOKEN})", s, re.IGNORECASE):
         lo, hi = parse_kitchen_number(m.group(1)), parse_kitchen_number(m.group(2))
         if lo is not None and hi is not None and lo >= 0 and hi >= lo:
-            return f"{format_kitchen_number(lo * factor)}–{format_kitchen_number(hi * factor)}"
+            lo_str = format_kitchen_number(lo * factor, allow_fractions=allow_fracs)
+            hi_str = format_kitchen_number(hi * factor, allow_fractions=allow_fracs)
+            return f"{lo_str}–{hi_str}"
     num = parse_kitchen_number(s)
     if num is not None and num >= 0:
-        return format_kitchen_number(num * factor)
+        return format_kitchen_number(num * factor, allow_fractions=allow_fracs)
     return raw_amount
 
 
@@ -449,7 +501,7 @@ def _format_conversion_line(raw_amt: str, res: ConversionResult) -> str:
 
 
 def _is_oven_temp(value: float, unit: str) -> bool:
-    return (100.0 <= value <= 300.0) if unit == "°C" else (212.0 <= value <= 572.0)
+    return (110.0 <= value <= 300.0) if unit == "°C" else (225.0 <= value <= 572.0)
 
 
 def _format_single_temp(raw_num: str, src: str) -> str | None:
@@ -469,9 +521,10 @@ def _collect_temp_conversion_lines(user_text: str, used_spans: list[tuple[int, i
     for m in _TEMP_RANGE_OR_SINGLE_RE.finditer(user_text):
         if any(m.start() < end and m.end() > start for start, end in used_spans):
             continue
-        unit_tok = next((g for g in m.groups()[2:] if g), "").lower()
+        unit_tok = next((g for g in m.groups()[3:] if g), "").lower()
         src = "c" if unit_tok.startswith("c") else "f"
-        nums = [m.group(1)] + ([m.group(2)] if m.group(2) else [])
+        second = m.group(2) or m.group(3)
+        nums = [m.group(1)] + ([second] if second else [])
         for raw_num in nums:
             line = _format_single_temp(raw_num, src)
             if line and line not in seen:
@@ -520,7 +573,7 @@ def _collect_scaling_lines(user_text: str, recipe_data: RecipeData) -> list[str]
     factor, label = req
     lines = [f"Scaled ingredients for **{label}**:"]
     for ing in recipe_data.ingredients:
-        scaled_amt = _clean_inline(scale_amount_text(ing.amount, factor)) if ing.amount.strip() else ""
+        scaled_amt = _clean_inline(scale_amount_text(ing.amount, factor, ing.unit)) if ing.amount.strip() else ""
         qty = " ".join(p for p in (scaled_amt, _clean_inline(ing.unit)) if p).strip()
         item = _clean_inline(ing.item)
         notes = _clean_inline(ing.notes)

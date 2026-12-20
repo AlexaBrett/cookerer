@@ -46,11 +46,14 @@ function RecipeScalerTab({
     if (baseServings) setServingsInput(formatKitchenNumber(baseServings * next, false));
   };
 
+  const minServings = baseServings ? baseServings * 0.1 : 0;
+  const maxServings = baseServings ? baseServings * 20 : 0;
+
   const handleServingsChange = (raw: string) => {
     setServingsInput(raw);
     if (!baseServings) return;
     const parsed = parseKitchenNumber(raw);
-    if (parsed !== null && parsed > 0 && parsed <= baseServings * 20) {
+    if (parsed !== null && parsed >= minServings && parsed <= maxServings) {
       setFactor(parsed / baseServings);
       setServingsInvalid(false);
     } else {
@@ -59,7 +62,9 @@ function RecipeScalerTab({
   };
 
   const factorLabel = `${formatKitchenNumber(factor, false)}×`;
-  const scaledServingsText = baseServings ? `${formatKitchenNumber(baseServings * factor, false)} servings` : factorLabel;
+  const draftInstruction = baseServings
+    ? `Scale this recipe to ${formatKitchenNumber(baseServings * factor, false)} servings (${factorLabel}) and adjust ingredient quantities & servings accordingly.`
+    : `Scale this recipe by ${factorLabel} and adjust ingredient quantities accordingly.`;
 
   return (
     <div className="space-y-3">
@@ -99,7 +104,9 @@ function RecipeScalerTab({
               />
             </label>
             {servingsInvalid && (
-              <span className="text-[11px] text-rose-700">1–{formatKitchenNumber(baseServings * 20, false)}</span>
+              <span className="text-[11px] text-rose-700">
+                {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
+              </span>
             )}
           </div>
         )}
@@ -107,7 +114,7 @@ function RecipeScalerTab({
 
       <ul className="max-h-56 divide-y divide-sand overflow-y-auto rounded-xl border border-border-warm bg-cream/60 px-3 py-1 text-xs">
         {ingredients.map((ing) => {
-          const scaledAmt = ing.amount.trim() ? scaleAmountText(ing.amount, factor) : '';
+          const scaledAmt = ing.amount.trim() ? scaleAmountText(ing.amount, factor, ing.unit) : '';
           const qty = [scaledAmt, ing.unit].filter(Boolean).join(' ');
           return (
             <li key={ing.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5">
@@ -127,7 +134,7 @@ function RecipeScalerTab({
             variant="softTerracotta"
             size="xs"
             icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
-            onClick={() => onDraftScaled(`Scale this recipe to ${scaledServingsText} (${factorLabel}) and adjust ingredient quantities & servings accordingly.`)}
+            onClick={() => onDraftScaled(draftInstruction)}
           >
             Draft {factorLabel} version
           </Button>
