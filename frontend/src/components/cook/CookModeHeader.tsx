@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Sun, X } from 'lucide-react';
+import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
 import { Badge, Button, MiseEnPlaceToggle } from '../ui';
 import type { CookStage } from '../CookModeView';
 
@@ -27,6 +27,8 @@ interface CookModeHeaderProps {
   showChatDrawer: boolean;
   chatToggleBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleChatDrawer: () => void;
+  showKitchenTools: boolean;
+  onToggleKitchenTools: () => void;
   onRequestClose: () => void;
 }
 
@@ -62,7 +64,7 @@ export function CookModeHeader({
   useCookbookProse, wakeLockActive, ringingTimerCount, runningTimerCount, finishedTimerCount,
   onDismissAllRinging, donePrepChecklist, totalPrepChecklist, doneStepsCount, localStepsCount,
   activeStepsCount, hasChat, chatIsStreaming, chatMessageCount, showChatDrawer, chatToggleBtnRef,
-  onToggleChatDrawer, onRequestClose,
+  onToggleChatDrawer, showKitchenTools, onToggleKitchenTools, onRequestClose,
 }: CookModeHeaderProps) {
   const backToPrepare = miseEnPlaceEnabled && stage === 'cook';
   const backLabel = backToPrepare ? 'Back to Prepare' : 'Back to recipe';
@@ -113,6 +115,14 @@ export function CookModeHeader({
       )}
 
       <div className="flex items-center gap-2">
+        <Button
+          variant={showKitchenTools ? 'softSage' : 'secondary'} size="sm" className="h-9"
+          aria-expanded={showKitchenTools} aria-label={showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert'}
+          onClick={onToggleKitchenTools}
+          icon={<Scale className="h-4 w-4" aria-hidden="true" />}
+        >
+          <span className="hidden md:inline">Scale &amp; Convert</span>
+        </Button>
         {hasChat && (
           <Button
             ref={chatToggleBtnRef} variant={showChatDrawer ? 'softTerracotta' : 'secondary'} size="sm" className="h-9"

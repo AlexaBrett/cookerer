@@ -9,6 +9,7 @@ import { ChatPanel } from './ChatPanel';
 import { CookModeHeader } from './cook/CookModeHeader';
 import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
+import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
 import { Button } from './ui';
 
 export type CookStage = 'prep' | 'cook';
@@ -118,6 +119,21 @@ function formatFinishedTimerAnnouncement(count: number): string {
   return `${count} cooking timer${count === 1 ? '' : 's'} finished.`;
 }
 
+function renderKitchenToolsDrawer(
+  open: boolean,
+  ingredients: IngredientItem[],
+  servings: string | undefined,
+  onDraftScaled: ((instruction: string) => void) | undefined,
+  onClose: () => void
+) {
+  if (!open) return null;
+  return (
+    <div className="mx-auto mb-5 max-w-3xl">
+      <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
+    </div>
+  );
+}
+
 function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
   if (!visible) return null;
   return (
@@ -141,6 +157,7 @@ export function CookModeView({
   const [prepChecklist, setPrepChecklist] = useState<{ prep: Record<string, boolean>; ingredients: Record<string, boolean> }>({ prep: {}, ingredients: {} });
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const [showKitchenTools, setShowKitchenTools] = useState(false);
 
   const showChatDrawerRef = useRef(false);
   showChatDrawerRef.current = showChatDrawer;
@@ -306,11 +323,21 @@ export function CookModeView({
         doneStepsCount={doneStepsCount} localStepsCount={localSteps.length} activeStepsCount={activeSteps.length}
         hasChat={Boolean(chat)} chatIsStreaming={Boolean(chat?.isStreaming)} chatMessageCount={chat?.messages.length ?? 0}
         showChatDrawer={showChatDrawer} chatToggleBtnRef={chatToggleBtnRef}
-        onToggleChatDrawer={() => setShowChatDrawer((v) => !v)} onRequestClose={requestClose}
+        onToggleChatDrawer={() => setShowChatDrawer((v) => !v)}
+        showKitchenTools={showKitchenTools}
+        onToggleKitchenTools={() => setShowKitchenTools((v) => !v)}
+        onRequestClose={requestClose}
       />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <main ref={mainRef} inert={Boolean(chat && showChatDrawer)} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+          {renderKitchenToolsDrawer(
+            showKitchenTools,
+            data.ingredients,
+            data.servings,
+            chat?.onDraftFromChat ? handleDraftFromCookChat : undefined,
+            () => setShowKitchenTools(false)
+          )}
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <CookPrepStage
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}

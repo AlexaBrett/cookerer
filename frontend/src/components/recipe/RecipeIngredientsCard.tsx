@@ -1,7 +1,9 @@
-import { Clock, ExternalLink, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Clock, ExternalLink, Scale, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
-import { BowlPill, Card } from '../ui';
+import { KitchenToolsPanel } from '../cook/KitchenToolsPanel';
+import { BowlPill, Button, Card } from '../ui';
 
 export function RecipeMetadataBar({ data, safeSourceUrl }: { data: RecipeData; safeSourceUrl: string | null }) {
   const hasMetadata = Boolean(data.servings || data.prep_time_minutes != null || data.cook_time_minutes != null || safeSourceUrl);
@@ -42,21 +44,45 @@ export function RecipeMetadataBar({ data, safeSourceUrl }: { data: RecipeData; s
 }
 
 interface RecipeIngredientsCardProps {
+  ingredients: IngredientItem[];
+  servings?: string;
   totalCount: number;
   groupedIngredients: [string, IngredientItem[]][];
   ingredientBowls: Map<string, IngredientBowlBadge[]>;
   miseEnPlaceEnabled: boolean;
+  onDraftScaled?: (instruction: string) => void;
 }
 
 export function RecipeIngredientsCard({
-  totalCount, groupedIngredients, ingredientBowls, miseEnPlaceEnabled,
+  ingredients, servings, totalCount, groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
 }: RecipeIngredientsCardProps) {
+  const [showTools, setShowTools] = useState(false);
+
   return (
     <Card as="section" padding="lg" className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>
-        <span className="font-mono text-xs text-ink-muted">{totalCount} items</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>
+          <span className="font-mono text-xs text-ink-muted">{totalCount} items</span>
+        </div>
+        <Button
+          variant={showTools ? 'softSage' : 'secondary'}
+          size="xs"
+          aria-expanded={showTools}
+          onClick={() => setShowTools((v) => !v)}
+          icon={<Scale className="h-3.5 w-3.5" aria-hidden="true" />}
+        >
+          Scale &amp; Convert
+        </Button>
       </div>
+      {showTools && (
+        <KitchenToolsPanel
+          ingredients={ingredients}
+          servings={servings}
+          onDraftScaled={onDraftScaled}
+          onClose={() => setShowTools(false)}
+        />
+      )}
       {groupedIngredients.map(([group, items]) => (
         <div key={group} className="space-y-2">
           {groupedIngredients.length > 1 && (
