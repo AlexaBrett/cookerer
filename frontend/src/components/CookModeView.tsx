@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Save, X } from 'lucide-react';
-import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
-import type {
-  ActiveTimerContext, ChatContextSummary, ChatMessageOut, CookModeContext,
-  IngredientItem, PrepTaskItem, RecipeData, StepItem,
-} from '../types/recipe';
+import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
+import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
 import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { errMsg, groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { ChatPanel } from './ChatPanel';
@@ -87,87 +85,6 @@ function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean):
   if (hasRunningTimer) return 'You have an active cooking timer running. Leave Cook Mode to open the Update screen?';
   if (prepUnsaved) return 'You have unsaved prep changes in Cook Mode. Leave Cook Mode to open the Update screen?';
   return null;
-}
-
-function getTimerStatus(state: TimerState, totalSec: number): ActiveTimerContext['status'] | null {
-  if (state.ringing) return 'ringing';
-  if (state.finished) return 'finished';
-  if (state.endsAt !== null) return 'running';
-  if (state.remainingSec > 0 && state.remainingSec < totalSec) return 'paused';
-  return null;
-}
-
-function collectActiveTimerContexts(activeSteps: StepItem[], timers: Record<string, TimerState>): ActiveTimerContext[] {
-  const out: ActiveTimerContext[] = [];
-  for (let i = 0; i < activeSteps.length; i += 1) {
-    const step = activeSteps[i];
-    if (!step.timer_minutes || step.timer_minutes <= 0) continue;
-    const state = timers[step.id];
-    const totalSec = Math.max(1, Math.min(86400, Math.round(step.timer_minutes * 60)));
-    const status = state ? getTimerStatus(state, totalSec) : null;
-    if (status) {
-      out.push({
-        label: `Step ${i + 1}`,
-        remaining_seconds: Math.max(0, Math.min(86400, Math.round(state.remainingSec))),
-        total_seconds: totalSec,
-        status,
-      });
-    }
-  }
-  return out.slice(0, 20);
-}
-
-function buildCookChatStatusNote(
-  stage: CookStage,
-  miseEnPlaceEnabled: boolean,
-  donePrep: number,
-  totalPrep: number,
-  currentStepNum: number | null,
-  totalSteps: number,
-  runningTimers: number
-): string {
-  const parts: string[] = [];
-  if (miseEnPlaceEnabled && stage === 'prep') {
-    parts.push(`Prepare ${donePrep}/${totalPrep}`);
-  } else if (currentStepNum !== null) {
-    parts.push(`Step ${currentStepNum}/${totalSteps}`);
-  } else if (totalSteps > 0) {
-    parts.push('All steps done');
-  }
-  if (runningTimers > 0) parts.push(`${runningTimers} ${runningTimers === 1 ? 'timer' : 'timers'} running`);
-  return parts.join(' · ') || 'Live Cook Mode';
-}
-
-function buildLiveCookContext(opts: {
-  stage: CookStage;
-  miseEnPlaceEnabled: boolean;
-  useCookbookProse: boolean;
-  donePrepCount: number;
-  totalPrepCount: number;
-  activeSteps: StepItem[];
-  checkedSteps: Record<string, boolean>;
-  timers: Record<string, TimerState>;
-}): { context: CookModeContext; doneStepsCount: number; currentStepNumber: number | null } {
-  const doneStepsCount = opts.activeSteps.filter((s) => opts.checkedSteps[s.id]).length;
-  const currentStepIdx = opts.activeSteps.findIndex((s) => !opts.checkedSteps[s.id]);
-  const currentStepNumber = currentStepIdx >= 0 ? currentStepIdx + 1 : null;
-  const rawStepText = currentStepIdx >= 0 ? opts.activeSteps[currentStepIdx].text.trim() : null;
-  const currentStepText = rawStepText && rawStepText.length > 500 ? `${rawStepText.slice(0, 499).trimEnd()}…` : rawStepText;
-  return {
-    doneStepsCount,
-    currentStepNumber,
-    context: {
-      stage: opts.miseEnPlaceEnabled ? opts.stage : 'cook',
-      mode: opts.miseEnPlaceEnabled ? 'prepare_first' : opts.useCookbookProse ? 'cookbook_prose' : 'prep_as_you_go',
-      done_prep_count: opts.donePrepCount,
-      total_prep_count: opts.totalPrepCount,
-      done_steps_count: doneStepsCount,
-      total_steps_count: opts.activeSteps.length,
-      current_step_number: currentStepNumber,
-      current_step_text: currentStepText,
-      active_timers: collectActiveTimerContexts(opts.activeSteps, opts.timers),
-    },
-  };
 }
 
 function CookChatDrawer({
@@ -321,21 +238,25 @@ export function CookModeView({
   const toggleIngredient = (ingId: string) =>
     setPrepChecklist((prev) => ({ ...prev, ingredients: { ...prev.ingredients, [ingId]: !prev.ingredients[ingId] } }));
 
+  const donePrepTasksCount = effectivePrepTasks.filter((p) => prepChecklist.prep[p.id]).length;
   const totalPrepChecklist = effectivePrepTasks.length + data.ingredients.length;
-  const donePrepChecklist =
-    effectivePrepTasks.filter((p) => prepChecklist.prep[p.id]).length + data.ingredients.filter((i) => prepChecklist.ingredients[i.id]).length;
+  const donePrepChecklist = donePrepTasksCount + data.ingredients.filter((i) => prepChecklist.ingredients[i.id]).length;
   const prepPercent = totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
   const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
   const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
   const { context: liveCookContext, doneStepsCount, currentStepNumber } = buildLiveCookContext({
-    stage, miseEnPlaceEnabled, useCookbookProse, donePrepCount: donePrepChecklist, totalPrepCount: totalPrepChecklist,
-    activeSteps, checkedSteps, timers,
+    stage, miseEnPlaceEnabled, useCookbookProse,
+    donePrepChecklist, totalPrepChecklist,
+    donePrepTasks: donePrepTasksCount, totalPrepTasks: effectivePrepTasks.length,
+    activeSteps, allTimerSteps, checkedSteps, timers,
   });
-  const cookChatStatusNote = buildCookChatStatusNote(
-    stage, miseEnPlaceEnabled, donePrepChecklist, totalPrepChecklist,
-    currentStepNumber, activeSteps.length, runningTimerCount
-  );
+  const cookChatStatusNote = buildCookChatStatusNote({
+    stage, miseEnPlaceEnabled,
+    donePrep: donePrepChecklist, totalPrep: totalPrepChecklist,
+    currentStepNumber, totalSteps: activeSteps.length,
+    runningTimerCount, finishedTimerCount, ringingTimerCount,
+  });
   const handleSendCookChat = (message: string) => (chat ? chat.onSend(message, liveCookContext) : Promise.resolve());
 
   const handleGeneratePrep = async () => {

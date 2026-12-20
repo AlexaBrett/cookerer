@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -242,6 +243,14 @@ class ChatHistoryOut(BaseModel):
     context_summary: ChatContextSummary
 
 
+def _clamp_timer_int(v: Any, lo: int, hi: int) -> Any:
+    if isinstance(v, bool):
+        raise ValueError("Timer seconds must be a number, not a boolean.")
+    if isinstance(v, (int, float)) and math.isfinite(v):
+        return max(lo, min(hi, int(v)))
+    return v
+
+
 class ActiveTimerContext(BaseModel):
     label: StrippedText = Field(..., min_length=1, max_length=120)
     remaining_seconds: int = Field(..., ge=0, le=86400)
@@ -251,12 +260,12 @@ class ActiveTimerContext(BaseModel):
     @field_validator("remaining_seconds", mode="before")
     @classmethod
     def _clamp_remaining(cls, v: Any) -> Any:
-        return max(0, min(86400, int(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+        return _clamp_timer_int(v, 0, 86400)
 
     @field_validator("total_seconds", mode="before")
     @classmethod
     def _clamp_total(cls, v: Any) -> Any:
-        return max(1, min(86400, int(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+        return _clamp_timer_int(v, 1, 86400)
 
 
 class CookModeContext(BaseModel):

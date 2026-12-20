@@ -70,7 +70,8 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool):
         recipe, versions, active_ver = load_recipe_and_version(db, recipe_id, payload.version_id, include_notes=True)
         system_prompt, summary = build_recipe_system_prompt(recipe, versions, recipe.notes, active_ver)
         system_prompt = _append_draft_context(system_prompt, active_ver, payload.draft_data)
-        system_prompt += format_cook_context_block(payload.cook_context)
+        if not isolated:
+            system_prompt += format_cook_context_block(payload.cook_context)
         system_prompt += build_chat_draft_action_instructions(in_update_mode=isolated or (payload.draft_data is not None))
         llm_cfg = get_effective_llm_config(db)
         model, user_text = llm_cfg.active_model, payload.message.strip()

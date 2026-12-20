@@ -1,10 +1,43 @@
 from __future__ import annotations
 
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy.orm import sessionmaker
+
+import app.db as db_module
+from app.main import create_app
 from app.schemas import ActiveTimerContext, ChatRequest, CookModeContext
+from app.services import ollama_client
 from app.services.context_builder import format_cook_context_block
 
 
-def test_cook_mode_context_clamps_long_steps_and_timers():
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_cook_context.db"
+    test_engine = db_module.make_engine(str(db_file))
+    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db_module.init_db(test_engine)
+    monkeypatch.setattr(db_module, "engine", test_engine)
+    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
+    app = create_app()
+
+    def override_get_db():
+        db = TestSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[db_module.get_db] = override_get_db
+    try:
+        with TestClient(app) as tc:
+            yield tc
+    finally:
+        test_engine.dispose()
+
+
+def test_cook_mode_context_validation_clamping_and_edge_cases():
     long_step = "Simmer gently. " * 60  # > 500 chars
     ctx = CookModeContext(
         stage="cook",
@@ -17,14 +50,76 @@ def test_cook_mode_context_clamps_long_steps_and_timers():
         current_step_text=long_step,
         active_timers=[
             ActiveTimerContext(label="Overnight\nbrine", remaining_seconds=90000, total_seconds=90000, status="running"),
+            ActiveTimerContext(label="Negative clamp", remaining_seconds=-5, total_seconds=0, status="finished"),
         ],
     )
     assert ctx.current_step_text is not None and len(ctx.current_step_text) <= 500
     assert ctx.active_timers[0].remaining_seconds == 86400
     assert ctx.active_timers[0].total_seconds == 86400
+    assert ctx.active_timers[1].remaining_seconds == 0
+    assert ctx.active_timers[1].total_seconds == 1
+
+    # Whitespace-only step text normalizes to None
+    ws_ctx = CookModeContext(stage="cook", mode="cookbook_prose", current_step_text="   ")
+    assert ws_ctx.current_step_text is None
+
+    # Non-finite floats (Infinity/NaN) and booleans are rejected cleanly with ValidationError (422)
+    with pytest.raises(ValidationError):
+        ActiveTimerContext(label="Bad", remaining_seconds=float("inf"), total_seconds=60, status="running")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ActiveTimerContext(label="Bad", remaining_seconds=True, total_seconds=60, status="running")  # type: ignore[arg-type]
+
+    # >20 timers rejected cleanly
+    with pytest.raises(ValidationError):
+        CookModeContext(
+            stage="cook",
+            mode="prepare_first",
+            active_timers=[
+                ActiveTimerContext(label=f"T{i}", remaining_seconds=60, total_seconds=60, status="running")
+                for i in range(21)
+            ],
+        )
 
 
-def test_format_cook_context_block_includes_stage_step_and_timers():
+def test_format_cook_context_block_covers_all_modes_and_stages():
+    assert format_cook_context_block(None) == ""
+
+    # Prepare stage omits Current step so LLM focuses on prep
+    prep_ctx = CookModeContext(
+        stage="prep",
+        mode="prepare_first",
+        done_prep_count=3,
+        total_prep_count=8,
+        done_steps_count=0,
+        total_steps_count=5,
+        current_step_number=1,
+        current_step_text="Heat oil",
+    )
+    prep_block = format_cook_context_block(prep_ctx)
+    assert "Prepare stage · Prepare First" in prep_block
+    assert "3/8 items checked" in prep_block
+    assert "Current step" not in prep_block
+    assert "Active timers: none running" in prep_block
+
+    # Cookbook prose with total_prep_count=0 omits prep checklist line
+    prose_ctx = CookModeContext(
+        stage="cook",
+        mode="cookbook_prose",
+        done_prep_count=0,
+        total_prep_count=0,
+        done_steps_count=5,
+        total_steps_count=5,
+    )
+    prose_block = format_cook_context_block(prose_ctx)
+    assert "Cookbook Prose" in prose_block
+    assert "Prep checklist progress" not in prose_block
+    assert "All cooking steps are checked off." in prose_block
+
+    # Current step number without step text still renders gracefully
+    step_only = CookModeContext(stage="cook", mode="prep_as_you_go", current_step_number=3, current_step_text=None)
+    assert "- Current step: Step 3" in format_cook_context_block(step_only)
+
+    # Full cooking context with timers & newline sanitization
     ctx = CookModeContext(
         stage="cook",
         mode="prepare_first",
@@ -40,10 +135,58 @@ def test_format_cook_context_block_includes_stage_step_and_timers():
     )
     req = ChatRequest(message="Is the rice ready?", cook_context=ctx)
     assert req.cook_context is not None
-
     block = format_cook_context_block(ctx)
-    assert "Live Kitchen State" in block
-    assert "6/8 items checked" in block
-    assert "Step 3" in block
     assert "Add Bowl B spices and toast for 1 minute." in block
     assert "Rice simmer (running, 07:05 left of 12:00)" in block
+
+
+def test_chat_endpoint_injects_cook_context_only_on_non_isolated_turns(client: TestClient, monkeypatch):
+    created = client.post(
+        "/api/recipes",
+        json={
+            "source_type": "manual",
+            "data": {
+                "title": "Context Test Stew",
+                "ingredients": [{"amount": "1", "unit": "cup", "item": "stock"}],
+                "steps": [{"text": "Simmer gently for 10 minutes.", "timer_minutes": 10}],
+            },
+        },
+    ).json()
+    recipe_id = created["id"]
+    ver_id = created["active_version"]["id"]
+
+    captured: list[str] = []
+
+    async def fake_stream(base_url, model, messages, temperature=0.6):
+        captured.append(messages[0]["content"])
+        yield "Looks good!"
+
+    monkeypatch.setattr(ollama_client, "chat_stream", fake_stream)
+
+    cook_payload = {
+        "stage": "cook",
+        "mode": "prepare_first",
+        "done_prep_count": 2,
+        "total_prep_count": 2,
+        "done_steps_count": 0,
+        "total_steps_count": 1,
+        "current_step_number": 1,
+        "current_step_text": "Simmer gently for 10 minutes.",
+        "active_timers": [{"label": "Step 1", "remaining_seconds": 300, "total_seconds": 600, "status": "running"}],
+    }
+
+    r_with = client.post(f"/api/recipes/{recipe_id}/chat", json={"message": "Almost done?", "version_id": ver_id, "cook_context": cook_payload})
+    assert r_with.status_code == 200
+    assert "Live Kitchen State" in captured[-1]
+    assert "Step 1 (running, 05:00 left of 10:00)" in captured[-1]
+
+    r_without = client.post(f"/api/recipes/{recipe_id}/chat", json={"message": "Any tips?", "version_id": ver_id})
+    assert r_without.status_code == 200
+    assert "Live Kitchen State" not in captured[-1]
+
+    r_update = client.post(
+        f"/api/recipes/{recipe_id}/chat/update",
+        json={"message": "Should we add garlic?", "version_id": ver_id, "cook_context": cook_payload, "history": []},
+    )
+    assert r_update.status_code == 200
+    assert "Live Kitchen State" not in captured[-1]
