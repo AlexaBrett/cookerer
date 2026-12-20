@@ -49,6 +49,61 @@ interface StreamChatCallbacks {
   onError?: (error: string) => void;
 }
 
+function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('data:')) return false;
+  const jsonStr = trimmed.slice(5).trim();
+  if (!jsonStr) return false;
+  try {
+    const evt = JSON.parse(jsonStr);
+    if (evt.type === 'start') callbacks.onStart?.(evt.user_message, evt.context_summary);
+    else if (evt.type === 'token') callbacks.onToken(evt.token);
+    else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message); return true; }
+    else if (evt.type === 'error') { callbacks.onError?.(evt.error); return true; }
+  } catch { /* ignore partial/malformed chunk */ }
+  return false;
+}
+
+function dispatchLines(lines: string[], callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {
+  let terminal = false;
+  for (const line of lines) {
+    if (dispatchSseLine(line, callbacks, signal)) terminal = true;
+  }
+  return terminal;
+}
+
+async function consumeChatStream(
+  body: ReadableStream<Uint8Array>,
+  callbacks: StreamChatCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let terminalReceived = false;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) { buffer += decoder.decode(); break; }
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      if (dispatchLines(lines, callbacks, signal)) terminalReceived = true;
+    }
+    if (!signal?.aborted && buffer.trim() && dispatchLines(buffer.split('\n'), callbacks, signal)) {
+      terminalReceived = true;
+    }
+    if (!terminalReceived && !signal?.aborted) callbacks.onError?.('Chat stream ended unexpectedly before completing.');
+  } catch (err) {
+    if (signal?.aborted || terminalReceived || isAbortError(err)) return;
+    callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function streamChatSse(url: string, payload: unknown, callbacks: StreamChatCallbacks, signal?: AbortSignal): Promise<void> {
   let resp: Response;
   try {
@@ -58,50 +113,12 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
     callbacks.onError?.(err instanceof Error ? err.message : 'Network error connecting to chat.');
     return;
   }
-
   if (!resp.ok || !resp.body) {
     const raw = await resp.text().catch(() => '');
     if (!signal?.aborted) callbacks.onError?.(extractErrorMessage(raw, resp.status));
     return;
   }
-
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let terminalReceived = false;
-
-  const processLine = (line: string) => {
-    if (signal?.aborted) return;
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const jsonStr = trimmed.slice(5).trim();
-    if (!jsonStr) return;
-    try {
-      const evt = JSON.parse(jsonStr);
-      if (evt.type === 'start') callbacks.onStart?.(evt.user_message, evt.context_summary);
-      else if (evt.type === 'token') callbacks.onToken(evt.token);
-      else if (evt.type === 'done') { terminalReceived = true; callbacks.onDone?.(evt.assistant_message); }
-      else if (evt.type === 'error') { terminalReceived = true; callbacks.onError?.(evt.error); }
-    } catch { /* ignore partial/malformed chunk */ }
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) { buffer += decoder.decode(); break; }
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) processLine(line);
-    }
-    if (!signal?.aborted && buffer.trim()) for (const line of buffer.split('\n')) processLine(line);
-    if (!terminalReceived && !signal?.aborted) callbacks.onError?.('Chat stream ended unexpectedly before completing.');
-  } catch (err) {
-    if (signal?.aborted || terminalReceived || isAbortError(err)) return;
-    callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
-  } finally {
-    reader.releaseLock();
-  }
+  await consumeChatStream(resp.body, callbacks, signal);
 }
 
 export const api = {

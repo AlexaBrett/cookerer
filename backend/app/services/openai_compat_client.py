@@ -28,6 +28,39 @@ def validate_api_key_format(raw_key: str) -> str:
     return cleaned
 
 
+def _check_not_blocked_openai_ip(host: str) -> bool:
+    try:
+        return _check_not_blocked_ip(host)
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("Ollama URL", "Base URL")) from exc
+
+
+def _canonicalize_openai_host(hostname: str) -> str:
+    if _check_not_blocked_openai_ip(hostname):
+        return f"[{hostname}]" if ":" in hostname else hostname
+    try:
+        host_part = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid hostname '{hostname}'.") from exc
+    if _check_not_blocked_openai_ip(host_part) and ":" in host_part:
+        return f"[{host_part}]"
+    return host_part
+
+
+def _clean_openai_path(raw_path: str) -> str:
+    path = (raw_path or "").rstrip("/")
+    for seg in path.split("/"):
+        if not seg:
+            continue
+        decoded = unquote(seg)
+        if decoded in (".", "..") or "/" in decoded or "\\" in decoded:
+            raise ValueError("Base URL path must not contain traversal or encoded slash segments.")
+    for suffix in ("/chat/completions", "/models"):
+        if path.lower().endswith(suffix):
+            return path[: -len(suffix)].rstrip("/")
+    return path
+
+
 def validate_openai_base_url(raw_url: str) -> str:
     """Validate and canonicalize an OpenAI-compatible base URL (supports path prefixes like /v1 or /api/v1)."""
     cleaned = (raw_url or "").strip()
@@ -41,35 +74,8 @@ def validate_openai_base_url(raw_url: str) -> str:
     if parsed.port is not None and not (1 <= parsed.port <= 65535):
         raise ValueError("Base URL port must be between 1 and 65535.")
 
-    hostname = parsed.hostname
-    try:
-        is_literal_ip = _check_not_blocked_ip(hostname)
-    except ValueError as exc:
-        raise ValueError(str(exc).replace("Ollama URL", "Base URL")) from exc
-    if is_literal_ip:
-        host_part = f"[{hostname}]" if ":" in hostname else hostname
-    else:
-        try:
-            host_part = hostname.encode("idna").decode("ascii")
-        except UnicodeError as exc:
-            raise ValueError(f"Invalid hostname '{hostname}'.") from exc
-        try:
-            if _check_not_blocked_ip(host_part) and ":" in host_part:
-                host_part = f"[{host_part}]"
-        except ValueError as exc:
-            raise ValueError(str(exc).replace("Ollama URL", "Base URL")) from exc
-
-    path = (parsed.path or "").rstrip("/")
-    segments = [seg for seg in path.split("/") if seg]
-    for seg in segments:
-        decoded = unquote(seg)
-        if decoded in (".", "..") or "/" in decoded or "\\" in decoded:
-            raise ValueError("Base URL path must not contain traversal or encoded slash segments.")
-    for suffix in ("/chat/completions", "/models"):
-        if path.lower().endswith(suffix):
-            path = path[: -len(suffix)].rstrip("/")
-            break
-
+    host_part = _canonicalize_openai_host(parsed.hostname)
+    path = _clean_openai_path(parsed.path or "")
     port_suffix = f":{parsed.port}" if parsed.port is not None else ""
     return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
@@ -289,6 +295,25 @@ async def _iter_sse_events(resp: httpx.Response) -> AsyncIterator[str]:
         yield payload
 
 
+def _parse_openai_sse_chunk(data_str: str) -> tuple[str, bool]:
+    """Parse one SSE JSON payload; returns (token_text, is_finished)."""
+    chunk = json.loads(data_str)
+    if not isinstance(chunk, dict):
+        return "", False
+    if err := chunk.get("error"):
+        raise OpenAICompatError(f"API error: {err.get('message') if isinstance(err, dict) else err}")
+    choices = chunk.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return "", False
+    choice = choices[0]
+    delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+    token = _coerce_text_content(delta.get("content"))
+    finish = choice.get("finish_reason")
+    if finish and str(finish) in ("content_filter", "error"):
+        raise OpenAICompatError(f"Model stopped streaming early ({finish}).")
+    return token, bool(finish)
+
+
 async def chat_stream(
     base_url: str,
     api_key: str,
@@ -320,23 +345,11 @@ async def chat_stream(
                     if data_str == "[DONE]":
                         saw_done = True
                         break
-                    chunk = json.loads(data_str)
-                    if not isinstance(chunk, dict):
-                        continue
-                    if err := chunk.get("error"):
-                        raise OpenAICompatError(f"API error: {err.get('message') if isinstance(err, dict) else err}")
-                    choices = chunk.get("choices")
-                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                        continue
-                    choice = choices[0]
-                    delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
-                    token = _coerce_text_content(delta.get("content"))
+                    token, finished = _parse_openai_sse_chunk(data_str)
                     if token:
                         yielded_any = True
                         yield token
-                    if finish := choice.get("finish_reason"):
-                        if str(finish) in ("content_filter", "error"):
-                            raise OpenAICompatError(f"Model stopped streaming early ({finish}).")
+                    if finished:
                         saw_done = True
     except OpenAICompatError:
         raise

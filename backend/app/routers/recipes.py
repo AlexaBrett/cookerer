@@ -178,6 +178,35 @@ def get_recipe(recipe_id: str, version_id: str | None = None, db: Session = Depe
     return load_recipe_detail(db, recipe_id, version_id=version_id)
 
 
+def _sync_active_version_metadata(db: Session, recipe: Recipe, fields: set[str], payload: RecipeUpdate) -> None:
+    """Keep active version's title/description and cached parent/child diffs in sync with PATCH edits."""
+    if not (("title" in fields or "description" in fields) and recipe.current_version_id):
+        return
+    active_ver = db.get(RecipeVersion, recipe.current_version_id)
+    if not active_ver or active_ver.recipe_id != recipe.id:
+        return
+    updated_json = dict(active_ver.data_json)
+    if "title" in fields and payload.title is not None:
+        updated_json["title"] = recipe.title
+    if "description" in fields and payload.description is not None:
+        updated_json["description"] = recipe.description
+    active_ver.data_json = updated_json
+    updated_data = RecipeData.model_validate(updated_json)
+
+    if active_ver.parent_version_id and (parent := db.get(RecipeVersion, active_ver.parent_version_id)):
+        if parent.recipe_id == recipe.id:
+            active_ver.diff_from_parent_json = compute_recipe_diff(
+                RecipeData.model_validate(parent.data_json), updated_data
+            ).model_dump()
+
+    for child in db.query(RecipeVersion).filter(
+        RecipeVersion.recipe_id == recipe.id, RecipeVersion.parent_version_id == active_ver.id
+    ).all():
+        child.diff_from_parent_json = compute_recipe_diff(
+            updated_data, RecipeData.model_validate(child.data_json)
+        ).model_dump()
+
+
 @router.patch("/{recipe_id}", response_model=RecipeDetailOut)
 def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(get_db)):
     if not (recipe := db.get(Recipe, recipe_id)):
@@ -189,32 +218,7 @@ def update_recipe(recipe_id: str, payload: RecipeUpdate, db: Session = Depends(g
         recipe.description = payload.description.strip()
     if "source_url" in fields:
         recipe.source_url = payload.source_url
-
-    # Keep active version's title/description and cached diffs in sync with PATCH edits
-    if ("title" in fields or "description" in fields) and recipe.current_version_id:
-        active_ver = db.get(RecipeVersion, recipe.current_version_id)
-        if active_ver and active_ver.recipe_id == recipe.id:
-            updated_json = dict(active_ver.data_json)
-            if "title" in fields and payload.title is not None:
-                updated_json["title"] = recipe.title
-            if "description" in fields and payload.description is not None:
-                updated_json["description"] = recipe.description
-            active_ver.data_json = updated_json
-            updated_data = RecipeData.model_validate(updated_json)
-
-            if active_ver.parent_version_id and (parent := db.get(RecipeVersion, active_ver.parent_version_id)):
-                if parent.recipe_id == recipe.id:
-                    active_ver.diff_from_parent_json = compute_recipe_diff(
-                        RecipeData.model_validate(parent.data_json), updated_data
-                    ).model_dump()
-
-            for child in db.query(RecipeVersion).filter(
-                RecipeVersion.recipe_id == recipe.id, RecipeVersion.parent_version_id == active_ver.id
-            ).all():
-                child.diff_from_parent_json = compute_recipe_diff(
-                    updated_data, RecipeData.model_validate(child.data_json)
-                ).model_dump()
-
+    _sync_active_version_metadata(db, recipe, fields, payload)
     recipe.updated_at = utcnow()
     db.commit()
     return load_recipe_detail(db, recipe.id)

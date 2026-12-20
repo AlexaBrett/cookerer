@@ -34,17 +34,17 @@ export function VersionTimeline({
         const stepChanges = sumStats(stats, ['steps', 'cookbook_steps']);
 
         return (
-          <div key={ver.id} className={`rounded-xl border p-3.5 transition ${isViewed ? 'border-[#C8553D] bg-[#FDF1EE]/50' : 'border-[#E5DDD2] bg-white hover:border-[#C8BEB0]'}`}>
+          <div key={ver.id} className={`rounded-xl border p-3.5 transition ${isViewed ? 'border-terracotta bg-terracotta-soft/50' : 'border-border-warm bg-white hover:border-border-strong'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" onClick={() => onSelectVersion(ver.id)} className="flex items-center gap-2 text-left">
-                <span className="rounded-md bg-[#1F1B18] px-2 py-0.5 font-mono text-xs font-semibold text-white">v{ver.version_number}</span>
-                <span className="text-sm font-semibold text-[#1F1B18]">{ver.label || `Version ${ver.version_number}`}</span>
+                <span className="rounded-md bg-ink px-2 py-0.5 font-mono text-xs font-semibold text-white">v{ver.version_number}</span>
+                <span className="text-sm font-semibold text-ink">{ver.label || `Version ${ver.version_number}`}</span>
                 {isCurrent && <Badge tone="sage"><CheckCircle2 className="h-3 w-3" /> Active</Badge>}
               </button>
-              <span className="text-[11px] text-[#6B6056]">{new Date(ver.created_at).toLocaleDateString()}</span>
+              <span className="text-[11px] text-ink-muted">{new Date(ver.created_at).toLocaleDateString()}</span>
             </div>
 
-            {ver.change_summary && <p className="mt-1.5 text-xs text-[#6B6056]">{ver.change_summary}</p>}
+            {ver.change_summary && <p className="mt-1.5 text-xs text-ink-muted">{ver.change_summary}</p>}
 
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">

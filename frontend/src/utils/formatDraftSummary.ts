@@ -29,6 +29,46 @@ function fmtStepBullet(label: string, stepDiff?: StepDiff): string | null {
   return summary ? `- **${label}:** ${summary}` : null;
 }
 
+function fmtMetadataBullet(m: RecipeDiff['metadata'][number]): string | null {
+  if (m.field === 'title') return `- **Title:** ${String(m.after ?? '')}`;
+  if (m.field === 'servings') return `- **Servings:** ${String(m.before || '—')} → ${String(m.after || '—')}`;
+  if (m.field === 'prep_time_minutes' || m.field === 'cook_time_minutes') {
+    const lbl = m.field === 'prep_time_minutes' ? 'Prep time' : 'Cook time';
+    return `- **${lbl}:** ${m.before != null ? `${m.before} min` : '—'} → ${m.after != null ? `${m.after} min` : '—'}`;
+  }
+  if (m.field === 'description') return '- **Description** updated';
+  return null;
+}
+
+function fmtTagsBullet(tags: RecipeDiff['tags']): string | null {
+  if (tags.added.length === 0 && tags.removed.length === 0) return null;
+  const parts = [
+    ...(tags.added.length > 0 ? [tags.added.map((t) => `+${t}`).join(', ')] : []),
+    ...(tags.removed.length > 0 ? [tags.removed.map((t) => `-${t}`).join(', ')] : []),
+  ];
+  return `- **Tags:** ${parts.join(' · ')}`;
+}
+
+function fmtIngredientBullets(ingredients: RecipeDiff['ingredients']): string[] {
+  const rows = [
+    ...ingredients.modified.map((mod) => {
+      const [bQty, aQty] = [fmtQty(mod.before), fmtQty(mod.after)];
+      if (bQty !== aQty) return `- **${mod.after.item}:** ${bQty} → ${aQty}`;
+      if (mod.before.item !== mod.after.item) return `- **Ingredient:** ${mod.before.item} → ${mod.after.item}`;
+      if (mod.before.notes !== mod.after.notes) return `- **${mod.after.item}:** ${mod.after.notes ? `updated note (${mod.after.notes})` : 'removed note'}`;
+      return `- **${mod.after.item}** updated`;
+    }),
+    ...ingredients.added.map((ing) => `- **Added:** ${fmtIngLine(ing)}`),
+    ...ingredients.removed.map((ing) => `- **Removed:** ${fmtIngLine(ing)}`),
+  ];
+  if (rows.length > MAX_INGREDIENT_BULLETS) {
+    const extra = rows.length - MAX_INGREDIENT_BULLETS;
+    return [...rows.slice(0, MAX_INGREDIENT_BULLETS), `- *+${extra} more ingredient ${extra === 1 ? 'change' : 'changes'}*`];
+  }
+  if (rows.length > 0) return rows;
+  return ingredients.reordered ? ['- **Ingredients:** reordered'] : [];
+}
+
 export function formatDraftUpdateMessage(opts: {
   changeSummary: string;
   diff: RecipeDiff;
@@ -46,41 +86,11 @@ export function formatDraftUpdateMessage(opts: {
     return lines.join('\n\n');
   }
 
-  const bullets: string[] = [];
-  for (const m of diff.metadata) {
-    if (m.field === 'title') bullets.push(`- **Title:** ${String(m.after ?? '')}`);
-    else if (m.field === 'servings') bullets.push(`- **Servings:** ${String(m.before || '—')} → ${String(m.after || '—')}`);
-    else if (m.field === 'prep_time_minutes' || m.field === 'cook_time_minutes') {
-      const lbl = m.field === 'prep_time_minutes' ? 'Prep time' : 'Cook time';
-      bullets.push(`- **${lbl}:** ${m.before != null ? `${m.before} min` : '—'} → ${m.after != null ? `${m.after} min` : '—'}`);
-    } else if (m.field === 'description') bullets.push('- **Description** updated');
-  }
-
-  if (diff.tags.added.length > 0 || diff.tags.removed.length > 0) {
-    const tagParts = [
-      ...(diff.tags.added.length > 0 ? [diff.tags.added.map((t) => `+${t}`).join(', ')] : []),
-      ...(diff.tags.removed.length > 0 ? [diff.tags.removed.map((t) => `-${t}`).join(', ')] : []),
-    ];
-    bullets.push(`- **Tags:** ${tagParts.join(' · ')}`);
-  }
-
-  const ingBullets = [
-    ...diff.ingredients.modified.map((mod) => {
-      const [bQty, aQty] = [fmtQty(mod.before), fmtQty(mod.after)];
-      if (bQty !== aQty) return `- **${mod.after.item}:** ${bQty} → ${aQty}`;
-      if (mod.before.item !== mod.after.item) return `- **Ingredient:** ${mod.before.item} → ${mod.after.item}`;
-      if (mod.before.notes !== mod.after.notes) return `- **${mod.after.item}:** ${mod.after.notes ? `updated note (${mod.after.notes})` : 'removed note'}`;
-      return `- **${mod.after.item}** updated`;
-    }),
-    ...diff.ingredients.added.map((ing) => `- **Added:** ${fmtIngLine(ing)}`),
-    ...diff.ingredients.removed.map((ing) => `- **Removed:** ${fmtIngLine(ing)}`),
+  const bullets: string[] = [
+    ...diff.metadata.map(fmtMetadataBullet).filter((b): b is string => b !== null),
+    ...[fmtTagsBullet(diff.tags)].filter((b): b is string => b !== null),
+    ...fmtIngredientBullets(diff.ingredients),
   ];
-
-  if (ingBullets.length > MAX_INGREDIENT_BULLETS) {
-    const extra = ingBullets.length - MAX_INGREDIENT_BULLETS;
-    bullets.push(...ingBullets.slice(0, MAX_INGREDIENT_BULLETS), `- *+${extra} more ingredient ${extra === 1 ? 'change' : 'changes'}*`);
-  } else if (ingBullets.length > 0) bullets.push(...ingBullets);
-  else if (diff.ingredients.reordered) bullets.push('- **Ingredients:** reordered');
 
   const prepSummary = fmtCounts(diff.prep_tasks.added.length, diff.prep_tasks.modified.length, diff.prep_tasks.removed.length, diff.prep_tasks.reordered);
   if (prepSummary) bullets.push(`- **Prepare tasks:** ${prepSummary}`);

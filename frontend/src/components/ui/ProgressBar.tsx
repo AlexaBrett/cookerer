@@ -16,7 +16,7 @@ export function ProgressBar({ label, percent, height = 'md', className = '' }: P
       aria-valuemax={100}
       className={`w-full overflow-hidden rounded-full bg-white/80 ${height === 'sm' ? 'h-1.5' : 'h-2.5'} ${className}`}
     >
-      <div className="h-full rounded-full bg-[#3D6B56] transition-all duration-300" style={{ width: `${clamped}%` }} />
+      <div className="h-full rounded-full bg-sage transition-all duration-300" style={{ width: `${clamped}%` }} />
     </div>
   );
 }

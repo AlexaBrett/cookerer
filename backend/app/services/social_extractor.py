@@ -154,14 +154,21 @@ async def extract_social_thumbnail_url(
         return _pick_thumbnail_url(info) if info else None
 
 
+def _has_unsafe_url_chars(cleaned: str) -> bool:
+    return any(ch in cleaned for ch in ("\\", ";")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned)
+
+
+def _matches_social_host_path(host: str, path: str) -> bool:
+    if host in _INSTAGRAM_HOSTS:
+        return path.startswith(("/reel/", "/reels/", "/p/", "/tv/", "/share/")) or bool(_IG_CREATOR_PATH_RE.match(path))
+    return host in _TIKTOK_HOSTS or (host in _YOUTUBE_HOSTS and path.startswith("/shorts/"))
+
+
 def is_social_video_url(raw_url: str) -> bool:
     """Return True for allowlisted short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
     cleaned = (raw_url or "").strip()
-    if not cleaned or any(ch in cleaned for ch in ("\\", ";")) or any(
-        ch.isspace() or ord(ch) < 32 for ch in cleaned
-    ):
+    if not cleaned or _has_unsafe_url_chars(cleaned):
         return False
-
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
@@ -172,14 +179,7 @@ def is_social_video_url(raw_url: str) -> bool:
             return False
     except ValueError:
         return False
-
-    host = parsed.hostname.lower().rstrip(".")
-    path = (parsed.path or "").lower()
-    if host in _INSTAGRAM_HOSTS:
-        return path.startswith(("/reel/", "/reels/", "/p/", "/tv/", "/share/")) or bool(
-            _IG_CREATOR_PATH_RE.match(path)
-        )
-    return host in _TIKTOK_HOSTS or (host in _YOUTUBE_HOSTS and path.startswith("/shorts/"))
+    return _matches_social_host_path(parsed.hostname.lower().rstrip("."), (parsed.path or "").lower())
 
 
 def caption_looks_like_recipe(caption: str) -> bool:
@@ -318,24 +318,7 @@ async def _download_and_transcribe(
     )
 
 
-async def extract_social_recipe_text(
-    url: str,
-    *,
-    whisper_base_url: str = "",
-    whisper_model: str = "Systran/faster-whisper-small",
-    gemini_api_key: str = "",
-    gemini_model: str = "gemini-2.5-flash",
-    transcribe_mode: Literal["auto", "always", "never"] = "auto",
-    cookies_path: str | None = None,
-    run_cmd: CommandRunner | None = None,
-    whisper_transport: httpx.AsyncBaseTransport | None = None,
-    gemini_transport: httpx.AsyncBaseTransport | None = None,
-) -> SocialExtractionResult:
-    """Extract caption and (when needed) spoken audio transcript from a social recipe video."""
-    cleaned_url = (url or "").strip()
-    if not is_social_video_url(cleaned_url):
-        raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
-
+def _resolve_audio_backend(whisper_base_url: str, gemini_api_key: str, transcribe_mode: str) -> str:
     audio_backend = (
         "whisper" if (whisper_base_url or "").strip()
         else ("gemini" if (gemini_api_key or "").strip() else "")
@@ -345,42 +328,18 @@ async def extract_social_recipe_text(
             "Audio transcription was requested, but neither Whisper nor Gemini is configured. "
             "Configure Whisper or switch to Gemini in Settings, or set Audio Transcription to Auto/Off."
         )
+    return audio_backend
 
-    runner = run_cmd or _default_run_ytdlp
-    cleaned_cookies = (cookies_path or "").strip() or None
 
-    with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
-        tmpdir = Path(tmp_str)
-        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
-        if info is None:
-            raise ValueError("yt-dlp returned unexpected metadata format.")
-
-        title = str(info.get("title") or "").strip()
-        uploader = str(info.get("uploader") or info.get("channel") or "").strip()
-        caption = str(info.get("description") or "").strip()
-        thumbnail_url = _pick_thumbnail_url(info)
-        should_transcribe = transcribe_mode == "always" or (
-            transcribe_mode == "auto" and bool(audio_backend) and not caption_looks_like_recipe(caption)
-        )
-
-        transcript = ""
-        if should_transcribe:
-            transcript = await _download_and_transcribe(
-                cleaned_url=cleaned_url,
-                tmpdir=tmpdir,
-                common_args=common_args,
-                runner=runner,
-                audio_backend=audio_backend,
-                cookies_path=cleaned_cookies,
-                duration=_finite_float(info.get("duration")),
-                whisper_base_url=whisper_base_url,
-                whisper_model=whisper_model,
-                gemini_api_key=gemini_api_key,
-                gemini_model=gemini_model,
-                whisper_transport=whisper_transport,
-                gemini_transport=gemini_transport,
-            )
-
+def _build_social_extraction_result(
+    *,
+    title: str,
+    uploader: str,
+    caption: str,
+    transcript: str,
+    audio_backend: str,
+    thumbnail_url: str | None,
+) -> SocialExtractionResult:
     stripped_caption = re.sub(r"\s+", " ", re.sub(r"#\S+", " ", caption)).strip()
     if len(stripped_caption) < 40 and not transcript:
         if not audio_backend:
@@ -408,5 +367,71 @@ async def extract_social_recipe_text(
         title=title,
         uploader=uploader,
         used_whisper=(audio_backend == "whisper" and bool(transcript)),
+        thumbnail_url=thumbnail_url,
+    )
+
+
+def _should_transcribe_social(transcribe_mode: str, audio_backend: str, caption: str) -> bool:
+    return transcribe_mode == "always" or (
+        transcribe_mode == "auto" and bool(audio_backend) and not caption_looks_like_recipe(caption)
+    )
+
+
+async def extract_social_recipe_text(
+    url: str,
+    *,
+    whisper_base_url: str = "",
+    whisper_model: str = "Systran/faster-whisper-small",
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-2.5-flash",
+    transcribe_mode: Literal["auto", "always", "never"] = "auto",
+    cookies_path: str | None = None,
+    run_cmd: CommandRunner | None = None,
+    whisper_transport: httpx.AsyncBaseTransport | None = None,
+    gemini_transport: httpx.AsyncBaseTransport | None = None,
+) -> SocialExtractionResult:
+    """Extract caption and (when needed) spoken audio transcript from a social recipe video."""
+    cleaned_url = (url or "").strip()
+    if not is_social_video_url(cleaned_url):
+        raise ValueError("URL is not a supported Instagram Reel, TikTok, or YouTube Shorts link.")
+
+    audio_backend = _resolve_audio_backend(whisper_base_url, gemini_api_key, transcribe_mode)
+    runner = run_cmd or _default_run_ytdlp
+    cleaned_cookies = (cookies_path or "").strip() or None
+
+    with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
+        tmpdir = Path(tmp_str)
+        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
+        if info is None:
+            raise ValueError("yt-dlp returned unexpected metadata format.")
+
+        title = str(info.get("title") or "").strip()
+        uploader = str(info.get("uploader") or info.get("channel") or "").strip()
+        caption = str(info.get("description") or "").strip()
+        thumbnail_url = _pick_thumbnail_url(info)
+        transcript = ""
+        if _should_transcribe_social(transcribe_mode, audio_backend, caption):
+            transcript = await _download_and_transcribe(
+                cleaned_url=cleaned_url,
+                tmpdir=tmpdir,
+                common_args=common_args,
+                runner=runner,
+                audio_backend=audio_backend,
+                cookies_path=cleaned_cookies,
+                duration=_finite_float(info.get("duration")),
+                whisper_base_url=whisper_base_url,
+                whisper_model=whisper_model,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
+                whisper_transport=whisper_transport,
+                gemini_transport=gemini_transport,
+            )
+
+    return _build_social_extraction_result(
+        title=title,
+        uploader=uploader,
+        caption=caption,
+        transcript=transcript,
+        audio_backend=audio_backend,
         thumbnail_url=thumbnail_url,
     )

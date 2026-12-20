@@ -44,6 +44,59 @@ function getLlmStatus(health: HealthResponse | null) {
   };
 }
 
+function HeaderNav({
+  llmStatus,
+  miseEnPlaceEnabled,
+  onToggleMiseEnPlace,
+  recipeActions,
+  pathname,
+}: {
+  llmStatus: ReturnType<typeof getLlmStatus>;
+  miseEnPlaceEnabled: boolean;
+  onToggleMiseEnPlace: (v: boolean) => void;
+  recipeActions: RecipeHeaderActions | null;
+  pathname: string;
+}) {
+  const isImportPage = pathname === '/import';
+  const isSettingsPage = pathname === '/settings';
+  return (
+    <nav className="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
+      {llmStatus && !llmStatus.healthy && (
+        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${llmStatus.pill}`}>
+          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
+          <span className="hidden md:inline">{llmStatus.label}</span>
+        </Link>
+      )}
+
+      <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={onToggleMiseEnPlace} />
+
+      {recipeActions ? (
+        <Button variant="sage" size="sm" onClick={recipeActions.onStartCooking} icon={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
+          <span className="hidden sm:inline">{miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}</span>
+          <span className="sm:hidden">Cook</span>
+        </Button>
+      ) : (
+        <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition ${isImportPage ? 'bg-ink text-white' : 'bg-terracotta text-white hover:bg-terracotta-dark'}`}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">Add Recipe</span>
+        </Link>
+      )}
+
+      <Link
+        to="/settings" aria-current={isSettingsPage ? 'page' : undefined}
+        aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
+        title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
+          isSettingsPage ? 'border-ink bg-ink text-white' : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink'
+        }`}
+      >
+        <Settings className="h-4 w-4" aria-hidden="true" />
+        {llmStatus && <span aria-hidden="true" className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${isSettingsPage ? 'ring-ink' : 'ring-white'} ${llmStatus.dot}`} />}
+      </Link>
+    </nav>
+  );
+}
+
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const qc = useQueryClient();
@@ -65,55 +118,25 @@ function Layout({ children }: { children: React.ReactNode }) {
   }, [location.pathname, qc]);
 
   const llmStatus = getLlmStatus(healthQuery.isError ? null : healthQuery.data ?? null);
-  const isImportPage = location.pathname === '/import';
-  const isSettingsPage = location.pathname === '/settings';
 
   return (
     <RecipeHeaderContext.Provider value={setRecipeActions}>
-      <div className="min-h-screen bg-[#FAF7F2]">
-        <header className="sticky top-0 z-30 border-b border-[#E5DDD2] bg-[#FAF7F2]/92 backdrop-blur-md">
+      <div className="min-h-screen bg-cream">
+        <header className="sticky top-0 z-30 border-b border-border-warm bg-cream/92 backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6">
             <Link to="/" aria-label="Cookerer — Cookbook home" className="group flex shrink-0 items-center gap-2.5 rounded-xl py-0.5 pr-1 transition">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C8553D] text-white shadow-xs transition group-hover:bg-[#A9422D]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-terracotta text-white shadow-xs transition group-hover:bg-terracotta-dark">
                 <ChefHat className="h-5 w-5" />
               </span>
-              <span className="hidden font-display text-xl font-bold tracking-tight text-[#1F1B18] sm:inline">Cookerer</span>
+              <span className="hidden font-display text-xl font-bold tracking-tight text-ink sm:inline">Cookerer</span>
             </Link>
-
-            <nav className="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
-              {llmStatus && !llmStatus.healthy && (
-                <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${llmStatus.pill}`}>
-                  <span aria-hidden="true" className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
-                  <span className="hidden md:inline">{llmStatus.label}</span>
-                </Link>
-              )}
-
-              <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={setMiseEnPlaceEnabled} />
-
-              {recipeActions ? (
-                <Button variant="sage" size="sm" onClick={recipeActions.onStartCooking} icon={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
-                  <span className="hidden sm:inline">{miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}</span>
-                  <span className="sm:hidden">Cook</span>
-                </Button>
-              ) : (
-                <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition ${isImportPage ? 'bg-[#1F1B18] text-white' : 'bg-[#C8553D] text-white hover:bg-[#A9422D]'}`}>
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">Add Recipe</span>
-                </Link>
-              )}
-
-              <Link
-                to="/settings" aria-current={isSettingsPage ? 'page' : undefined}
-                aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
-                title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
-                className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
-                  isSettingsPage ? 'border-[#1F1B18] bg-[#1F1B18] text-white' : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
-                }`}
-              >
-                <Settings className="h-4 w-4" aria-hidden="true" />
-                {llmStatus && <span aria-hidden="true" className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${isSettingsPage ? 'ring-[#1F1B18]' : 'ring-white'} ${llmStatus.dot}`} />}
-              </Link>
-            </nav>
+            <HeaderNav
+              llmStatus={llmStatus}
+              miseEnPlaceEnabled={miseEnPlaceEnabled}
+              onToggleMiseEnPlace={setMiseEnPlaceEnabled}
+              recipeActions={recipeActions}
+              pathname={location.pathname}
+            />
           </div>
         </header>
         <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">{children}</main>
@@ -125,9 +148,9 @@ function Layout({ children }: { children: React.ReactNode }) {
 function NotFoundPage() {
   return (
     <Card padding="lg" className="mx-auto max-w-md text-center">
-      <h1 className="font-display text-2xl font-semibold text-[#1F1B18]">Page not found</h1>
-      <p className="mt-2 text-sm text-[#6B6056]">The page you requested does not exist.</p>
-      <Link to="/" className="mt-4 inline-block rounded-xl bg-[#C8553D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#A9422D]">Back to Cookbook</Link>
+      <h1 className="font-display text-2xl font-semibold text-ink">Page not found</h1>
+      <p className="mt-2 text-sm text-ink-muted">The page you requested does not exist.</p>
+      <Link to="/" className="mt-4 inline-block rounded-xl bg-terracotta px-4 py-2 text-sm font-semibold text-white hover:bg-terracotta-dark">Back to Cookbook</Link>
     </Card>
   );
 }

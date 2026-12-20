@@ -59,6 +59,22 @@ async def check_connection(
         return False, [], f"Could not reach Whisper at {safe_url} ({err_detail(exc)})."
 
 
+def _parse_whisper_response(resp: httpx.Response) -> str:
+    if "application/json" not in (resp.headers.get("content-type") or "").lower():
+        transcript = resp.text.strip()
+    else:
+        try:
+            payload = resp.json()
+        except Exception as exc:
+            raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise WhisperError("Whisper returned a non-object JSON payload.")
+        transcript = str(payload.get("text") or "").strip()
+    if not transcript:
+        raise WhisperError("Whisper returned an empty transcript.")
+    return transcript
+
+
 async def transcribe_audio(
     base_url: str, model: str, audio_path: Path, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> str:
@@ -90,17 +106,4 @@ async def transcribe_audio(
     except Exception as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
-    if "application/json" in (resp.headers.get("content-type") or "").lower():
-        try:
-            payload = resp.json()
-        except Exception as exc:
-            raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise WhisperError("Whisper returned a non-object JSON payload.")
-        transcript = str(payload.get("text") or "").strip()
-    else:
-        transcript = resp.text.strip()
-
-    if not transcript:
-        raise WhisperError("Whisper returned an empty transcript.")
-    return transcript
+    return _parse_whisper_response(resp)

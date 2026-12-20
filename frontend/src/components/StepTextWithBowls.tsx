@@ -12,7 +12,7 @@ export function StepTextWithBowls({
       {parseStepBowlTokens(text).map((tok, i) => {
         if (tok.type === 'text') return <span key={i}>{tok.value}</span>;
         const grp = bowlByLetter.get(tok.letter);
-        if (!grp) return <span key={i} className="font-mono text-[0.88em] text-[#6B6056]">(Bowl {tok.letter})</span>;
+        if (!grp) return <span key={i} className="font-mono text-[0.88em] text-ink-muted">(Bowl {tok.letter})</span>;
         return (
           <span
             key={i}

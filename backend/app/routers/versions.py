@@ -73,27 +73,36 @@ def _section_changed(section) -> bool:
     return bool(section.added or section.removed or section.modified or section.reordered)
 
 
+def _derive_servings_label(meta: dict) -> str:
+    if "servings" not in meta or not (after_s := str(meta["servings"].after or "").strip()):
+        return ""
+    if re.search(r"serv|portion|yield", after_s, re.IGNORECASE):
+        inner = _clamp_label(after_s, _MAX_DRAFT_LABEL_LEN - len("Scaled ()"))
+        return f"Scaled ({inner})" if inner else "Scaled Recipe"
+    return _clamp_label(f"Scaled to {after_s} Servings")
+
+
+def _derive_ingredient_label(ingredients) -> str:
+    mod = _dedupe_names([m.after.item for m in ingredients.modified])
+    add = _dedupe_names([i.item for i in ingredients.added])
+    rem = _dedupe_names([i.item for i in ingredients.removed])
+    if not (mod or add or rem):
+        return ""
+    if add and not mod and not rem:
+        return _clamp_label(f"Added {' & '.join(add).title()}")
+    if rem and not mod and not add:
+        return _clamp_label(f"Without {' & '.join(rem).title()}")
+    if combined := _dedupe_names(mod + add + rem):
+        return _clamp_label(f"Tweaked {' & '.join(combined).title()}")
+    return ""
+
+
 def _derive_fallback_label(diff: RecipeDiff) -> str:
     if not diff.has_changes:
         return ""
     meta = {m.field: m for m in diff.metadata}
-    if "servings" in meta and (after_s := str(meta["servings"].after or "").strip()):
-        if re.search(r"serv|portion|yield", after_s, re.IGNORECASE):
-            inner = _clamp_label(after_s, _MAX_DRAFT_LABEL_LEN - len("Scaled ()"))
-            return f"Scaled ({inner})" if inner else "Scaled Recipe"
-        return _clamp_label(f"Scaled to {after_s} Servings")
-
-    mod = _dedupe_names([m.after.item for m in diff.ingredients.modified])
-    add = _dedupe_names([i.item for i in diff.ingredients.added])
-    rem = _dedupe_names([i.item for i in diff.ingredients.removed])
-    if mod or add or rem:
-        if add and not mod and not rem:
-            return _clamp_label(f"Added {' & '.join(add).title()}")
-        if rem and not mod and not add:
-            return _clamp_label(f"Without {' & '.join(rem).title()}")
-        if combined := _dedupe_names(mod + add + rem):
-            return _clamp_label(f"Tweaked {' & '.join(combined).title()}")
-
+    if label := (_derive_servings_label(meta) or _derive_ingredient_label(diff.ingredients)):
+        return label
     if "cook_time_minutes" in meta or "prep_time_minutes" in meta:
         return "Adjusted Timings"
     if "title" in meta:

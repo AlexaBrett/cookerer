@@ -18,16 +18,16 @@ export type ButtonVariant =
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'cta' | 'lg' | 'icon' | 'iconLg' | 'iconSm' | 'iconXs';
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-[#C8553D] text-white shadow-sm hover:bg-[#A9422D]',
-  sage: 'bg-[#3D6B56] text-white shadow-sm hover:bg-[#2E5443]',
-  secondary: 'border border-[#E5DDD2] bg-white text-[#1F1B18] hover:bg-[#F2ECE3]',
-  ghost: 'text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]',
-  ghostDanger: 'text-[#6B6056] hover:bg-rose-50 hover:text-rose-700',
+  primary: 'bg-terracotta text-white shadow-sm hover:bg-terracotta-dark',
+  sage: 'bg-sage text-white shadow-sm hover:bg-sage-dark',
+  secondary: 'border border-border-warm bg-white text-ink hover:bg-sand',
+  ghost: 'text-ink-muted hover:bg-sand hover:text-ink',
+  ghostDanger: 'text-ink-muted hover:bg-rose-50 hover:text-rose-700',
   textDanger: 'text-rose-700 hover:bg-rose-50',
-  danger: 'border border-[#E5DDD2] bg-white text-[#6B6056] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700',
-  softTerracotta: 'border border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D] hover:bg-[#FBE4DF]',
-  softSage: 'border border-[#3D6B56]/30 bg-white text-[#2E5443] hover:bg-[#EFF5F2]',
-  dark: 'bg-[#1F1B18] text-white hover:bg-[#3A332E]',
+  danger: 'border border-border-warm bg-white text-ink-muted hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700',
+  softTerracotta: 'border border-terracotta/30 bg-terracotta-soft text-terracotta hover:bg-terracotta-tint',
+  softSage: 'border border-sage/30 bg-white text-sage-dark hover:bg-sage-soft',
+  dark: 'bg-ink text-white hover:bg-ink-soft',
   amber: 'bg-amber-700 text-white hover:bg-amber-800',
   emerald: 'bg-emerald-700 text-white shadow-sm hover:bg-emerald-800',
 };

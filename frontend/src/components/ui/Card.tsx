@@ -5,13 +5,13 @@ export type CardPadding = 'none' | 'sm' | 'md' | 'lg';
 export type CardShadow = 'none' | '2xs' | 'sm' | 'md';
 
 const TONE_CLASSES: Record<CardTone, string> = {
-  default: 'border-[#E5DDD2] bg-white',
-  translucent: 'border-[#E5DDD2] bg-white/75',
-  sage: 'border-[#3D6B56]/25 bg-[#EFF5F2]/60',
-  sageSolid: 'border-[#3D6B56]/25 bg-[#EFF5F2]',
-  subtle: 'border-[#E5DDD2] bg-[#FAF7F2]',
-  dashed: 'border-dashed border-[#DFD5C7] bg-white/70',
-  terracotta: 'border-[#C8553D]/30 bg-white',
+  default: 'border-border-warm bg-white',
+  translucent: 'border-border-warm bg-white/75',
+  sage: 'border-sage/25 bg-sage-soft/60',
+  sageSolid: 'border-sage/25 bg-sage-soft',
+  subtle: 'border-border-warm bg-cream',
+  dashed: 'border-dashed border-border-muted bg-white/70',
+  terracotta: 'border-terracotta/30 bg-white',
 };
 
 const PADDING_CLASSES: Record<CardPadding, string> = {

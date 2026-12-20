@@ -66,30 +66,30 @@ export function NotesPanel({
     <div className="flex h-full flex-col gap-4">
       {noteError && <Alert tone="error" size="sm">{noteError}</Alert>}
 
-      <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] p-3.5">
+      <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-border-warm bg-cream p-3.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-[#1F1B18]">
-            Log a note against <span className="rounded bg-[#FDF1EE] px-1.5 py-0.5 font-mono text-[#C8553D]">v{activeVersionNumber}</span>
+          <span className="font-semibold text-ink">
+            Log a note against <span className="rounded bg-terracotta-soft px-1.5 py-0.5 font-mono text-terracotta">v{activeVersionNumber}</span>
           </span>
-          <span className="text-[#6B6056]">AI reads all version notes</span>
+          <span className="text-ink-muted">AI reads all version notes</span>
         </div>
         <textarea
           rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.target.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
-          className="w-full rounded-lg border border-[#E5DDD2] bg-white px-3 py-2 text-sm focus:border-[#C8553D] focus:outline-none"
+          className="w-full rounded-lg border border-border-warm bg-white px-3 py-2 text-sm focus:border-terracotta focus:outline-none"
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
                 <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="p-0.5 text-amber-500 transition hover:scale-110">
-                  <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-[#D6CEC2]'}`} />
+                  <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-border-muted'}`} />
                 </button>
               ))}
             </div>
-            <label className="inline-flex items-center gap-1 text-xs text-[#6B6056]">
+            <label className="inline-flex items-center gap-1 text-xs text-ink-muted">
               <Calendar className="h-3.5 w-3.5" />
-              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-[#E5DDD2] bg-white px-1.5 py-0.5 text-xs text-[#1F1B18]" />
+              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-xs text-ink" />
             </label>
           </div>
           <Button type="submit" variant="dark" size="sm" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
@@ -110,15 +110,15 @@ export function NotesPanel({
 
       <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         {visibleNotes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#E5DDD2] px-4 py-6 text-center text-xs text-[#6B6056]">
+          <p className="rounded-xl border border-dashed border-border-warm px-4 py-6 text-center text-xs text-ink-muted">
             No cook notes yet. Add notes after cooking so both you and your AI chef remember what to adjust next time.
           </p>
         ) : (
           visibleNotes.map((note) => (
-            <article key={note.id} className="group rounded-xl border border-[#E5DDD2] bg-white p-3.5 shadow-xs">
+            <article key={note.id} className="group rounded-xl border border-border-warm bg-white p-3.5 shadow-xs">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${note.version_id === activeVersionId ? 'bg-[#FDF1EE] text-[#C8553D]' : 'bg-[#F2ECE3] text-[#6B6056]'}`}>
+                  <span className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${note.version_id === activeVersionId ? 'bg-terracotta-soft text-terracotta' : 'bg-sand text-ink-muted'}`}>
                     v{note.version_number ?? '?'}
                   </span>
                   {note.rating != null && (
@@ -126,17 +126,17 @@ export function NotesPanel({
                       <Star className="h-3 w-3 fill-amber-400 text-amber-500" />{note.rating}/5
                     </span>
                   )}
-                  {note.cooked_at && <span className="text-[#6B6056]">{note.cooked_at}</span>}
+                  {note.cooked_at && <span className="text-ink-muted">{note.cooked_at}</span>}
                 </div>
                 <button
                   type="button" disabled={!!deletingIds[note.id]} onClick={() => void handleDelete(note.id)}
-                  className="rounded p-1 text-[#6B6056] transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+                  className="rounded p-1 text-ink-muted transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                   title="Delete note" aria-label="Delete note"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#1F1B18]">{note.content}</p>
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{note.content}</p>
             </article>
           ))
         )}

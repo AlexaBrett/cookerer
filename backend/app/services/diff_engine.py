@@ -172,6 +172,37 @@ def _fmt_prep_schedule(task: PrepTaskItem, step_num_by_id: dict[str, int]) -> st
     return base
 
 
+def _build_prep_task_modification(
+    b_item: PrepTaskItem,
+    a_item: PrepTaskItem,
+    b_map: dict[str, int],
+    a_map: dict[str, int],
+) -> PrepTaskModification | None:
+    b_refs, a_refs = set(b_item.ingredient_ids), set(a_item.ingredient_ids)
+    refs_ch = {"added": sorted(a_refs - b_refs), "removed": sorted(b_refs - a_refs)} if b_refs != a_refs else None
+    bowl_ch = {"before": b_item.bowl, "after": a_item.bowl} if b_item.bowl != a_item.bowl else None
+    color_ch = {"before": b_item.bowl_color, "after": a_item.bowl_color} if b_item.bowl_color != a_item.bowl_color else None
+    b_sched, a_sched = _fmt_prep_schedule(b_item, b_map), _fmt_prep_schedule(a_item, a_map)
+    sched_fields_differ = (
+        b_item.jit_placement != a_item.jit_placement
+        or b_item.jit_step_id != a_item.jit_step_id
+        or b_item.estimated_minutes != a_item.estimated_minutes
+    )
+    sched_ch = {"before": b_sched, "after": a_sched} if sched_fields_differ and b_sched != a_sched else None
+    if not (b_item.text != a_item.text or refs_ch or bowl_ch or color_ch or sched_ch):
+        return None
+    return PrepTaskModification(
+        id=a_item.id or b_item.id,
+        before=b_item,
+        after=a_item,
+        tokens=compute_word_diff_tokens(b_item.text, a_item.text),
+        ingredient_ids_changed=refs_ch,
+        bowl_changed=bowl_ch,
+        bowl_color_changed=color_ch,
+        schedule_changed=sched_ch,
+    )
+
+
 def _diff_prep_tasks(
     before_list: list[PrepTaskItem],
     after_list: list[PrepTaskItem],
@@ -183,37 +214,11 @@ def _diff_prep_tasks(
     _match_by_key_tier(before_list, after_list, used_b, used_a, matched, key_fn=lambda p: (_norm(p.text), _norm(p.bowl)))
     _match_by_text_similarity(before_list, after_list, used_b, used_a, matched, get_text=lambda p: p.text, threshold=0.65)
 
-    modified: list[PrepTaskModification] = []
-    for _, b_item, _, a_item in sorted(matched, key=lambda t: t[2]):
-        b_refs, a_refs = set(b_item.ingredient_ids), set(a_item.ingredient_ids)
-        refs_ch = {"added": sorted(a_refs - b_refs), "removed": sorted(b_refs - a_refs)} if b_refs != a_refs else None
-        bowl_ch = {"before": b_item.bowl, "after": a_item.bowl} if b_item.bowl != a_item.bowl else None
-        color_ch = {"before": b_item.bowl_color, "after": a_item.bowl_color} if b_item.bowl_color != a_item.bowl_color else None
-        b_sched, a_sched = _fmt_prep_schedule(b_item, b_map), _fmt_prep_schedule(a_item, a_map)
-        sched_ch = (
-            {"before": b_sched, "after": a_sched}
-            if (
-                b_item.jit_placement != a_item.jit_placement
-                or b_item.jit_step_id != a_item.jit_step_id
-                or b_item.estimated_minutes != a_item.estimated_minutes
-            )
-            and b_sched != a_sched
-            else None
-        )
-        if b_item.text != a_item.text or refs_ch or bowl_ch or color_ch or sched_ch:
-            modified.append(
-                PrepTaskModification(
-                    id=a_item.id or b_item.id,
-                    before=b_item,
-                    after=a_item,
-                    tokens=compute_word_diff_tokens(b_item.text, a_item.text),
-                    ingredient_ids_changed=refs_ch,
-                    bowl_changed=bowl_ch,
-                    bowl_color_changed=color_ch,
-                    schedule_changed=sched_ch,
-                )
-            )
-
+    modified = [
+        mod
+        for _, b_item, _, a_item in sorted(matched, key=lambda t: t[2])
+        if (mod := _build_prep_task_modification(b_item, a_item, b_map, a_map)) is not None
+    ]
     added, removed, reordered = _finalize_list_diff(before_list, after_list, matched, used_b, used_a)
     return PrepTaskDiff(added=added, removed=removed, modified=modified, reordered=reordered)
 
@@ -324,6 +329,49 @@ def _format_step_diff_lines(step_diff: StepDiff, singular: str, plural: str) -> 
     return lines
 
 
+def _format_ingredient_diff_lines(ingredients: IngredientDiff) -> list[str]:
+    lines = [f"  + Ingredient added: {_fmt_ingredient(ing)}" for ing in ingredients.added]
+    lines += [f"  - Ingredient removed: {_fmt_ingredient(ing)}" for ing in ingredients.removed]
+    for mod in ingredients.modified:
+        bits = [f"{k}: {v['before'] or '(none)'} -> {v['after'] or '(none)'}" for k, v in mod.changes.items()]
+        lines.append(f"  ~ Ingredient modified ({mod.after.item}): {', '.join(bits)}")
+    if ingredients.reordered:
+        lines.append("  ~ Ingredients reordered")
+    return lines
+
+
+def _format_prep_mod_line(mod: PrepTaskModification) -> str | None:
+    extras: list[str] = []
+    for field_lbl, ch, empty in (
+        ("bowl", mod.bowl_changed, "(none)"),
+        ("color", mod.bowl_color_changed, "(auto)"),
+        ("timing", mod.schedule_changed, "(unscheduled)"),
+    ):
+        if ch:
+            extras.append(f"{field_lbl}: {ch.get('before') or empty} -> {ch.get('after') or empty}")
+    if mod.ingredient_ids_changed:
+        extras.append(
+            f"links: +{mod.ingredient_ids_changed.get('added', [])} -{mod.ingredient_ids_changed.get('removed', [])}"
+        )
+    suffix = f" [{'; '.join(extras)}]" if extras else ""
+    if mod.before.text != mod.after.text:
+        return f'  ~ Prep task modified{suffix}: "{mod.before.text}" -> "{mod.after.text}"'
+    return f'  ~ Prep task updated ("{mod.after.text}"){suffix}' if suffix else None
+
+
+def _format_prep_diff_lines(prep_tasks: PrepTaskDiff) -> list[str]:
+    lines: list[str] = []
+    for sign, label, items in (("+", "added", prep_tasks.added), ("-", "removed", prep_tasks.removed)):
+        for p in items:
+            lines.append(f"  {sign} Prep task {label}: {f'[{p.bowl}] ' if p.bowl else ''}{p.text}")
+    for mod in prep_tasks.modified:
+        if line := _format_prep_mod_line(mod):
+            lines.append(line)
+    if prep_tasks.reordered:
+        lines.append("  ~ Prep tasks reordered")
+    return lines
+
+
 def format_diff_for_llm(
     diff: RecipeDiff,
     from_label: str = "previous",
@@ -341,39 +389,8 @@ def format_diff_for_llm(
         lines.append(f"  - Tags added: {', '.join(diff.tags.added)}")
     if diff.tags.removed:
         lines.append(f"  - Tags removed: {', '.join(diff.tags.removed)}")
-
-    lines += [f"  + Ingredient added: {_fmt_ingredient(ing)}" for ing in diff.ingredients.added]
-    lines += [f"  - Ingredient removed: {_fmt_ingredient(ing)}" for ing in diff.ingredients.removed]
-    for mod in diff.ingredients.modified:
-        bits = [f"{k}: {v['before'] or '(none)'} -> {v['after'] or '(none)'}" for k, v in mod.changes.items()]
-        lines.append(f"  ~ Ingredient modified ({mod.after.item}): {', '.join(bits)}")
-    if diff.ingredients.reordered:
-        lines.append("  ~ Ingredients reordered")
-
-    for sign, label, items in (("+", "added", diff.prep_tasks.added), ("-", "removed", diff.prep_tasks.removed)):
-        for p in items:
-            lines.append(f"  {sign} Prep task {label}: {f'[{p.bowl}] ' if p.bowl else ''}{p.text}")
-    for mod in diff.prep_tasks.modified:
-        extras: list[str] = []
-        for field_lbl, ch, empty in (
-            ("bowl", mod.bowl_changed, "(none)"),
-            ("color", mod.bowl_color_changed, "(auto)"),
-            ("timing", mod.schedule_changed, "(unscheduled)"),
-        ):
-            if ch:
-                extras.append(f"{field_lbl}: {ch.get('before') or empty} -> {ch.get('after') or empty}")
-        if mod.ingredient_ids_changed:
-            extras.append(
-                f"links: +{mod.ingredient_ids_changed.get('added', [])} -{mod.ingredient_ids_changed.get('removed', [])}"
-            )
-        suffix = f" [{'; '.join(extras)}]" if extras else ""
-        if mod.before.text != mod.after.text:
-            lines.append(f'  ~ Prep task modified{suffix}: "{mod.before.text}" -> "{mod.after.text}"')
-        elif suffix:
-            lines.append(f'  ~ Prep task updated ("{mod.after.text}"){suffix}')
-    if diff.prep_tasks.reordered:
-        lines.append("  ~ Prep tasks reordered")
-
+    lines += _format_ingredient_diff_lines(diff.ingredients)
+    lines += _format_prep_diff_lines(diff.prep_tasks)
     lines += _format_step_diff_lines(diff.steps, "Step", "Steps")
     lines += _format_step_diff_lines(diff.cookbook_steps, "Cookbook step", "Cookbook steps")
     return "\n".join(lines)

@@ -42,18 +42,22 @@ jobs:
           pip install -e ".[dev]"
           pytest -v tests
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies & build
+      - name: Install frontend dependencies, build & test
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          npm test
+
+      - name: Check cyclomatic complexity (<= 15)
+        run: python3 scripts/check_complexity.py --max-cc 15
 
   build-and-push:
     name: Build & Push GHCR Image

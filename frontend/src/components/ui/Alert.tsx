@@ -7,8 +7,8 @@ const TONE_CLASSES: Record<AlertTone, string> = {
   error: 'border-rose-200 bg-rose-50 text-rose-800',
   warning: 'border-amber-300 bg-amber-50 text-amber-950',
   success: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-  sage: 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443]',
-  info: 'border-[#E5DDD2] bg-[#FAF7F2] text-[#1F1B18]',
+  sage: 'border-sage/30 bg-sage-soft text-sage-dark',
+  info: 'border-border-warm bg-cream text-ink',
 };
 
 const SIZE_CLASSES: Record<AlertSize, string> = {

@@ -13,8 +13,8 @@ export function MiseEnPlaceToggle({
 }: MiseEnPlaceToggleProps) {
   const offSurface =
     surface === 'cream'
-      ? 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]'
-      : 'border-[#E5DDD2] bg-white text-[#6B6056] hover:bg-[#F2ECE3] hover:text-[#1F1B18]';
+      ? 'border-border-warm bg-cream text-ink-muted hover:bg-sand hover:text-ink'
+      : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink';
 
   return (
     <button
@@ -30,7 +30,7 @@ export function MiseEnPlaceToggle({
       }
       className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
         enabled
-          ? 'border-[#3D6B56]/30 bg-[#EFF5F2] text-[#2E5443] hover:bg-[#E1EDE7]'
+          ? 'border-sage/30 bg-sage-soft text-sage-dark hover:bg-sage-tint'
           : offSurface
       } ${className}`}
     >
@@ -38,7 +38,7 @@ export function MiseEnPlaceToggle({
       <span
         aria-hidden="true"
         className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
-          enabled ? 'bg-[#3D6B56]' : 'bg-[#C8BEB0]'
+          enabled ? 'bg-sage' : 'bg-border-strong'
         }`}
       >
         <span

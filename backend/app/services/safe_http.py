@@ -50,33 +50,25 @@ def is_public_routable_ip(ip_str: str) -> bool:
     )
 
 
-async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
-    """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
+def _parse_public_url(url: str) -> tuple[str, Any, str, int | None, int]:
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Please enter a valid http:// or https:// URL.")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("URLs with embedded credentials are not allowed.")
-
-    hostname = parsed.hostname
     try:
-        ascii_sni = hostname.encode("idna").decode("ascii")
+        ascii_sni = parsed.hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
-        raise ValueError(f"Invalid hostname '{hostname}'.") from exc
-
+        raise ValueError(f"Invalid hostname '{parsed.hostname}'.") from exc
     explicit_port = parsed.port
     if explicit_port is not None and not (1 <= explicit_port <= 65535):
         raise ValueError("URL port must be between 1 and 65535.")
     port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
+    return cleaned, parsed, ascii_sni, explicit_port, port
 
-    try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_sni, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise ValueError(f"Could not resolve hostname '{hostname}'.") from exc
-    if not infos:
-        raise ValueError(f"Could not resolve hostname '{hostname}'.")
 
+def _collect_public_ips(infos: list[Any]) -> list[str]:
     ipv4_list: list[str] = []
     ipv6_list: list[str] = []
     seen: set[str] = set()
@@ -87,15 +79,88 @@ async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str
         if ip_str not in seen:
             seen.add(ip_str)
             (ipv6_list if ":" in ip_str else ipv4_list).append(ip_str)
-
     # Prefer IPv4 first for IPv4-only Docker/Unraid networks, falling back across all validated IPs
+    return ipv4_list + ipv6_list
+
+
+async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
+    """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
+    cleaned, parsed, ascii_sni, explicit_port, port = _parse_public_url(url)
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_sni, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve hostname '{parsed.hostname}'.") from exc
+    if not infos:
+        raise ValueError(f"Could not resolve hostname '{parsed.hostname}'.")
+
     port_suffix = f":{explicit_port}" if explicit_port is not None else ""
     pinned_urls = [
         urlunparse((parsed.scheme, f"{f'[{ip}]' if ':' in ip else ip}{port_suffix}", parsed.path or "/", parsed.params, parsed.query, ""))
-        for ip in ipv4_list + ipv6_list
+        for ip in _collect_public_ips(infos)
     ]
     host_header = f"{f'[{ascii_sni}]' if ':' in ascii_sni else ascii_sni}{port_suffix}"
     return cleaned, pinned_urls, host_header, ascii_sni
+
+
+def _validate_hop_port(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
+    if allowed_ports is None:
+        return
+    try:
+        hop_port = urlparse(current_url).port
+    except ValueError as exc:
+        raise ValueError("Invalid port in URL.") from exc
+    if hop_port is not None and hop_port not in allowed_ports:
+        raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
+
+
+async def _read_capped_response(
+    resp: httpx.Response,
+    max_bytes: int,
+    allowed_content_types: tuple[str, ...] | None,
+    oversize_exc_factory: Callable[[], Exception] | None,
+) -> tuple[bytes, str]:
+    resp.raise_for_status()
+    if allowed_content_types is not None:
+        ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+        if ctype and ctype not in allowed_content_types:
+            raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
+    chunks: list[bytes] = []
+    total_bytes = 0
+    async for chunk in resp.aiter_bytes(chunk_size=65536):
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise oversize_exc_factory() if oversize_exc_factory else ValueError(f"Response exceeds the {max_bytes} byte limit.")
+        chunks.append(chunk)
+    return b"".join(chunks), (resp.encoding or "utf-8")
+
+
+async def _fetch_single_hop(
+    client: httpx.AsyncClient,
+    orig_url: str,
+    pinned_urls: list[str],
+    req_headers: dict[str, str],
+    ascii_sni: str,
+    *,
+    max_bytes: int,
+    allowed_content_types: tuple[str, ...] | None,
+    oversize_exc_factory: Callable[[], Exception] | None,
+) -> tuple[bytes, str, str] | str:
+    """Try each pinned IP for one hop; returns (bytes, orig_url, encoding) or a redirect target URL."""
+    last_connect_err: Exception | None = None
+    for pinned_url in pinned_urls:
+        try:
+            async with client.stream("GET", pinned_url, headers=req_headers, extensions={"sni_hostname": ascii_sni}) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    if not (location := resp.headers.get("location")):
+                        raise ValueError("Redirect response missing Location header.")
+                    return urljoin(orig_url, location)
+                body, encoding = await _read_capped_response(resp, max_bytes, allowed_content_types, oversize_exc_factory)
+                return body, orig_url, encoding
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            last_connect_err = exc
+    if last_connect_err is not None:
+        raise last_connect_err
+    raise ValueError("Could not connect to any resolved address.")
 
 
 async def fetch_public_bytes(
@@ -123,52 +188,26 @@ async def fetch_public_bytes(
 
     async with httpx.AsyncClient(**client_kwargs) as client:
         for _ in range(max_redirects + 1):
-            if allowed_ports is not None:
-                try:
-                    hop_port = urlparse(current_url).port
-                except ValueError as exc:
-                    raise ValueError("Invalid port in URL.") from exc
-                if hop_port is not None and hop_port not in allowed_ports:
-                    raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
-
+            _validate_hop_port(current_url, allowed_ports)
             orig_url, pinned_urls, host_header, ascii_sni = await resolver(current_url)
             req_headers = {**headers, "Host": host_header}
             if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
                 req_headers["Referer"] = safe_ref
 
-            last_connect_err: Exception | None = None
-            redirect_target: str | None = None
-            for pinned_url in pinned_urls:
-                try:
-                    async with client.stream("GET", pinned_url, headers=req_headers, extensions={"sni_hostname": ascii_sni}) as resp:
-                        if resp.status_code in (301, 302, 303, 307, 308):
-                            if not (location := resp.headers.get("location")):
-                                raise ValueError("Redirect response missing Location header.")
-                            redirect_target = urljoin(orig_url, location)
-                            break
-
-                        resp.raise_for_status()
-                        if allowed_content_types is not None:
-                            ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
-                            if ctype and ctype not in allowed_content_types:
-                                raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
-
-                        chunks: list[bytes] = []
-                        total_bytes = 0
-                        async for chunk in resp.aiter_bytes(chunk_size=65536):
-                            total_bytes += len(chunk)
-                            if total_bytes > max_bytes:
-                                raise oversize_exc_factory() if oversize_exc_factory else ValueError(f"Response exceeds the {max_bytes} byte limit.")
-                            chunks.append(chunk)
-                        return b"".join(chunks), orig_url, (resp.encoding or "utf-8")
-                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                    last_connect_err = exc
-
-            if redirect_target is not None:
+            hop_result = await _fetch_single_hop(
+                client,
+                orig_url,
+                pinned_urls,
+                req_headers,
+                ascii_sni,
+                max_bytes=max_bytes,
+                allowed_content_types=allowed_content_types,
+                oversize_exc_factory=oversize_exc_factory,
+            )
+            if isinstance(hop_result, str):
                 client.cookies.clear()
-                active_referer_fn, current_url = None, redirect_target
+                active_referer_fn, current_url = None, hop_result
                 continue
-            if last_connect_err is not None:
-                raise last_connect_err
+            return hop_result
 
     raise ValueError("Too many redirects while fetching URL.")

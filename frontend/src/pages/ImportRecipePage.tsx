@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
-import { Alert, Button, Card, Field, INPUT_BASE_CLS, INPUT_WHITE_CLS } from '../components/ui';
+import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
+import { Alert, Card } from '../components/ui';
 import type { RecipeData } from '../types/recipe';
+import { parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { errMsg, isAbortError } from '../utils/recipeHelpers';
 
@@ -17,31 +18,24 @@ const EMPTY_RECIPE: RecipeData = {
   prep_tasks: [], steps: [], cookbook_steps: [], mode_sync_stale: '',
 };
 
-function extractFirstHttpUrl(raw: string): string | null {
-  const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`[\]']+/i);
-  if (!match) return null;
-  try {
-    const parsed = new URL(match[0].replace(/[.,)!?;:'"]+$/, ''));
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
+interface ParsedDraftState {
+  data: RecipeData;
+  sourceType: 'paste' | 'url' | 'manual';
+  sourceUrl: string | null;
+  sourceRaw: string;
+  extractionMethod: string;
+  imageFilename: string | null;
+  imageUrl: string | null;
 }
 
-function isSocialVideoUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-    const path = parsed.pathname.toLowerCase();
-    if (['instagram.com', 'www.instagram.com', 'm.instagram.com'].includes(host)) {
-      return ['/reel/', '/reels/', '/p/', '/tv/', '/share/'].some((p) => path.startsWith(p))
-        || /^\/[a-z0-9._]{1,64}\/(?:reel|reels|p|tv)\//i.test(path);
-    }
-    if (['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'].includes(host)) return true;
-    return ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host) && path.startsWith('/shorts/');
-  } catch {
-    return false;
-  }
+function resolveActiveImportImage(
+  parsedDraft: ParsedDraftState | null,
+  manualImage: { filename: string; url: string } | null
+): { filename: string; url: string } | null {
+  if (!parsedDraft) return manualImage;
+  return parsedDraft.imageFilename && parsedDraft.imageUrl
+    ? { filename: parsedDraft.imageFilename, url: parsedDraft.imageUrl }
+    : null;
 }
 
 export function ImportRecipePage() {
@@ -49,11 +43,11 @@ export function ImportRecipePage() {
   const queryClient = useQueryClient();
   const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [mode, setMode] = useState<'paste' | 'url' | 'manual'>('paste');
+  const [mode, setMode] = useState<ImportMode>('paste');
   const [rawText, setRawText] = useState('');
   const [pasteSourceUrl, setPasteSourceUrl] = useState('');
   const [scrapeUrl, setScrapeUrl] = useState('');
-  const [transcribeMode, setTranscribeMode] = useState<'auto' | 'always' | 'never'>('auto');
+  const [transcribeMode, setTranscribeMode] = useState<TranscribeMode>('auto');
   const [pendingAutoUrl, setPendingAutoUrl] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -61,10 +55,7 @@ export function ImportRecipePage() {
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoResetKey, setPhotoResetKey] = useState(0);
-  const [parsedDraft, setParsedDraft] = useState<{
-    data: RecipeData; sourceType: 'paste' | 'url' | 'manual'; sourceUrl: string | null;
-    sourceRaw: string; extractionMethod: string; imageFilename: string | null; imageUrl: string | null;
-  } | null>(null);
+  const [parsedDraft, setParsedDraft] = useState<ParsedDraftState | null>(null);
 
   const mountedRef = useRef(true);
   const parseAbortRef = useRef<AbortController | null>(null);
@@ -90,7 +81,7 @@ export function ImportRecipePage() {
   }, []);
 
   const runParse = useCallback(
-    async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: 'auto' | 'always' | 'never') => {
+    async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: TranscribeMode) => {
       parseAbortRef.current?.abort();
       resetPhotoState();
       const controller = new AbortController();
@@ -121,33 +112,25 @@ export function ImportRecipePage() {
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
   useEffect(() => {
-    const urlParam = searchParams.get('url')?.trim() || '';
-    const textParam = searchParams.get('text')?.trim() || '';
-    const titleParam = searchParams.get('title')?.trim() || '';
-    if (!urlParam && !textParam && !titleParam) return;
-
-    const sharedUrl = extractFirstHttpUrl(urlParam) || extractFirstHttpUrl(textParam) || extractFirstHttpUrl(titleParam);
-    if (sharedUrl) {
+    const shared = parseShareTargetParams(searchParams);
+    if (shared.kind === 'none') return;
+    if (shared.kind === 'url') {
       resetPhotoState();
-      setMode('url');
-      setScrapeUrl(sharedUrl);
-      setTranscribeMode('auto');
       setParsedDraft(null);
       setParseError(null);
-      setPendingAutoUrl(sharedUrl);
-    } else {
-      const safeFallback = urlParam && !/^[a-z][a-z0-9+.-]*:/i.test(urlParam) ? urlParam : '';
-      const combined = [titleParam, textParam, safeFallback].filter(Boolean).join('\n\n');
-      if (combined) {
-        parseAbortRef.current?.abort();
-        resetPhotoState();
-        setPendingAutoUrl(null);
-        setParsing(false);
-        setMode('paste');
-        setRawText(combined);
-        setParsedDraft(null);
-        setParseError(null);
-      }
+      setMode('url');
+      setScrapeUrl(shared.url);
+      setTranscribeMode('auto');
+      setPendingAutoUrl(shared.url);
+    } else if (shared.kind === 'text') {
+      parseAbortRef.current?.abort();
+      resetPhotoState();
+      setParsedDraft(null);
+      setParseError(null);
+      setPendingAutoUrl(null);
+      setParsing(false);
+      setMode('paste');
+      setRawText(shared.text);
     }
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams, resetPhotoState]);
@@ -156,9 +139,7 @@ export function ImportRecipePage() {
     if (pendingAutoUrl) void runParse('url', '', pendingAutoUrl, 'auto');
   }, [pendingAutoUrl, runParse]);
 
-  const activeImportImage = parsedDraft
-    ? parsedDraft.imageFilename && parsedDraft.imageUrl ? { filename: parsedDraft.imageFilename, url: parsedDraft.imageUrl } : null
-    : manualImage;
+  const activeImportImage = resolveActiveImportImage(parsedDraft, manualImage);
 
   const setImportImage = (next: { filename: string; url: string } | null) => {
     if (parsedDraft) {
@@ -201,7 +182,7 @@ export function ImportRecipePage() {
     }
   };
 
-  const switchMode = (nextMode: 'paste' | 'url' | 'manual') => {
+  const switchMode = (nextMode: ImportMode) => {
     parseAbortRef.current?.abort();
     resetPhotoState();
     setPendingAutoUrl(null);
@@ -227,131 +208,40 @@ export function ImportRecipePage() {
     },
   });
 
-  const handleSave = async (payload: { data: RecipeData; label: string }) => {
-    await createMutation.mutateAsync(payload);
-  };
-
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <h1 className="font-display text-3xl font-semibold text-[#1F1B18]">Add a Recipe</h1>
-        <p className="mt-1 text-sm text-[#6B6056]">
+        <h1 className="font-display text-3xl font-semibold text-ink">Add a Recipe</h1>
+        <p className="mt-1 text-sm text-ink-muted">
           Paste an Instagram caption, food blog post, or Reel URL — your active AI model extracts clean ingredients, steps, and prep bowl tasks for you to review before saving v1.
         </p>
       </div>
 
-      {!parsedDraft && (
-        <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[#E5DDD2] bg-white p-1.5">
-          {([
-            { id: 'paste', label: 'Paste Text / IG', icon: ClipboardPaste },
-            { id: 'url', label: 'URL / Reel', icon: Globe },
-            { id: 'manual', label: 'Manual Entry', icon: FilePenLine },
-          ] as const).map(({ id: tabId, label, icon: Icon }) => (
-            <button
-              key={tabId}
-              type="button"
-              aria-pressed={mode === tabId}
-              onClick={() => switchMode(tabId)}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition ${
-                mode === tabId ? 'bg-[#1F1B18] text-white shadow-xs' : 'text-[#6B6056] hover:bg-[#FAF7F2] hover:text-[#1F1B18]'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {!parsedDraft && <ImportModeTabs mode={mode} onSelect={switchMode} />}
 
       {!parsedDraft && mode !== 'manual' && (
-        <Card padding="lg">
-          <form
-            onSubmit={(e) => { e.preventDefault(); void runParse(mode, rawText, mode === 'url' ? scrapeUrl : pasteSourceUrl, transcribeMode); }}
-            className="space-y-4"
-          >
-            {mode === 'paste' ? (
-              <>
-                <Field label="Paste Recipe Text (Instagram caption, website, notes...)" htmlFor="paste-recipe-text">
-                  <textarea
-                    id="paste-recipe-text"
-                    rows={10}
-                    value={rawText}
-                    onChange={(e) => setRawText(e.target.value)}
-                    placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
-                    className={`${INPUT_BASE_CLS} p-3.5 text-sm leading-relaxed`}
-                    required
-                  />
-                </Field>
-                <Field label="Source Link (optional, saved for reference)" htmlFor="paste-source-url">
-                  <input id="paste-source-url" type="url" value={pasteSourceUrl} onChange={(e) => setPasteSourceUrl(e.target.value)} placeholder="https://instagram.com/p/..." className={INPUT_WHITE_CLS} />
-                </Field>
-              </>
-            ) : (
-              <div className="space-y-4">
-                <Field
-                  label="Recipe or Social Video URL"
-                  htmlFor="scrape-recipe-url"
-                  hint={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + Whisper or Gemini audio transcription), and standard food blogs.</>}
-                >
-                  <input
-                    id="scrape-recipe-url"
-                    type="url"
-                    value={scrapeUrl}
-                    onChange={(e) => setScrapeUrl(e.target.value)}
-                    placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
-                    className={`${INPUT_BASE_CLS} px-3.5 py-3 text-sm`}
-                    required
-                  />
-                </Field>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3.5 py-2.5">
-                  <span id="reel-audio-transcription-label" className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1B18]">
-                    <Mic className="h-3.5 w-3.5 text-[#C8553D]" /> Reel Audio Transcription
-                  </span>
-                  <div role="group" aria-labelledby="reel-audio-transcription-label" className="flex items-center gap-1">
-                    {(['auto', 'always', 'never'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        aria-pressed={transcribeMode === opt}
-                        onClick={() => setTranscribeMode(opt)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
-                          transcribeMode === opt ? 'bg-[#1F1B18] text-white' : 'bg-white text-[#6B6056] hover:text-[#1F1B18]'
-                        }`}
-                      >
-                        {opt === 'never' ? 'Off' : opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {parseError && <Alert tone="error">{parseError}</Alert>}
-
-            <div className="flex items-center justify-between pt-1">
-              <button type="button" onClick={() => switchMode('manual')} className="text-xs font-medium text-[#6B6056] underline hover:text-[#1F1B18]">
-                Skip AI &amp; enter manually
-              </button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="cta"
-                loading={parsing}
-                disabled={parsing || (mode === 'paste' ? !rawText.trim() : !scrapeUrl.trim())}
-                icon={<Sparkles className="h-4 w-4" />}
-              >
-                {parsing ? (mode === 'url' && isSocialVideoUrl(scrapeUrl.trim()) ? 'Fetching Reel & extracting recipe...' : 'Extracting recipe...') : 'Extract Recipe'}
-              </Button>
-            </div>
-          </form>
-        </Card>
+        <ImportSourceForm
+          mode={mode}
+          rawText={rawText}
+          pasteSourceUrl={pasteSourceUrl}
+          scrapeUrl={scrapeUrl}
+          transcribeMode={transcribeMode}
+          parsing={parsing}
+          parseError={parseError}
+          onChangeRawText={setRawText}
+          onChangePasteSourceUrl={setPasteSourceUrl}
+          onChangeScrapeUrl={setScrapeUrl}
+          onChangeTranscribeMode={setTranscribeMode}
+          onSwitchManual={() => switchMode('manual')}
+          onSubmit={() => void runParse(mode, rawText, mode === 'url' ? scrapeUrl : pasteSourceUrl, transcribeMode)}
+        />
       )}
 
       {(mode === 'manual' || parsedDraft) && (
         <Card padding="lg" className="space-y-5">
           {parsedDraft && (
             <Alert tone="sage" size="sm" action={
-              <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-[#1F1B18]">
+              <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-ink">
                 {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
               </button>
             }>
@@ -384,7 +274,7 @@ export function ImportRecipePage() {
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
             defaultSyncOtherMode={mode !== 'manual'}
             onSyncModes={async (draftData, sourceMode, signal) => (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data}
-            onSubmit={handleSave}
+            onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
             onCancel={() => { resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
           />
         </Card>
