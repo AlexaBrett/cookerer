@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/AlexaBrett/cookerer/issues</Support>
   <Project>https://github.com/AlexaBrett/cookerer</Project>
-  <Overview>Cookerer is a self-hosted AI cooking lab with versioned recipes, word-level diffs, version-pinned cook notes, dual Prepare First (color-coded lettered prep bowls) and Cookbook Prose views, Cook Mode with kitchen timers and Wake Lock, and Instagram Reels / TikTok / YouTube Shorts / food-blog import. Works with local LLMs (Ollama, LM Studio, vLLM, llama.cpp) and cloud APIs (Google Gemini, Anthropic Claude, OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI) — all configured live inside Cookerer's Settings page after startup without restarting.</Overview>
+  <Overview>Cookerer is a self-hosted AI cooking lab with versioned recipes, word-level diffs, version-pinned cook notes, dual Prepare First (color-coded lettered prep bowls) and Cookbook Prose views, Cook Mode with kitchen timers and Wake Lock, and Instagram Reels / TikTok / YouTube Shorts / food-blog import. Works with local LLMs (Ollama, LM Studio, vLLM, llama.cpp) and cloud APIs (Google Gemini, Anthropic Claude, OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI) — all configured live inside Cookerer's Settings page after startup without restarting. Docs &amp; source: https://github.com/AlexaBrett/cookerer</Overview>
   <Category>Productivity: AI:</Category>
   <WebUI>http://[IP]:[PORT:8000]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/cookerer.xml</TemplateURL>
