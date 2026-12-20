@@ -57,7 +57,7 @@ export function CookbookPage() {
       ) : recipes.length === 0 && !errorText ? (
         <div className="rounded-3xl border border-dashed border-border-muted bg-white/60 px-6 py-16 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta"><UtensilsCrossed className="h-6 w-6" /></div>
-          <h2 className="font-display text-xl font-semibold text-ink">{hasFilters ? 'No matching recipes' : 'Your recipe lab is empty'}</h2>
+          <h2 className="font-display text-xl font-semibold text-ink">{hasFilters ? 'No matching recipes' : 'Your recipe notebook is empty'}</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-ink-muted">
             {hasFilters ? 'No recipes match your current search.' : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
           </p>
