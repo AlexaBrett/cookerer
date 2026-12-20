@@ -1,17 +1,31 @@
 # Cookerer
 
-A self-hosted AI cooking lab with versioned recipes, word-level diffs, lettered prep bowls, Cookbook prose mode, and social Reels/blog import — packaged as a **single Unraid-friendly Docker container** (Vite + React + TypeScript frontend + Python FastAPI backend + SQLite).
+A self-hosted AI cooking lab with versioned recipes, word-level diffs, lettered prep bowls, Cookbook prose mode, Cook Mode timers, deterministic Scale & Convert, and social Reels/blog import — packaged as a **single Unraid-friendly Docker container** (Vite + React + TypeScript frontend + Python FastAPI backend + SQLite).
 
-Works with local LLMs (**Ollama**, **LM Studio**, **vLLM**, **llama.cpp**) and cloud APIs (**Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenRouter**, **Groq**, **DeepSeek**, **Mistral**, **xAI**), all switchable live in **Settings** without restarting.
+Works with local LLMs (**Ollama**, **LM Studio**, **vLLM**, **llama.cpp**) and cloud APIs (**Google Gemini**, **Anthropic Claude**, **ChatGPT / OpenAI**, **OpenRouter**, **Groq**, **DeepSeek**, **Mistral**, **xAI**), all switchable live in **Settings** without restarting.
+
+## Screenshots
+
+| Recipe View, Inline Diffs & 1-Click Chef Chat Actions | Cook Mode with Scale & Convert + Kitchen Timers |
+| :---: | :---: |
+| ![Recipe View](docs/screenshots/recipe-view.png) | ![Cook Mode](docs/screenshots/cook-mode.png) |
+
+<details>
+<summary>5-Tab AI Provider & Audio Transcription Settings</summary>
+
+![Settings](docs/screenshots/settings.png)
+
+</details>
 
 ## Features
 
-* **Paste-Anything, Blog & Social Reels Ingestion:** Paste messy captions, scrape food blogs (with automatic cover photo extraction), or share **Instagram Reels / TikTok / YouTube Shorts** directly from your phone. Pulls captions via `yt-dlp`, transcribes spoken audio via an optional Whisper server or Gemini's native audio input, and extracts structured ingredients, steps, timers, and prep tasks.
+* **Paste-Anything, Blog & Social Reels Ingestion:** Paste messy captions, scrape food blogs (with automatic cover photo extraction), or share **Instagram Reels / TikTok / YouTube Shorts** directly from your phone. Pulls captions via `yt-dlp`, transcribes spoken audio automatically via **Gemini** / **OpenAI** / **Groq** or an optional self-hosted **Whisper** server, and extracts structured ingredients, steps, timers, and prep tasks.
 * **Dual Cooking Views (Prepare First & Cookbook Mode):** Toggle cleanly between **Prepare First** (color-coded lettered prep bowls like `(Bowl A)`, `(Bowl B)` with ingredient auto-ticking) and **Cookbook Mode** (flowing numbered cookbook-style prose with marinades and prep woven naturally in order), with optional AI parity verification when editing.
 * **Versioned Recipes + Structured Diffs:** Every recipe version (`v1`, `v2`, `v3`…) saves a full normalized snapshot and computes a structured diff against its parent using stable ingredient/step IDs. Inspect inline word-level diffs or compare *any* two versions.
 * **Dedicated Recipe Update Screen & Update Chat:** Brainstorm recipe tweaks in a dedicated update chat (separate from cooking chat), preview live diffs, edit manually or let AI apply targeted changes, and commit with indicative version labels.
-* **Version-Pinned Cook Notes & Chef Chat:** Attach notes, cook dates, and 1–5 star ratings to specific versions (`v1`, `v2`). Real-time streaming Chef Chat reads the active version, diff history, and cook notes—and can suggest jumping straight to the Update screen when you agree on a tweak.
-* **Cook Mode:** Full-screen kitchen mode with Screen Wake Lock, audible timer alarms, Prep-as-You-Go scheduling, inline Chef Chat drawer, and quick-peek ingredients.
+* **Version-Pinned Cook Notes & Chef Chat:** Attach notes, cook dates, and 1–5 star ratings to specific versions (`v1`, `v2`). Real-time streaming Chef Chat reads the active version, diff history, and cook notes—and can offer **1-click timer pills**, **1-click cook note cards**, and jump straight to the Update screen when you agree on a tweak.
+* **Cook Mode with Live AI Context:** Full-screen kitchen mode with Screen Wake Lock, audible timer alarms (including custom chat-started timers), Prep-as-You-Go scheduling, quick-peek ingredients, and an inline Chef Chat drawer that knows your current stage, checked-off step, and active timers in real time.
+* **Deterministic Scale & Convert:** Instant recipe scaling (presets or custom servings, with 1-click "Draft scaled version") and weight / US & UK volume / temperature / ingredient-density converter—both as a Cook Mode & recipe-page panel and pre-computed deterministically for Chef Chat & AI version drafting so LLMs never hallucinate kitchen math.
 * **Dish Photos:** Automatically grabs thumbnails on URL import, or upload/fetch/replace a cover photo on any recipe anytime.
 
 ---
