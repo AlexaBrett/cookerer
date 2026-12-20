@@ -142,6 +142,8 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(1, "cup", "g", "whipped heavy cream").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "10x sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "cooked basmati rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "cooked brown rice").value == pytest.approx(195.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "hot water").value == pytest.approx(236.588, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "steel-cut oats").value == pytest.approx(156.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "shredded parmesan").value == pytest.approx(80.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "parmesan, shredded").value == pytest.approx(80.0, rel=1e-3)  # type: ignore[union-attr]
@@ -162,7 +164,7 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
         "mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans",
         "milk chocolate", "cream of tartar", "puffed rice", "cauliflower rice", "instant rice",
         "crispy rice", "marshmallow cream", "whipped butter", "apple butter", "frozen yogurt",
-        "hot cocoa", "cooked polenta", "unsweetened condensed milk",
+        "hot cocoa", "cooked polenta", "unsweetened condensed milk", "melted ice cream", "grated butter", "sifted powdered sugar",
     ):
         assert convert_measurement(1, "cup", "g", unknown) is None
 
@@ -216,6 +218,13 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Scale to 10g",
         "Scale to 12 cookies",
         "Scale by 15%",
+        "Scale down by 2",
+        "Scale down to 2",
+        "Scale up by 0.5",
+        "Scale to 6",
+        "Convert 180 C to C",
+        "How many grams in 1 cup of oats, cooked?",
+        "How many grams in 1 cup of butter, whipped?",
         "Convert " + "9" * 400 + "°C",
         "Convert " + "9" * 310 + "/1 cup to ml",
         "Convert " + "9" * 4305 + "/2 cup to ml",
@@ -239,6 +248,26 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
 
     prefixed_scale = compute_verified_kitchen_math("This recipe makes 4 servings, can I scale it to 6 servings?", recipe)
     assert "6 servings (1.5× from 4)" in prefixed_scale
+
+    # Fractional & mixed serving targets parse the full fraction (not just the denominator)
+    half_serv = compute_verified_kitchen_math("make this for 1/2 serving", recipe)
+    assert "0.5 servings (0.13× from 4)" in half_serv
+    one_half_serv = compute_verified_kitchen_math("make this for 1 1/2 servings", recipe)
+    assert "1.5 servings (0.38× from 4)" in one_half_serv
+    assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
+
+    # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)
+    assert "240 g" in compute_verified_kitchen_math("How many grams in 2 cups of cream, whipped?", recipe)
+    assert "128 g" in compute_verified_kitchen_math("How many grams in 1 cup of milk, dry?", recipe)
+    assert "80 g" in compute_verified_kitchen_math("How many grams in 1 cup of parmesan, shredded?", recipe)
+    assert "45 g" in compute_verified_kitchen_math("How many grams in 1 cup of breadcrumbs, fresh?", recipe)
+    assert "240 g" in compute_verified_kitchen_math("How many grams in 1 cup of kosher salt, Morton?", recipe)
+    assert "120 g" in compute_verified_kitchen_math("How many grams in 1 cup of sugar, powdered?", recipe)
+    assert "227 g" in compute_verified_kitchen_math("Convert 1 cup butter, melted to g", recipe)
+
+    # Half-up rounding matches JS .toFixed() on exact .5 midpoints
+    assert format_kitchen_number(0.625, allow_fractions=False) == "0.63"
+    assert format_kitchen_number(31.25, allow_fractions=False) == "31.3"
 
     two_serv = compute_verified_kitchen_math("scale to 2 servings", recipe)
     assert "2 servings (0.5× from 4)" in two_serv
@@ -286,6 +315,11 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "350°F = **176.7°C**" in mixed_f_to_c and "180°C = **356°F**" in mixed_f_to_c and "662°F" not in mixed_f_to_c
     mixed_dash = compute_verified_kitchen_math("180°C - 350°F", recipe)
     assert "180°C = **356°F**" in mixed_dash and "350°F = **176.7°C**" in mixed_dash
+    compact_mixed = compute_verified_kitchen_math("180C to 350°F", recipe)
+    assert "180°C = **356°F**" in compact_mixed and "350°F = **176.7°C**" in compact_mixed
+    # Failed density lookup must not swallow a valid embedded temperature
+    embedded_temp = compute_verified_kitchen_math("1 cup mystery at 180 Celsius to g", recipe)
+    assert "180°C = **356°F**" in embedded_temp
 
     # Reversed conversion phrasing including "is"
     assert "120 g" in compute_verified_kitchen_math("How many grams is 1 cup of flour?", recipe)

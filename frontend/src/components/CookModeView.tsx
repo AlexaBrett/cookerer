@@ -148,7 +148,6 @@ function formatFinishedTimerAnnouncement(count: number): string {
 
 function renderKitchenToolsBar(
   open: boolean,
-  inert: boolean,
   ingredients: IngredientItem[],
   servings: string | undefined,
   onDraftScaled: ((instruction: string) => void) | undefined,
@@ -156,7 +155,7 @@ function renderKitchenToolsBar(
 ) {
   if (!open) return null;
   return (
-    <div inert={inert} className="shrink-0 max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
+    <div className="shrink-0 max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
       <div className="mx-auto max-w-3xl">
         <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
       </div>
@@ -391,7 +390,6 @@ export function CookModeView({
 
       {renderKitchenToolsBar(
         showKitchenTools,
-        chatDrawerOpen,
         data.ingredients,
         data.servings,
         draftFromCookChat,

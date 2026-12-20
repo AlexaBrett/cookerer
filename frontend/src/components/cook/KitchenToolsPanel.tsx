@@ -53,7 +53,7 @@ function RecipeScalerTab({
     setServingsInput(raw);
     if (!baseServings) return;
     const parsed = parseKitchenNumber(raw);
-    if (parsed !== null && parsed >= minServings && parsed <= maxServings) {
+    if (parsed !== null && parsed >= minServings - 1e-9 && parsed <= maxServings + 1e-9) {
       setFactor(parsed / baseServings);
       setServingsInvalid(false);
     } else {
