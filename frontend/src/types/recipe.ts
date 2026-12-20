@@ -136,7 +136,7 @@ export interface SettingsOut {
   gemini_model: string; gemini_api_key_set: boolean;
   openai_base_url: string; openai_model: string; openai_api_key_set: boolean;
   anthropic_model: string; anthropic_api_key_set: boolean;
-  whisper_base_url: string; whisper_model: string;
+  whisper_base_url: string; whisper_model: string; whisper_api_key_set: boolean;
   cookies_file_present: boolean; ytdlp_cookies_path: string; database_path: string;
   env_defaults: {
     llm_provider?: LLMProvider; ollama_base_url: string; ollama_model: string;

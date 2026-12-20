@@ -268,6 +268,7 @@ class SettingsOut(BaseModel):
     anthropic_api_key_set: bool = False
     whisper_base_url: str = ""
     whisper_model: str = ""
+    whisper_api_key_set: bool = False
     cookies_file_present: bool = False
     ytdlp_cookies_path: str = ""
     database_path: str
@@ -286,6 +287,7 @@ class SettingsUpdate(BaseModel):
     anthropic_api_key: str | None = None
     anthropic_model: str | None = None
     whisper_base_url: str | None = None
+    whisper_api_key: str | None = None
     whisper_model: str | None = None
 
     @field_validator("whisper_base_url", mode="before")
@@ -306,4 +308,9 @@ class OpenAITestRequest(BaseModel):
 
 
 class AnthropicTestRequest(BaseModel):
+    api_key: str | None = None
+
+
+class WhisperTestRequest(BaseModel):
+    base_url: str | None = None
     api_key: str | None = None

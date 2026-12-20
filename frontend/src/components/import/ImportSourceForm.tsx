@@ -91,7 +91,7 @@ export function ImportSourceForm({
             <Field
               label="Recipe or Social Video URL"
               htmlFor="scrape-recipe-url"
-              hint={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + Whisper or Gemini audio transcription), and standard food blogs.</>}
+              hint={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + automatic Gemini / OpenAI / Groq or custom Whisper audio transcription), and standard food blogs.</>}
             >
               <input
                 id="scrape-recipe-url"

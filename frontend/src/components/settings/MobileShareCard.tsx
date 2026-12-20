@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Database, Smartphone } from 'lucide-react';
+import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
 import type { SettingsOut } from '../../types/recipe';
-import { Button, Card } from '../ui';
+import { Badge, Button, Card, HoverCard } from '../ui';
 
 export function MobileShareCard() {
   const [copiedShortcut, setCopiedShortcut] = useState(false);
@@ -60,14 +60,48 @@ export function MobileShareCard() {
   );
 }
 
+function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
+  return (
+    <HoverCard
+      align="right-sm"
+      width="lg"
+      trigger={
+        <Badge tone={present ? 'emerald' : 'neutral'}>
+          {present ? 'cookies.txt detected' : 'No cookies.txt'}
+          <Info className="h-3 w-3 opacity-75" aria-hidden="true" />
+        </Badge>
+      }
+    >
+      <div className="space-y-2">
+        <p className="font-semibold text-ink">What is cookies.txt?</p>
+        <p>
+          An optional browser cookies file used by <code className="font-mono text-ink">yt-dlp</code> when Instagram,
+          TikTok, or YouTube blocks anonymous Reel/Short imports behind a login wall. Public links usually work without it.
+        </p>
+        <div className="space-y-1 border-t border-sand pt-2">
+          <p className="font-semibold text-ink">How to add it</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Export Netscape-format cookies from your browser (e.g. via <em>Get cookies.txt LOCALLY</em>) while logged into Instagram or TikTok.</li>
+            <li>Save the file to your container&apos;s appdata folder so it mounts at <code className="break-all font-mono text-ink">{cookiesPath}</code>.</li>
+            <li>Cookerer detects it automatically — no restart required.</li>
+          </ol>
+        </div>
+      </div>
+    </HoverCard>
+  );
+}
+
 export function ContainerEnvironmentCard({ settings }: { settings: SettingsOut }) {
   return (
     <Card tone="translucent" className="space-y-2 text-xs text-ink-muted">
       <div className="flex items-center gap-2 font-semibold text-ink">
-        <Database className="h-4 w-4 text-sage" /> Storage &amp; Container Environment
+        <Database className="h-4 w-4 text-sage" aria-hidden="true" /> Storage &amp; Container Environment
       </div>
       <div>SQLite database: <code className="font-mono text-ink">{settings.database_path}</code></div>
-      <div>Cookies file path: <code className="font-mono text-ink">{settings.ytdlp_cookies_path}</code></div>
+      <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <span>Cookies file path: <code className="break-all font-mono text-ink">{settings.ytdlp_cookies_path}</code></span>
+        <CookiesStatusHoverBadge present={settings.cookies_file_present} cookiesPath={settings.ytdlp_cookies_path} />
+      </div>
       <div>
         Env defaults: <code className="font-mono">{settings.env_defaults.llm_provider ?? 'ollama'}</code> ·{' '}
         <code className="font-mono">{settings.env_defaults.ollama_base_url}</code> ·{' '}

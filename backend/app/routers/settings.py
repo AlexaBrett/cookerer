@@ -13,6 +13,7 @@ from app.config import (
     LLMConfig,
     cookies_file_exists,
     get_effective_llm_config,
+    get_effective_whisper_api_key,
     get_effective_whisper_config,
     normalize_provider,
     settings,
@@ -25,6 +26,7 @@ from app.schemas import (
     OpenAITestRequest,
     SettingsOut,
     SettingsUpdate,
+    WhisperTestRequest,
 )
 from app.services import (
     anthropic_client,
@@ -50,9 +52,10 @@ def _read_effective_llm_config() -> LLMConfig:
         return get_effective_llm_config(db)
 
 
-def _read_effective_whisper_config() -> tuple[str, str]:
+def _read_effective_whisper_config() -> tuple[str, str, str]:
     with db_module.db_session() as db:
-        return get_effective_whisper_config(db)
+        url, model = get_effective_whisper_config(db)
+        return url, model, get_effective_whisper_api_key(db)
 
 
 def _validate_422(fn: Callable[[str], str], value: str) -> str:
@@ -134,6 +137,7 @@ async def health_check():
 def get_settings(db: Session = Depends(get_db)):
     cfg = get_effective_llm_config(db)
     whisper_url, whisper_model = get_effective_whisper_config(db)
+    whisper_api_key = get_effective_whisper_api_key(db)
     return SettingsOut(
         llm_provider=cfg.provider,
         ollama_base_url=cfg.ollama_base_url,
@@ -147,6 +151,7 @@ def get_settings(db: Session = Depends(get_db)):
         anthropic_api_key_set=bool(cfg.anthropic_api_key),
         whisper_base_url=whisper_url,
         whisper_model=whisper_model,
+        whisper_api_key_set=bool(whisper_api_key),
         cookies_file_present=cookies_file_exists(),
         ytdlp_cookies_path=settings.ytdlp_cookies_path,
         database_path=settings.database_path,
@@ -191,8 +196,30 @@ def _collect_openai_updates(payload: SettingsUpdate, db: Session) -> dict[str, s
     return out
 
 
+def _collect_whisper_updates(payload: SettingsUpdate, db: Session) -> dict[str, str]:
+    out: dict[str, str] = {}
+    disabling_whisper = False
+    if payload.whisper_base_url is not None:
+        new_url = _validate_optional_value(payload.whisper_base_url, whisper_client.validate_whisper_base_url)
+        out["whisper_base_url"] = new_url
+        disabling_whisper = not new_url
+        if disabling_whisper:
+            # Always clear any saved/env transcription key when disabling custom transcription
+            out["whisper_api_key"] = ""
+        elif payload.whisper_api_key is None:
+            saved_url, _ = get_effective_whisper_config(db)
+            if not _same_origin(new_url, saved_url):
+                # Never forward an old saved/env API key to a different origin
+                out["whisper_api_key"] = ""
+    if payload.whisper_api_key is not None and not disabling_whisper:
+        out["whisper_api_key"] = _validate_optional_value(payload.whisper_api_key, whisper_client.validate_api_key_format)
+    if payload.whisper_model is not None:
+        out["whisper_model"] = _require_nonempty(payload.whisper_model, "Whisper model name")
+    return out
+
+
 def _collect_settings_updates(payload: SettingsUpdate, db: Session) -> dict[str, str]:
-    updates = _collect_openai_updates(payload, db)
+    updates = {**_collect_openai_updates(payload, db), **_collect_whisper_updates(payload, db)}
     if payload.llm_provider is not None:
         updates["llm_provider"] = payload.llm_provider
     if payload.ollama_base_url is not None:
@@ -207,10 +234,6 @@ def _collect_settings_updates(payload: SettingsUpdate, db: Session) -> dict[str,
         updates["anthropic_api_key"] = _validate_optional_value(payload.anthropic_api_key, anthropic_client.validate_api_key_format)
     if payload.anthropic_model is not None:
         updates["anthropic_model"] = _validate_422(anthropic_client.normalize_model_id, payload.anthropic_model)
-    if payload.whisper_base_url is not None:
-        updates["whisper_base_url"] = _validate_optional_value(payload.whisper_base_url, whisper_client.validate_whisper_base_url)
-    if payload.whisper_model is not None:
-        updates["whisper_model"] = _require_nonempty(payload.whisper_model, "Whisper model name")
     return updates
 
 
@@ -282,17 +305,34 @@ async def test_anthropic_connection(payload: AnthropicTestRequest | None = None)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+async def _run_whisper_test(raw_base_url: str | None, provided_api_key: str | None) -> dict:
+    saved_url, _, saved_key = await asyncio.to_thread(_read_effective_whisper_config)
+    raw_target = raw_base_url.strip() if raw_base_url is not None and raw_base_url.strip() else saved_url
+    if not raw_target:
+        raise HTTPException(status_code=422, detail="Transcription base URL is not configured.")
+    target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
+    cleaned_key = (provided_api_key or "").strip()
+    if cleaned_key:
+        target_key = _validate_422(whisper_client.validate_api_key_format, cleaned_key)
+    elif saved_key and _same_origin(target_url, saved_url):
+        target_key = _validate_422(whisper_client.validate_api_key_format, saved_key)
+    else:
+        target_key = ""
+    if target_key:
+        reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
+    else:
+        reachable, models, error = await whisper_client.check_connection(target_url)
+    if not reachable:
+        raise HTTPException(status_code=502, detail=error or "Could not reach transcription server.")
+    return {"base_url": target_url, "reachable": True, "models": models}
+
+
 @router.get("/settings/whisper/test")
 async def test_whisper_connection(base_url: str | None = None):
-    raw_target = (
-        base_url.strip()
-        if base_url is not None
-        else (await asyncio.to_thread(_read_effective_whisper_config))[0]
-    )
-    if not raw_target:
-        raise HTTPException(status_code=422, detail="Whisper base URL is not configured.")
-    target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
-    reachable, models, error = await whisper_client.check_connection(target_url)
-    if not reachable:
-        raise HTTPException(status_code=502, detail=error or "Could not reach Whisper server.")
-    return {"base_url": target_url, "reachable": True, "models": models}
+    return await _run_whisper_test(base_url, None)
+
+
+@router.post("/settings/whisper/test")
+async def test_whisper_connection_post(payload: WhisperTestRequest | None = None):
+    """Test an OpenAI-compatible Whisper/transcription endpoint (POST keeps API key out of URLs/logs)."""
+    return await _run_whisper_test(payload.base_url if payload else None, payload.api_key if payload else None)

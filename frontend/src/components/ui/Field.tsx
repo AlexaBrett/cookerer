@@ -12,18 +12,28 @@ export const LABEL_CLS = 'mb-1 block text-xs font-semibold uppercase tracking-wi
 
 interface FieldProps {
   label: string;
+  labelSuffix?: ReactNode;
   htmlFor?: string;
   hint?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-export function Field({ label, htmlFor, hint, className = '', children }: FieldProps) {
+export function Field({ label, labelSuffix, htmlFor, hint, className = '', children }: FieldProps) {
   return (
     <div className={className}>
-      <label htmlFor={htmlFor} className={LABEL_CLS}>
-        {label}
-      </label>
+      {labelSuffix ? (
+        <div className="relative mb-1 flex items-center gap-1.5">
+          <label htmlFor={htmlFor} className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            {label}
+          </label>
+          {labelSuffix}
+        </div>
+      ) : (
+        <label htmlFor={htmlFor} className={LABEL_CLS}>
+          {label}
+        </label>
+      )}
       {children}
       {hint && <p className="mt-1 text-xs text-ink-muted">{hint}</p>}
     </div>

@@ -281,6 +281,7 @@ async def _download_and_transcribe(
     duration: float | None,
     whisper_base_url: str,
     whisper_model: str,
+    whisper_api_key: str,
     gemini_api_key: str,
     gemini_model: str,
     whisper_transport: httpx.AsyncBaseTransport | None,
@@ -311,7 +312,11 @@ async def _download_and_transcribe(
         )
     if audio_backend == "whisper":
         return await whisper_client.transcribe_audio(
-            base_url=whisper_base_url, model=whisper_model, audio_path=audio_file, transport=whisper_transport
+            base_url=whisper_base_url,
+            model=whisper_model,
+            audio_path=audio_file,
+            api_key=whisper_api_key,
+            transport=whisper_transport,
         )
     return await gemini_client.transcribe_audio(
         api_key=gemini_api_key, model=gemini_model, audio_path=audio_file, transport=gemini_transport
@@ -325,8 +330,9 @@ def _resolve_audio_backend(whisper_base_url: str, gemini_api_key: str, transcrib
     )
     if transcribe_mode == "always" and not audio_backend:
         raise ValueError(
-            "Audio transcription was requested, but neither Whisper nor Gemini is configured. "
-            "Configure Whisper or switch to Gemini in Settings, or set Audio Transcription to Auto/Off."
+            "Audio transcription was requested, but no transcription backend is configured. "
+            "Configure Audio Transcription (local Whisper, Groq, or OpenAI) or switch to Gemini / OpenAI / Groq in Settings, "
+            "or set Audio Transcription to Auto/Off."
         )
     return audio_backend
 
@@ -345,7 +351,7 @@ def _build_social_extraction_result(
         if not audio_backend:
             raise ValueError(
                 "This Reel's caption doesn't contain enough recipe text. "
-                "Configure a Whisper server or switch to Google Gemini in Settings to transcribe spoken audio automatically, "
+                "Configure Audio Transcription (local Whisper, Groq, or OpenAI) or switch to Gemini / OpenAI / Groq in Settings to transcribe spoken audio automatically, "
                 "or paste the recipe text manually."
             )
         raise ValueError("Could not extract enough recipe text from this Reel. Try pasting the recipe text manually.")
@@ -382,6 +388,7 @@ async def extract_social_recipe_text(
     *,
     whisper_base_url: str = "",
     whisper_model: str = "Systran/faster-whisper-small",
+    whisper_api_key: str = "",
     gemini_api_key: str = "",
     gemini_model: str = "gemini-2.5-flash",
     transcribe_mode: Literal["auto", "always", "never"] = "auto",
@@ -421,6 +428,7 @@ async def extract_social_recipe_text(
                 duration=_finite_float(info.get("duration")),
                 whisper_base_url=whisper_base_url,
                 whisper_model=whisper_model,
+                whisper_api_key=whisper_api_key,
                 gemini_api_key=gemini_api_key,
                 gemini_model=gemini_model,
                 whisper_transport=whisper_transport,
