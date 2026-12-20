@@ -246,7 +246,9 @@ class ChatHistoryOut(BaseModel):
 def _clamp_timer_int(v: Any, lo: int, hi: int) -> Any:
     if isinstance(v, bool):
         raise ValueError("Timer seconds must be a number, not a boolean.")
-    if isinstance(v, (int, float)) and math.isfinite(v):
+    if isinstance(v, int):
+        return max(lo, min(hi, v))
+    if isinstance(v, float) and math.isfinite(v):
         return max(lo, min(hi, int(v)))
     return v
 

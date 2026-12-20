@@ -32,37 +32,33 @@ export function collectActiveTimerContexts(
     });
   };
 
+  let otherIdx = 0;
   activeSteps.forEach((step, idx) => pushStepTimer(step, `Step ${idx + 1}`));
-  allTimerSteps.forEach((step, idx) => pushStepTimer(step, `Timer ${idx + 1}`));
+  allTimerSteps.forEach((step) => {
+    if (!seenIds.has(step.id)) pushStepTimer(step, `Other view timer ${++otherIdx}`);
+  });
   return out.slice(0, 20);
 }
 
-export function buildCookChatStatusNote(opts: {
-  stage: 'prep' | 'cook';
-  miseEnPlaceEnabled: boolean;
-  donePrep: number;
-  totalPrep: number;
-  currentStepNumber: number | null;
-  totalSteps: number;
-  runningTimerCount: number;
-  finishedTimerCount: number;
-  ringingTimerCount: number;
-}): string {
+export function buildCookChatStatusNote(
+  context: CookModeContext,
+  counts: { runningTimerCount: number; finishedTimerCount: number; ringingTimerCount: number }
+): string {
   const parts: string[] = [];
-  if (opts.miseEnPlaceEnabled && opts.stage === 'prep') {
-    parts.push(`Prepare ${opts.donePrep}/${opts.totalPrep}`);
-  } else if (opts.currentStepNumber !== null) {
-    parts.push(`Step ${opts.currentStepNumber}/${opts.totalSteps}`);
-  } else if (opts.totalSteps > 0) {
+  if (context.stage === 'prep') {
+    parts.push(`Prepare ${context.done_prep_count}/${context.total_prep_count}`);
+  } else if (context.current_step_number !== null) {
+    parts.push(`Step ${context.current_step_number}/${context.total_steps_count}`);
+  } else if (context.total_steps_count > 0) {
     parts.push('All steps done');
   }
 
-  if (opts.ringingTimerCount > 0) {
-    parts.push(`${opts.ringingTimerCount} ${opts.ringingTimerCount === 1 ? 'timer' : 'timers'} ringing!`);
-  } else if (opts.finishedTimerCount > 0) {
-    parts.push(`${opts.finishedTimerCount} ${opts.finishedTimerCount === 1 ? 'timer' : 'timers'} done`);
-  } else if (opts.runningTimerCount > 0) {
-    parts.push(`${opts.runningTimerCount} ${opts.runningTimerCount === 1 ? 'timer' : 'timers'} running`);
+  if (counts.ringingTimerCount > 0) {
+    parts.push(`${counts.ringingTimerCount} ${counts.ringingTimerCount === 1 ? 'timer' : 'timers'} ringing!`);
+  } else if (counts.finishedTimerCount > 0) {
+    parts.push(`${counts.finishedTimerCount} ${counts.finishedTimerCount === 1 ? 'timer' : 'timers'} done`);
+  } else if (counts.runningTimerCount > 0) {
+    parts.push(`${counts.runningTimerCount} ${counts.runningTimerCount === 1 ? 'timer' : 'timers'} running`);
   }
   return parts.join(' · ') || 'Live Cook Mode';
 }
@@ -79,7 +75,7 @@ export function buildLiveCookContext(opts: {
   allTimerSteps: StepItem[];
   checkedSteps: Record<string, boolean>;
   timers: Record<string, TimerState>;
-}): { context: CookModeContext; doneStepsCount: number; currentStepNumber: number | null } {
+}): CookModeContext {
   const effectiveStage: 'prep' | 'cook' = opts.miseEnPlaceEnabled ? opts.stage : 'cook';
   const mode: CookModeContext['mode'] = opts.miseEnPlaceEnabled
     ? 'prepare_first'
@@ -101,18 +97,14 @@ export function buildLiveCookContext(opts: {
         : [0, 0];
 
   return {
-    doneStepsCount,
-    currentStepNumber,
-    context: {
-      stage: effectiveStage,
-      mode,
-      done_prep_count: donePrepCount,
-      total_prep_count: totalPrepCount,
-      done_steps_count: doneStepsCount,
-      total_steps_count: opts.activeSteps.length,
-      current_step_number: effectiveStage === 'cook' ? currentStepNumber : null,
-      current_step_text: effectiveStage === 'cook' ? currentStepText : null,
-      active_timers: collectActiveTimerContexts(opts.activeSteps, opts.allTimerSteps, opts.timers),
-    },
+    stage: effectiveStage,
+    mode,
+    done_prep_count: donePrepCount,
+    total_prep_count: totalPrepCount,
+    done_steps_count: doneStepsCount,
+    total_steps_count: opts.activeSteps.length,
+    current_step_number: effectiveStage === 'cook' ? currentStepNumber : null,
+    current_step_text: effectiveStage === 'cook' ? currentStepText : null,
+    active_timers: collectActiveTimerContexts(opts.activeSteps, opts.allTimerSteps, opts.timers),
   };
 }

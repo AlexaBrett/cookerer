@@ -245,16 +245,14 @@ export function CookModeView({
 
   const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
   const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
-  const { context: liveCookContext, doneStepsCount, currentStepNumber } = buildLiveCookContext({
+  const liveCookContext = buildLiveCookContext({
     stage, miseEnPlaceEnabled, useCookbookProse,
     donePrepChecklist, totalPrepChecklist,
     donePrepTasks: donePrepTasksCount, totalPrepTasks: effectivePrepTasks.length,
     activeSteps, allTimerSteps, checkedSteps, timers,
   });
-  const cookChatStatusNote = buildCookChatStatusNote({
-    stage, miseEnPlaceEnabled,
-    donePrep: donePrepChecklist, totalPrep: totalPrepChecklist,
-    currentStepNumber, totalSteps: activeSteps.length,
+  const doneStepsCount = liveCookContext.done_steps_count;
+  const cookChatStatusNote = buildCookChatStatusNote(liveCookContext, {
     runningTimerCount, finishedTimerCount, ringingTimerCount,
   });
   const handleSendCookChat = (message: string) => (chat ? chat.onSend(message, liveCookContext) : Promise.resolve());

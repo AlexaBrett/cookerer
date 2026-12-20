@@ -63,6 +63,11 @@ def test_cook_mode_context_validation_clamping_and_edge_cases():
     ws_ctx = CookModeContext(stage="cook", mode="cookbook_prose", current_step_text="   ")
     assert ws_ctx.current_step_text is None
 
+    # Oversized integers clamp cleanly without OverflowError (no HTTP 500)
+    huge_timer = ActiveTimerContext(label="Huge", remaining_seconds=10**400, total_seconds=10**400, status="running")
+    assert huge_timer.remaining_seconds == 86400
+    assert huge_timer.total_seconds == 86400
+
     # Non-finite floats (Infinity/NaN) and booleans are rejected cleanly with ValidationError (422)
     with pytest.raises(ValidationError):
         ActiveTimerContext(label="Bad", remaining_seconds=float("inf"), total_seconds=60, status="running")  # type: ignore[arg-type]
