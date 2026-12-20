@@ -83,6 +83,16 @@ def _resolve_audio_mime_type(audio_path: Path) -> str:
     return guessed if guessed and guessed.startswith(("audio/", "video/")) else "audio/mpeg"
 
 
+def _join_non_thought_parts(parts: Any) -> str:
+    if not isinstance(parts, list):
+        return ""
+    return "".join(
+        p["text"]
+        for p in parts
+        if isinstance(p, dict) and not p.get("thought") and isinstance(p.get("text"), str) and p["text"]
+    )
+
+
 def _extract_candidate_text(payload: dict[str, Any]) -> tuple[str, str | None]:
     """Extract non-thought text and finishReason from a Gemini GenerateContentResponse."""
     if err := payload.get("error"):
@@ -95,13 +105,8 @@ def _extract_candidate_text(payload: dict[str, Any]) -> tuple[str, str | None]:
         return "", None
     cand = candidates[0] if isinstance(candidates[0], dict) else {}
     parts = cand["content"].get("parts") if isinstance(cand.get("content"), dict) else []
-    chunks = [
-        p["text"]
-        for p in (parts if isinstance(parts, list) else [])
-        if isinstance(p, dict) and not p.get("thought") and isinstance(p.get("text"), str) and p["text"]
-    ]
     finish = cand.get("finishReason")
-    return "".join(chunks), str(finish) if finish else None
+    return _join_non_thought_parts(parts), str(finish) if finish else None
 
 
 def _check_complete_finish_reason(finish_reason: str | None, context: str) -> None:

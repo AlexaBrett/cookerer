@@ -8,12 +8,21 @@
   --color-cream: #FAF7F2;
   --color-sand: #F2ECE3;
   --color-border-warm: #E5DDD2;
+  --color-border-muted: #D8CEC0;
+  --color-border-strong: #C8BEB0;
   --color-ink: #1F1B18;
+  --color-ink-soft: #4E453E;
   --color-ink-muted: #6B6056;
   --color-terracotta: #C8553D;
   --color-terracotta-dark: #A9422D;
+  --color-terracotta-deep: #8F3523;
+  --color-terracotta-soft: #FDF1EE;
+  --color-terracotta-tint: #FBE4DF;
   --color-sage: #3D6B56;
   --color-sage-dark: #2E5443;
+  --color-sage-deep: #25493A;
+  --color-sage-soft: #EFF5F2;
+  --color-sage-tint: #E1EDE7;
 }
 
 body {

@@ -164,54 +164,59 @@ def get_settings(db: Session = Depends(get_db)):
     )
 
 
-@router.put("/settings", response_model=SettingsOut)
-def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
-    updates: dict[str, str] = {}
+def _require_nonempty(raw: str, label: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail=f"{label} cannot be empty.")
+    return cleaned
+
+
+def _validate_optional_value(raw: str, validator) -> str:
+    cleaned = raw.strip()
+    return _validate_422(validator, cleaned) if cleaned else ""
+
+
+def _collect_openai_updates(payload: SettingsUpdate, db: Session) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if payload.openai_base_url is not None:
+        new_url = _validate_422(openai_compat_client.validate_openai_base_url, payload.openai_base_url)
+        out["openai_base_url"] = new_url
+        if payload.openai_api_key is None and not _same_origin(new_url, get_effective_llm_config(db).openai_base_url):
+            # Never forward an old saved/env API key to a different origin after changing base URL
+            out["openai_api_key"] = ""
+    if payload.openai_api_key is not None:
+        out["openai_api_key"] = _validate_optional_value(payload.openai_api_key, openai_compat_client.validate_api_key_format)
+    if payload.openai_model is not None:
+        out["openai_model"] = _require_nonempty(payload.openai_model, "OpenAI-compatible model name")
+    return out
+
+
+def _collect_settings_updates(payload: SettingsUpdate, db: Session) -> dict[str, str]:
+    updates = _collect_openai_updates(payload, db)
     if payload.llm_provider is not None:
         updates["llm_provider"] = payload.llm_provider
     if payload.ollama_base_url is not None:
         updates["ollama_base_url"] = _validate_422(ollama_client.validate_ollama_base_url, payload.ollama_base_url)
     if payload.ollama_model is not None:
-        cleaned = payload.ollama_model.strip()
-        if not cleaned:
-            raise HTTPException(status_code=422, detail="Ollama model name cannot be empty.")
-        updates["ollama_model"] = cleaned
+        updates["ollama_model"] = _require_nonempty(payload.ollama_model, "Ollama model name")
     if payload.gemini_api_key is not None:
-        cleaned = payload.gemini_api_key.strip()
-        updates["gemini_api_key"] = _validate_422(gemini_client.validate_api_key_format, cleaned) if cleaned else ""
+        updates["gemini_api_key"] = _validate_optional_value(payload.gemini_api_key, gemini_client.validate_api_key_format)
     if payload.gemini_model is not None:
         updates["gemini_model"] = _validate_422(gemini_client.normalize_model_id, payload.gemini_model)
-    if payload.openai_base_url is not None:
-        new_openai_url = _validate_422(openai_compat_client.validate_openai_base_url, payload.openai_base_url)
-        updates["openai_base_url"] = new_openai_url
-        if payload.openai_api_key is None:
-            current_cfg = get_effective_llm_config(db)
-            if not _same_origin(new_openai_url, current_cfg.openai_base_url):
-                # Never forward an old saved/env API key to a different origin after changing base URL
-                updates["openai_api_key"] = ""
-    if payload.openai_api_key is not None:
-        cleaned = payload.openai_api_key.strip()
-        updates["openai_api_key"] = _validate_422(openai_compat_client.validate_api_key_format, cleaned) if cleaned else ""
-    if payload.openai_model is not None:
-        cleaned = payload.openai_model.strip()
-        if not cleaned:
-            raise HTTPException(status_code=422, detail="OpenAI-compatible model name cannot be empty.")
-        updates["openai_model"] = cleaned
     if payload.anthropic_api_key is not None:
-        cleaned = payload.anthropic_api_key.strip()
-        updates["anthropic_api_key"] = _validate_422(anthropic_client.validate_api_key_format, cleaned) if cleaned else ""
+        updates["anthropic_api_key"] = _validate_optional_value(payload.anthropic_api_key, anthropic_client.validate_api_key_format)
     if payload.anthropic_model is not None:
         updates["anthropic_model"] = _validate_422(anthropic_client.normalize_model_id, payload.anthropic_model)
     if payload.whisper_base_url is not None:
-        cleaned = payload.whisper_base_url.strip()
-        updates["whisper_base_url"] = _validate_422(whisper_client.validate_whisper_base_url, cleaned) if cleaned else ""
+        updates["whisper_base_url"] = _validate_optional_value(payload.whisper_base_url, whisper_client.validate_whisper_base_url)
     if payload.whisper_model is not None:
-        cleaned = payload.whisper_model.strip()
-        if not cleaned:
-            raise HTTPException(status_code=422, detail="Whisper model name cannot be empty.")
-        updates["whisper_model"] = cleaned
+        updates["whisper_model"] = _require_nonempty(payload.whisper_model, "Whisper model name")
+    return updates
 
-    for key, val in updates.items():
+
+@router.put("/settings", response_model=SettingsOut)
+def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
+    for key, val in _collect_settings_updates(payload, db).items():
         if row := db.get(AppSetting, key):
             row.value = val
         else:

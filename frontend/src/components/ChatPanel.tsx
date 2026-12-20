@@ -56,13 +56,178 @@ const MD_COMPONENTS: Components = {
 const ChatMarkdown = memo(function ChatMarkdown({ text, isUser = false }: { text: string; isUser?: boolean }) {
   const toneCls = isUser
     ? '[&_blockquote]:border-white/40 [&_blockquote]:text-white/90 [&_code]:bg-white/15 [&_code]:text-white [&_pre]:bg-white/15 [&_pre]:text-white [&_a]:text-white [&_th]:border-white/25 [&_td]:border-white/15'
-    : '[&_blockquote]:border-[#D8CEC0] [&_blockquote]:text-[#6B6056] [&_code]:bg-black/5 [&_pre]:bg-[#FAF7F2] [&_a]:text-[#C8553D] [&_a]:hover:text-[#A9422D] [&_th]:border-[#E5DDD2] [&_td]:border-[#F2ECE3]';
+    : '[&_blockquote]:border-border-muted [&_blockquote]:text-ink-muted [&_code]:bg-black/5 [&_pre]:bg-cream [&_a]:text-terracotta [&_a]:hover:text-terracotta-dark [&_th]:border-border-warm [&_td]:border-sand';
   return (
     <div className={`${MD_BASE_CLS} ${toneCls}`}>
       <Markdown remarkPlugins={REMARK_PLUGINS} components={MD_COMPONENTS}>{text}</Markdown>
     </div>
   );
 });
+
+function resolveVisibleAssistantText(
+  rawContent: string,
+  parsed: ReturnType<typeof parseChatMessage>,
+  showDraftCard: boolean
+): string {
+  if (parsed.displayText) return parsed.displayText;
+  if (showDraftCard) return 'Ready to draft these changes:';
+  if (parsed.applyDraftInstruction) return 'Updating the draft...';
+  if (parsed.draftSuggestion) return parsed.draftSuggestion;
+  return parsed.hadDraftTag ? '' : rawContent;
+}
+
+function DraftSuggestionCard({
+  title, actionLabel, suggestion, drafting, isStreaming, onDraft,
+}: {
+  title: string; actionLabel: string; suggestion: string; drafting: boolean; isStreaming: boolean; onDraft: (s: string) => void;
+}) {
+  return (
+    <div className="mt-2.5 rounded-xl border border-terracotta/25 bg-terracotta-soft/75 p-2.5">
+      <div className="flex items-start gap-1.5 text-[11px] font-semibold text-terracotta-dark">
+        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-terracotta" aria-hidden="true" />
+        <span>{title}</span>
+      </div>
+      <p title={suggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-ink-soft">{suggestion}</p>
+      <Button
+        variant="primary" size="sm" className="mt-2"
+        onClick={() => onDraft(suggestion)}
+        disabled={drafting || isStreaming}
+        icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
+      >
+        <span>{drafting ? 'Drafting...' : actionLabel}</span>
+        <ArrowRight className="h-3 w-3" aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
+
+function ChatAvatar({ role }: { role: 'user' | 'assistant' }) {
+  if (role === 'user') {
+    return (
+      <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sand text-ink">
+        <User className="h-3.5 w-3.5" aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
+      <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+    </span>
+  );
+}
+
+function ChatMessageBubble({
+  msg, activeVersionId, latestVersionCreatedAt, onDraftFromChat,
+  draftSuggestionTitle, draftSuggestionActionLabel, drafting, isStreaming,
+}: {
+  msg: ChatMessageOut;
+  activeVersionId?: string;
+  latestVersionCreatedAt?: string | null;
+  onDraftFromChat?: (instruction?: string) => void;
+  draftSuggestionTitle: string;
+  draftSuggestionActionLabel: string;
+  drafting: boolean;
+  isStreaming: boolean;
+}) {
+  const isUserMsg = msg.role === 'user';
+  const parsed = isUserMsg ? null : parseChatMessage(msg.content, false);
+  const activeSuggestion =
+    parsed?.draftSuggestion && onDraftFromChat && isChatDraftActionActive(msg, activeVersionId, latestVersionCreatedAt)
+      ? parsed.draftSuggestion
+      : null;
+  const visibleText = isUserMsg ? msg.content : resolveVisibleAssistantText(msg.content, parsed!, Boolean(activeSuggestion));
+
+  if (!visibleText && !activeSuggestion) return null;
+
+  return (
+    <div className={`flex gap-2.5 ${isUserMsg ? 'justify-end' : 'justify-start'}`}>
+      {!isUserMsg && <ChatAvatar role="assistant" />}
+      <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-ink text-white' : 'border border-border-warm bg-white text-ink'}`}>
+        {visibleText && <ChatMarkdown text={visibleText} isUser={isUserMsg} />}
+        {activeSuggestion && (
+          <DraftSuggestionCard
+            title={draftSuggestionTitle}
+            actionLabel={draftSuggestionActionLabel}
+            suggestion={activeSuggestion}
+            drafting={drafting}
+            isStreaming={isStreaming}
+            onDraft={onDraftFromChat!}
+          />
+        )}
+      </div>
+      {isUserMsg && <ChatAvatar role="user" />}
+    </div>
+  );
+}
+
+function StreamingBubble({ streamingText, hasDraftAction }: { streamingText: string; hasDraftAction: boolean }) {
+  const parsed = parseChatMessage(streamingText, true);
+  const showPending = hasDraftAction && Boolean(parsed.pendingDraftTag || parsed.draftSuggestion || parsed.applyDraftInstruction);
+  const pendingLabel =
+    parsed.applyDraftInstruction || parsed.pendingDraftKind === 'apply'
+      ? 'Preparing draft update...'
+      : 'Preparing update shortcut...';
+
+  return (
+    <div className="flex gap-2.5">
+      <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
+        <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+      </span>
+      <div className="max-w-[85%] rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
+        {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">Thinking...</span>}
+        {showPending && (
+          <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-[11px] font-medium text-terracotta-dark">
+            <Sparkles className="h-3 w-3 animate-pulse text-terracotta" aria-hidden="true" />
+            <span>{pendingLabel}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChatHeaderBar({
+  contextSummary, contextStatusNote, hasMessages, canDraft, drafting, isStreaming,
+  draftButtonLabel, onDraftFromChat, clearDisabled, clearConfirmText, onClear,
+}: {
+  contextSummary: ChatContextSummary | null; contextStatusNote?: string;
+  hasMessages: boolean; canDraft: boolean; drafting: boolean; isStreaming: boolean;
+  draftButtonLabel: string; onDraftFromChat?: (instruction?: string) => void;
+  clearDisabled: boolean; clearConfirmText: string; onClear: () => Promise<void>;
+}) {
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3 py-2 text-xs">
+      <div className="flex items-center gap-1.5 text-ink-muted">
+        <Bot className="h-3.5 w-3.5 text-terracotta" />
+        {contextSummary ? (
+          <span>
+            Reading <strong className="font-mono text-ink">v{contextSummary.active_version_number}</strong>
+            {contextStatusNote ? (
+              <> · <span className="font-medium text-sage-dark">{contextStatusNote}</span></>
+            ) : (
+              <> · {contextSummary.diffs_count} {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'} · {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}</>
+            )}
+          </span>
+        ) : <span>AI Chef</span>}
+      </div>
+      {hasMessages && (
+        <div className="flex items-center gap-1.5">
+          {canDraft && onDraftFromChat && (
+            <Button variant="softTerracotta" size="xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} icon={<Sparkles className="h-3 w-3" />}>
+              {drafting ? 'Drafting...' : draftButtonLabel}
+            </Button>
+          )}
+          <Button
+            variant="ghostDanger" size="iconXs"
+            onClick={() => window.confirm(clearConfirmText) && void onClear()}
+            disabled={clearDisabled} title="Clear chat history" aria-label="Clear chat history"
+            icon={<Trash2 className="h-3.5 w-3.5" />}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ChatPanel({
   messages, contextSummary, streamingText, isStreaming, error, onSend, onClear, onDraftFromChat,
@@ -104,47 +269,24 @@ export function ChatPanel({
 
   return (
     <div className={`flex flex-col ${fillHeight ? 'h-full min-h-0' : 'h-[500px] lg:h-[min(560px,calc(100vh-14rem))]'}`}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-2 text-xs">
-        <div className="flex items-center gap-1.5 text-[#6B6056]">
-          <Bot className="h-3.5 w-3.5 text-[#C8553D]" />
-          {contextSummary ? (
-            <span>
-              Reading <strong className="font-mono text-[#1F1B18]">v{contextSummary.active_version_number}</strong>
-              {contextStatusNote ? (
-                <> · <span className="font-medium text-[#2E5443]">{contextStatusNote}</span></>
-              ) : (
-                <> · {contextSummary.diffs_count} {contextSummary.diffs_count === 1 ? 'diff' : 'diffs'} · {contextSummary.notes_count} {contextSummary.notes_count === 1 ? 'note' : 'notes'}</>
-              )}
-            </span>
-          ) : <span>AI Chef</span>}
-        </div>
-        {messages.length > 0 && (
-          <div className="flex items-center gap-1.5">
-            {onDraftFromChat && showHeaderDraftButton && hasActiveDraftableChat && (
-              <Button variant="softTerracotta" size="xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} icon={<Sparkles className="h-3 w-3" />}>
-                {drafting ? 'Drafting...' : draftButtonLabel}
-              </Button>
-            )}
-            <Button
-              variant="ghostDanger" size="iconXs"
-              onClick={() => window.confirm(clearConfirmText) && void onClear()}
-              disabled={effectiveInputDisabled} title="Clear chat history" aria-label="Clear chat history"
-              icon={<Trash2 className="h-3.5 w-3.5" />}
-            />
-          </div>
-        )}
-      </div>
+      <ChatHeaderBar
+        contextSummary={contextSummary} contextStatusNote={contextStatusNote}
+        hasMessages={messages.length > 0} canDraft={Boolean(showHeaderDraftButton && hasActiveDraftableChat)}
+        drafting={drafting} isStreaming={isStreaming} draftButtonLabel={draftButtonLabel}
+        onDraftFromChat={onDraftFromChat} clearDisabled={effectiveInputDisabled}
+        clearConfirmText={clearConfirmText} onClear={onClear}
+      />
 
       <div ref={listRef} onScroll={handleScroll} role="log" aria-live="polite" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && !isStreaming && !statusBanner ? (
           <div className="space-y-3 py-4">
-            <p className="text-center text-xs text-[#6B6056]">{emptyStateText}</p>
+            <p className="text-center text-xs text-ink-muted">{emptyStateText}</p>
             <div className="flex flex-col gap-2">
               {starterPrompts.map((prompt) => (
                 <button
                   key={prompt} type="button" disabled={effectiveInputDisabled}
                   onClick={() => { pinnedToBottomRef.current = true; void onSend(prompt); }}
-                  className="rounded-xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-left text-xs font-medium text-[#1F1B18] transition hover:border-[#C8553D]/50 hover:bg-[#FDF1EE]/40 disabled:opacity-50"
+                  className="rounded-xl border border-border-warm bg-white px-3.5 py-2.5 text-left text-xs font-medium text-ink transition hover:border-terracotta/50 hover:bg-terracotta-soft/40 disabled:opacity-50"
                 >
                   “{prompt}”
                 </button>
@@ -153,90 +295,27 @@ export function ChatPanel({
           </div>
         ) : (
           <>
-            {messages.map((msg) => {
-              const isUserMsg = msg.role === 'user';
-              const parsed = isUserMsg
-                ? { displayText: msg.content, draftSuggestion: null, applyDraftInstruction: null, pendingDraftTag: false, pendingDraftKind: null, hadDraftTag: false }
-                : parseChatMessage(msg.content, false);
-              const showDraftCard =
-                !isUserMsg &&
-                Boolean(parsed.draftSuggestion && onDraftFromChat) &&
-                isChatDraftActionActive(msg, activeVersionId, latestVersionCreatedAt);
-              const visibleText = parsed.displayText
-                || (showDraftCard ? 'Ready to draft these changes:'
-                  : parsed.applyDraftInstruction ? 'Updating the draft...'
-                  : parsed.draftSuggestion ?? (parsed.hadDraftTag ? '' : msg.content));
-              if (!visibleText && !showDraftCard) return null;
-
-              return (
-                <div key={msg.id} className={`flex gap-2.5 ${isUserMsg ? 'justify-end' : 'justify-start'}`}>
-                  {!isUserMsg && (
-                    <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FDF1EE] text-[#C8553D]">
-                      <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  )}
-                  <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-[#1F1B18] text-white' : 'border border-[#E5DDD2] bg-white text-[#1F1B18]'}`}>
-                    {visibleText && <ChatMarkdown text={visibleText} isUser={isUserMsg} />}
-                    {showDraftCard && parsed.draftSuggestion && onDraftFromChat && (
-                      <div className="mt-2.5 rounded-xl border border-[#C8553D]/25 bg-[#FDF1EE]/75 p-2.5">
-                        <div className="flex items-start gap-1.5 text-[11px] font-semibold text-[#A9422D]">
-                          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C8553D]" aria-hidden="true" />
-                          <span>{draftSuggestionTitle}</span>
-                        </div>
-                        <p title={parsed.draftSuggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-[#4E453E]">{parsed.draftSuggestion}</p>
-                        <Button
-                          variant="primary" size="sm" className="mt-2"
-                          onClick={() => onDraftFromChat(parsed.draftSuggestion ?? undefined)}
-                          disabled={drafting || isStreaming}
-                          icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
-                        >
-                          <span>{drafting ? 'Drafting...' : draftSuggestionActionLabel}</span>
-                          <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  {isUserMsg && (
-                    <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F2ECE3] text-[#1F1B18]">
-                      <User className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-
-            {isStreaming && (() => {
-              const parsedStream = parseChatMessage(streamingText, true);
-              return (
-                <div className="flex gap-2.5">
-                  <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FDF1EE] text-[#C8553D]">
-                    <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                  </span>
-                  <div className="max-w-[85%] rounded-2xl border border-[#E5DDD2] bg-white px-3.5 py-2.5 text-[#1F1B18]">
-                    {parsedStream.displayText ? <ChatMarkdown text={parsedStream.displayText} /> : <span className="text-xs italic text-[#6B6056]">Thinking...</span>}
-                    {(parsedStream.pendingDraftTag || parsedStream.draftSuggestion || parsedStream.applyDraftInstruction) && onDraftFromChat && (
-                      <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#C8553D]/25 bg-[#FDF1EE]/75 px-2.5 py-1 text-[11px] font-medium text-[#A9422D]">
-                        <Sparkles className="h-3 w-3 animate-pulse text-[#C8553D]" aria-hidden="true" />
-                        <span>{parsedStream.applyDraftInstruction || parsedStream.pendingDraftKind === 'apply' ? 'Preparing draft update...' : 'Preparing update shortcut...'}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })()}
+            {messages.map((msg) => (
+              <ChatMessageBubble
+                key={msg.id} msg={msg} activeVersionId={activeVersionId}
+                latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
+                draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
+                drafting={drafting} isStreaming={isStreaming}
+              />
+            ))}
+            {isStreaming && <StreamingBubble streamingText={streamingText} hasDraftAction={Boolean(onDraftFromChat)} />}
           </>
         )}
-
         {statusBanner}
         {error && <Alert tone="error" size="sm">{error}</Alert>}
       </div>
 
-      <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-[#E5DDD2] pt-3">
+      <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-border-warm pt-3">
         <textarea
           rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); } }}
           placeholder={placeholder} disabled={effectiveInputDisabled}
-          className="flex-1 resize-none rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
+          className="flex-1 resize-none rounded-xl border border-border-warm bg-white px-3 py-2 text-sm focus:border-terracotta focus:outline-none disabled:opacity-50"
         />
         <Button type="submit" variant="primary" size="iconLg" className="shrink-0" disabled={effectiveInputDisabled || !input.trim()} title="Send message" aria-label="Send message" icon={<Send className="h-4 w-4" />} />
       </form>

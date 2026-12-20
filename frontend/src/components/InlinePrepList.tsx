@@ -10,9 +10,9 @@ export function WhileRunningPrepCard({
   totalMinutes: number; timerMinutes: number; countLabel?: string; children: ReactNode;
 }) {
   return (
-    <div className="space-y-1.5 rounded-xl border border-[#3D6B56]/30 bg-[#EFF5F2]/75 p-3">
+    <div className="space-y-1.5 rounded-xl border border-sage/30 bg-sage-soft/75 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E5443]">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-sage-dark">
           <Clock className="h-3.5 w-3.5" /> While this runs — prep next
         </span>
         <div className="flex items-center gap-1.5">
@@ -32,7 +32,7 @@ export function InlinePrepGroups({ groups, compact = false }: { groups: InlinePr
       {groups.map((grp) => {
         const dur = formatPrepMinutes(grp.totalMinutes);
         return (
-          <div key={grp.key} className={`rounded-lg border border-white bg-white text-[#1F1B18] ${compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm'}`}>
+          <div key={grp.key} className={`rounded-lg border border-white bg-white text-ink ${compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm'}`}>
             {grp.bowl ? (
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">

@@ -109,6 +109,67 @@ def _load_recipe_for_prep(recipe_id: str, version_id: str | None) -> tuple[Recip
         return data, format_recipe_markdown(data, version.version_number, version.label), get_effective_llm_config(db)
 
 
+async def _extract_url_source(
+    url: str,
+    transcribe_mode: str,
+    llm_cfg: LLMConfig,
+    whisper_base_url: str,
+    whisper_model: str,
+) -> tuple[str, dict | None, str | None, str | None]:
+    """Fetch recipe text + optional JSON-LD/social method/thumbnail candidate from a URL."""
+    try:
+        if social_extractor.is_social_video_url(url):
+            social_res = await social_extractor.extract_social_recipe_text(
+                url,
+                whisper_base_url=whisper_base_url,
+                whisper_model=whisper_model,
+                gemini_api_key=llm_cfg.gemini_api_key if llm_cfg.provider == "gemini" else "",
+                gemini_model=llm_cfg.gemini_model,
+                transcribe_mode=transcribe_mode,
+                cookies_path=settings.ytdlp_cookies_path,
+            )
+            return social_res.text, None, social_res.extraction_method, social_res.thumbnail_url
+        raw_text, jsonld_node, candidate_image_url = await scraper.fetch_url_with_image(url)
+        return raw_text, jsonld_node, None, candidate_image_url
+    except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _fetch_thumbnail_best_effort(
+    candidate_image_url: str | None, source_url: str | None, source_type: str
+) -> str | None:
+    img_url = candidate_image_url
+    if not img_url and source_url and source_type == "paste":
+        try:
+            img_url = (
+                await social_extractor.extract_social_thumbnail_url(source_url, cookies_path=settings.ytdlp_cookies_path)
+                if social_extractor.is_social_video_url(source_url)
+                else await scraper.fetch_image_url_from_page(source_url)
+            )
+        except Exception:
+            img_url = None
+    return await image_store.download_and_store_image(img_url, referer=source_url) if img_url else None
+
+
+async def _cleanup_thumbnail_task(thumb_task: asyncio.Task[str | None] | None, returned_image: bool) -> None:
+    if thumb_task is None:
+        return
+    if not thumb_task.done():
+        thumb_task.cancel()
+        try:
+            await thumb_task
+        except (asyncio.CancelledError, Exception):
+            pass
+    if not returned_image and thumb_task.done() and not thumb_task.cancelled():
+        try:
+            if orphan := thumb_task.result():
+                await asyncio.to_thread(image_store.delete_image_file, orphan)
+        except Exception:
+            pass
+
+
 @router.post("/ingest/parse", response_model=IngestParseResponse)
 async def parse_recipe(payload: IngestParseRequest):
     raw_text, url = payload.text.strip(), payload.url.strip()
@@ -123,41 +184,15 @@ async def parse_recipe(payload: IngestParseRequest):
 
     if url and not raw_text:
         source_type = "url"
-        try:
-            if social_extractor.is_social_video_url(url):
-                social_res = await social_extractor.extract_social_recipe_text(
-                    url,
-                    whisper_base_url=whisper_base_url,
-                    whisper_model=whisper_model,
-                    gemini_api_key=llm_cfg.gemini_api_key if llm_cfg.provider == "gemini" else "",
-                    gemini_model=llm_cfg.gemini_model,
-                    transcribe_mode=payload.transcribe_mode,
-                    cookies_path=settings.ytdlp_cookies_path,
-                )
-                raw_text, social_method, candidate_image_url = (
-                    social_res.text, social_res.extraction_method, social_res.thumbnail_url,
-                )
-            else:
-                raw_text, jsonld_node, candidate_image_url = await scraper.fetch_url_with_image(url)
-        except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raw_text, jsonld_node, social_method, candidate_image_url = await _extract_url_source(
+            url, payload.transcribe_mode, llm_cfg, whisper_base_url, whisper_model
+        )
 
-    async def _fetch_thumbnail_best_effort() -> str | None:
-        img_url = candidate_image_url
-        if not img_url and source_url and source_type == "paste":
-            try:
-                img_url = (
-                    await social_extractor.extract_social_thumbnail_url(source_url, cookies_path=settings.ytdlp_cookies_path)
-                    if social_extractor.is_social_video_url(source_url)
-                    else await scraper.fetch_image_url_from_page(source_url)
-                )
-            except Exception:
-                img_url = None
-        return await image_store.download_and_store_image(img_url, referer=source_url) if img_url else None
-
-    thumb_task = asyncio.create_task(_fetch_thumbnail_best_effort()) if (candidate_image_url or source_url) else None
+    thumb_task = (
+        asyncio.create_task(_fetch_thumbnail_best_effort(candidate_image_url, source_url, source_type))
+        if (candidate_image_url or source_url)
+        else None
+    )
     returned_image = False
 
     async def _build_response(method: str, data: RecipeData) -> IngestParseResponse:
@@ -198,19 +233,7 @@ async def parse_recipe(payload: IngestParseRequest):
                 ) from fb_exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
-        if thumb_task is not None:
-            if not thumb_task.done():
-                thumb_task.cancel()
-                try:
-                    await thumb_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-            if not returned_image and thumb_task.done() and not thumb_task.cancelled():
-                try:
-                    if orphan := thumb_task.result():
-                        await asyncio.to_thread(image_store.delete_image_file, orphan)
-                except Exception:
-                    pass
+        await _cleanup_thumbnail_task(thumb_task, returned_image)
 
 
 @router.post("/recipes/{recipe_id}/mise-en-place/generate", response_model=MiseEnPlaceGenerateResponse)

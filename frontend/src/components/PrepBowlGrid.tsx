@@ -33,10 +33,10 @@ export function PrepBowlGrid({ groups, hasBowls, tasks, checkedMap, onToggleTask
       );
     }
     return (
-      <ol className="space-y-1.5 text-sm text-[#1F1B18]">
+      <ol className="space-y-1.5 text-sm text-ink">
         {tasks.map((task, idx) => (
           <li key={task.id} className="flex items-start gap-2.5">
-            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono text-[11px] font-semibold text-[#3D6B56]">{idx + 1}</span>
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono text-[11px] font-semibold text-sage">{idx + 1}</span>
             <span>{task.text}</span>
           </li>
         ))}
@@ -82,7 +82,7 @@ export function PrepBowlGrid({ groups, hasBowls, tasks, checkedMap, onToggleTask
             </div>
 
             {interactive ? (
-              <ul className="divide-y divide-[#F2ECE3]">
+              <ul className="divide-y divide-sand">
                 {grp.tasks.map((task) => {
                   const done = !!checkedMap![task.id];
                   return (
@@ -101,7 +101,7 @@ export function PrepBowlGrid({ groups, hasBowls, tasks, checkedMap, onToggleTask
                 })}
               </ul>
             ) : (
-              <ul className="space-y-1.5 p-3 text-sm text-[#1F1B18]">
+              <ul className="space-y-1.5 p-3 text-sm text-ink">
                 {grp.tasks.map((task) => (
                   <li key={task.id} className="flex items-start gap-2">
                     <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${grp.theme.dot}`} />

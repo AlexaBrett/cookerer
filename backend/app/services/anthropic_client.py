@@ -140,6 +140,23 @@ async def check_connection(
         return False, [], str(exc)
 
 
+def _extract_structured_content(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    if data.get("stop_reason") == "max_tokens":
+        raise AnthropicError("Anthropic structured response was truncated by max_tokens.")
+    if data.get("stop_reason") == "refusal":
+        raise AnthropicError("Anthropic refused to fulfill the structured request.")
+    content_blocks = data.get("content") if isinstance(data.get("content"), list) else []
+    text_chunks: list[str] = []
+    for block in content_blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_use" and block.get("name") == "emit_result" and isinstance(block.get("input"), dict):
+            return block["input"], ""
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            text_chunks.append(block["text"])
+    return None, "".join(text_chunks).strip()
+
+
 async def chat_structured(
     api_key: str,
     model: str,
@@ -176,27 +193,10 @@ async def chat_structured(
         body=body,
         transport=transport,
     )
-    if data.get("stop_reason") == "max_tokens":
-        raise AnthropicError("Anthropic structured response was truncated by max_tokens.")
-    if data.get("stop_reason") == "refusal":
-        raise AnthropicError("Anthropic refused to fulfill the structured request.")
-
-    content_blocks = data.get("content") if isinstance(data.get("content"), list) else []
-    tool_input: Any = None
-    text_chunks: list[str] = []
-    for block in content_blocks:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "tool_use" and block.get("name") == "emit_result" and isinstance(block.get("input"), dict):
-            tool_input = block["input"]
-            break
-        if block.get("type") == "text" and isinstance(block.get("text"), str):
-            text_chunks.append(block["text"])
-
+    tool_input, raw_text = _extract_structured_content(data)
     try:
         if tool_input is not None:
             return response_model.model_validate(tool_input)
-        raw_text = "".join(text_chunks).strip()
         if not raw_text:
             raise AnthropicError("Anthropic returned an empty response.")
         return response_model.model_validate(json.loads(extract_json_block(raw_text)))
@@ -227,6 +227,19 @@ async def _iter_sse_payloads(resp: httpx.Response) -> AsyncIterator[dict[str, An
             event_lines.append(line[5:].lstrip(" "))
     if (evt := _flush()) is not None:
         yield evt
+
+
+def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
+    evt_type = evt.get("type")
+    if evt_type == "error":
+        err = evt.get("error")
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        raise AnthropicError(f"Anthropic API error: {msg}")
+    if evt_type == "content_block_delta":
+        delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
+        if delta.get("type") == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:
+            return tok, False
+    return "", evt_type == "message_stop"
 
 
 async def chat_stream(
@@ -260,17 +273,11 @@ async def chat_stream(
                     raw_body = (await resp.aread()).decode("utf-8", errors="ignore")
                     raise AnthropicError(f"Anthropic API returned HTTP {resp.status_code}: {_extract_error_message(raw_body)}")
                 async for evt in _iter_sse_payloads(resp):
-                    evt_type = evt.get("type")
-                    if evt_type == "error":
-                        err = evt.get("error")
-                        msg = err.get("message") if isinstance(err, dict) else str(err)
-                        raise AnthropicError(f"Anthropic API error: {msg}")
-                    if evt_type == "content_block_delta":
-                        delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
-                        if delta.get("type") == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:
-                            yielded_any = True
-                            yield tok
-                    elif evt_type == "message_stop":
+                    tok, stopped = _parse_anthropic_sse_event(evt)
+                    if tok:
+                        yielded_any = True
+                        yield tok
+                    if stopped:
                         saw_stop = True
     except AnthropicError:
         raise

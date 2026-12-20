@@ -37,6 +37,18 @@ def _check_not_blocked_ip(host: str) -> bool:
     return True
 
 
+def _canonicalize_ollama_host(hostname: str) -> str:
+    if _check_not_blocked_ip(hostname):
+        return f"[{hostname}]" if ":" in hostname else hostname
+    try:
+        host_part = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
+    if _check_not_blocked_ip(host_part) and ":" in host_part:
+        return f"[{host_part}]"
+    return host_part
+
+
 def validate_ollama_base_url(raw_url: str) -> str:
     """Validate and canonicalize an Ollama base URL as a clean http(s) origin."""
     cleaned = (raw_url or "").strip()
@@ -52,16 +64,7 @@ def validate_ollama_base_url(raw_url: str) -> str:
     if parsed.port is not None and not (1 <= parsed.port <= 65535):
         raise ValueError("Ollama base URL port must be between 1 and 65535.")
 
-    hostname = parsed.hostname
-    if _check_not_blocked_ip(hostname):
-        host_part = f"[{hostname}]" if ":" in hostname else hostname
-    else:
-        try:
-            host_part = hostname.encode("idna").decode("ascii")
-        except UnicodeError as exc:
-            raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
-        if _check_not_blocked_ip(host_part) and ":" in host_part:
-            host_part = f"[{host_part}]"
+    host_part = _canonicalize_ollama_host(parsed.hostname)
     return f"{parsed.scheme}://{host_part}{f':{parsed.port}' if parsed.port is not None else ''}"
 
 

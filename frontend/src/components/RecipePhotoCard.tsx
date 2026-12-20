@@ -20,7 +20,86 @@ interface RecipePhotoCardProps {
 }
 
 const OVERLAY_BTN =
-  'inline-flex items-center gap-1 rounded-lg border border-white/60 bg-[#FAF7F2]/90 px-2.5 py-1 text-xs font-medium shadow-xs backdrop-blur-xs disabled:opacity-50';
+  'inline-flex items-center gap-1 rounded-lg border border-white/60 bg-cream/90 px-2.5 py-1 text-xs font-medium shadow-xs backdrop-blur-xs disabled:opacity-50';
+
+function CoverPhotoBanner({
+  imageUrl, alt, busyAction, canFetchFromSource, onPickFile, onFetchFromSource, onRemove, onError,
+}: {
+  imageUrl: string; alt: string; busyAction: PhotoAction; canFetchFromSource: boolean;
+  onPickFile: () => void; onFetchFromSource?: () => void; onRemove?: () => void; onError: () => void;
+}) {
+  const busy = busyAction !== null;
+  const hoverVis = busy
+    ? 'opacity-100'
+    : 'opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100';
+  return (
+    <div className="group relative overflow-hidden rounded-2xl border border-border-warm bg-sand shadow-2xs">
+      <img src={imageUrl} alt={alt} onError={onError} className="h-56 w-full object-cover sm:h-64" />
+      <div className={`absolute right-3 top-3 flex items-center gap-1.5 transition ${hoverVis}`}>
+        <button type="button" onClick={onPickFile} disabled={busy} title="Upload a new photo" aria-label="Upload a new recipe photo" className={`${OVERLAY_BTN} text-ink hover:bg-white`}>
+          {busyAction === 'upload' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Change
+        </button>
+        {canFetchFromSource && onFetchFromSource && (
+          <button type="button" onClick={onFetchFromSource} disabled={busy} title="Refresh thumbnail from source URL" aria-label="Refresh recipe thumbnail" className={`${OVERLAY_BTN} text-ink hover:bg-white`}>
+            <RefreshCw className={`h-3 w-3 ${busyAction === 'source' ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        )}
+        {onRemove && (
+          <button type="button" onClick={onRemove} disabled={busy} title="Remove thumbnail" aria-label="Remove recipe thumbnail" className={`${OVERLAY_BTN} text-ink-muted hover:bg-rose-50 hover:text-rose-700`}>
+            {busyAction === 'remove' ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3.5 w-3.5" />} Remove
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PhotoUrlForm({
+  busyAction, urlInput, onUrlChange, onSubmit, onCancel,
+}: {
+  busyAction: PhotoAction; urlInput: string; onUrlChange: (v: string) => void; onSubmit: () => void; onCancel: () => void;
+}) {
+  const busy = busyAction !== null;
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="flex flex-wrap items-center gap-2 pt-1">
+      <input
+        type="url" required aria-label="Recipe webpage or direct image URL" value={urlInput} onChange={(e) => onUrlChange(e.target.value)}
+        disabled={busy} placeholder="https://... (recipe page, Reel, or direct image URL)"
+        className="min-w-0 flex-1 rounded-lg border border-border-warm bg-white px-3 py-1.5 text-xs focus:border-terracotta focus:outline-none disabled:opacity-50"
+      />
+      <Button type="submit" variant="primary" size="xs" loading={busyAction === 'url'} disabled={busy || !urlInput.trim()}>Grab</Button>
+      <Button variant="secondary" size="xs" onClick={onCancel}>Cancel</Button>
+    </form>
+  );
+}
+
+function PhotoCardActions({
+  hasVisibleImage, hasImageUrl, busyAction, canFetchFromSource, showUrlForm,
+  onPickFile, onFetchFromSource, onToggleUrlForm, onRemove,
+}: {
+  hasVisibleImage: boolean; hasImageUrl: boolean; busyAction: PhotoAction; canFetchFromSource: boolean; showUrlForm: boolean;
+  onPickFile: () => void; onFetchFromSource?: () => void; onToggleUrlForm: () => void; onRemove?: () => void;
+}) {
+  const busy = busyAction !== null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button variant="secondary" size="xs" loading={busyAction === 'upload'} disabled={busy} icon={<Upload className="h-3 w-3 text-terracotta" />} onClick={onPickFile}>
+        {hasVisibleImage ? 'Replace' : 'Upload photo'}
+      </Button>
+      {canFetchFromSource && onFetchFromSource && (
+        <Button variant="secondary" size="xs" disabled={busy} icon={<RefreshCw className={`h-3 w-3 text-sage ${busyAction === 'source' ? 'animate-spin' : ''}`} />} onClick={onFetchFromSource}>
+          Grab from source
+        </Button>
+      )}
+      <Button variant="secondary" size="xs" aria-expanded={showUrlForm} disabled={busy} icon={<Link2 className="h-3 w-3" />} onClick={onToggleUrlForm}>
+        From URL
+      </Button>
+      {hasImageUrl && onRemove && (
+        <Button variant="danger" size="xs" loading={busyAction === 'remove'} disabled={busy} icon={<X className="h-3 w-3" />} onClick={onRemove}>Remove</Button>
+      )}
+    </div>
+  );
+}
 
 export function RecipePhotoCard({
   imageUrl, alt, variant = 'cover', busyAction, canFetchFromSource = false,
@@ -38,8 +117,11 @@ export function RecipePhotoCard({
     setLoadFailedForUrl(null);
   }, [imageUrl, resetKey]);
 
-  const busy = busyAction !== null;
   const loadFailed = Boolean(imageUrl && loadFailedForUrl === imageUrl);
+  const hasVisibleImage = Boolean(imageUrl && !loadFailed);
+  const statusText = loadFailed
+    ? 'Dish photo unavailable — upload a new one or remove it'
+    : imageUrl ? 'Dish photo ready for your cookbook' : emptyLabel;
 
   const fileInput = (
     <input
@@ -48,28 +130,15 @@ export function RecipePhotoCard({
     />
   );
 
-  if (variant === 'cover' && imageUrl && !loadFailed) {
+  if (variant === 'cover' && hasVisibleImage && imageUrl) {
     return (
       <>
         {fileInput}
-        <div className="group relative overflow-hidden rounded-2xl border border-[#E5DDD2] bg-[#F2ECE3] shadow-2xs">
-          <img src={imageUrl} alt={alt} onError={() => setLoadFailedForUrl(imageUrl)} className="h-56 w-full object-cover sm:h-64" />
-          <div className={`absolute right-3 top-3 flex items-center gap-1.5 transition ${busy ? 'opacity-100' : 'opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100'}`}>
-            <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy} title="Upload a new photo" aria-label="Upload a new recipe photo" className={`${OVERLAY_BTN} text-[#1F1B18] hover:bg-white`}>
-              {busyAction === 'upload' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Change
-            </button>
-            {canFetchFromSource && onFetchFromSource && (
-              <button type="button" onClick={onFetchFromSource} disabled={busy} title="Refresh thumbnail from source URL" aria-label="Refresh recipe thumbnail" className={`${OVERLAY_BTN} text-[#1F1B18] hover:bg-white`}>
-                <RefreshCw className={`h-3 w-3 ${busyAction === 'source' ? 'animate-spin' : ''}`} /> Refresh
-              </button>
-            )}
-            {onRemove && (
-              <button type="button" onClick={onRemove} disabled={busy} title="Remove thumbnail" aria-label="Remove recipe thumbnail" className={`${OVERLAY_BTN} text-[#6B6056] hover:bg-rose-50 hover:text-rose-700`}>
-                {busyAction === 'remove' ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3.5 w-3.5" />} Remove
-              </button>
-            )}
-          </div>
-        </div>
+        <CoverPhotoBanner
+          imageUrl={imageUrl} alt={alt} busyAction={busyAction} canFetchFromSource={canFetchFromSource}
+          onPickFile={() => fileInputRef.current?.click()} onFetchFromSource={onFetchFromSource}
+          onRemove={onRemove} onError={() => setLoadFailedForUrl(imageUrl)}
+        />
       </>
     );
   }
@@ -77,44 +146,35 @@ export function RecipePhotoCard({
   return (
     <>
       {fileInput}
-      <div className="space-y-2.5 rounded-2xl border border-dashed border-[#DFD5C7] bg-white/70 px-4 py-3">
+      <div className="space-y-2.5 rounded-2xl border border-dashed border-border-muted bg-white/70 px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-3">
-            {variant === 'compact' && imageUrl && !loadFailed && (
-              <img src={imageUrl} alt={alt} onError={() => setLoadFailedForUrl(imageUrl)} className="h-14 w-20 shrink-0 rounded-xl border border-[#E5DDD2] object-cover" />
+            {variant === 'compact' && hasVisibleImage && imageUrl && (
+              <img src={imageUrl} alt={alt} onError={() => setLoadFailedForUrl(imageUrl)} className="h-14 w-20 shrink-0 rounded-xl border border-border-warm object-cover" />
             )}
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B6056]">
-              <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[#C8553D]" />
-              {loadFailed ? 'Dish photo unavailable — upload a new one or remove it' : imageUrl ? 'Dish photo ready for your cookbook' : emptyLabel}
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+              <ImagePlus className="h-3.5 w-3.5 shrink-0 text-terracotta" />
+              {statusText}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="secondary" size="xs" loading={busyAction === 'upload'} disabled={busy} icon={<Upload className="h-3 w-3 text-[#C8553D]" />} onClick={() => fileInputRef.current?.click()}>
-              {imageUrl && !loadFailed ? 'Replace' : 'Upload photo'}
-            </Button>
-            {canFetchFromSource && onFetchFromSource && (
-              <Button variant="secondary" size="xs" disabled={busy} icon={<RefreshCw className={`h-3 w-3 text-[#3D6B56] ${busyAction === 'source' ? 'animate-spin' : ''}`} />} onClick={onFetchFromSource}>
-                Grab from source
-              </Button>
-            )}
-            <Button variant="secondary" size="xs" aria-expanded={showUrlForm} disabled={busy} icon={<Link2 className="h-3 w-3" />} onClick={() => setShowUrlForm((v) => !v)}>
-              From URL
-            </Button>
-            {imageUrl && onRemove && (
-              <Button variant="danger" size="xs" loading={busyAction === 'remove'} disabled={busy} icon={<X className="h-3 w-3" />} onClick={onRemove}>Remove</Button>
-            )}
-          </div>
+          <PhotoCardActions
+            hasVisibleImage={hasVisibleImage}
+            hasImageUrl={Boolean(imageUrl)}
+            busyAction={busyAction}
+            canFetchFromSource={canFetchFromSource}
+            showUrlForm={showUrlForm}
+            onPickFile={() => fileInputRef.current?.click()}
+            onFetchFromSource={onFetchFromSource}
+            onToggleUrlForm={() => setShowUrlForm((v) => !v)}
+            onRemove={onRemove}
+          />
         </div>
         {showUrlForm && (
-          <form onSubmit={(e) => { e.preventDefault(); const t = urlInput.trim(); if (t) onFetchFromUrl(t); }} className="flex flex-wrap items-center gap-2 pt-1">
-            <input
-              type="url" required aria-label="Recipe webpage or direct image URL" value={urlInput} onChange={(e) => setUrlInput(e.target.value)}
-              disabled={busy} placeholder="https://... (recipe page, Reel, or direct image URL)"
-              className="min-w-0 flex-1 rounded-lg border border-[#E5DDD2] bg-white px-3 py-1.5 text-xs focus:border-[#C8553D] focus:outline-none disabled:opacity-50"
-            />
-            <Button type="submit" variant="primary" size="xs" loading={busyAction === 'url'} disabled={busy || !urlInput.trim()}>Grab</Button>
-            <Button variant="secondary" size="xs" onClick={() => { if (busyAction === 'url') onCancelUrlFetch?.(); setShowUrlForm(false); setUrlInput(''); }}>Cancel</Button>
-          </form>
+          <PhotoUrlForm
+            busyAction={busyAction} urlInput={urlInput} onUrlChange={setUrlInput}
+            onSubmit={() => { const t = urlInput.trim(); if (t) onFetchFromUrl(t); }}
+            onCancel={() => { if (busyAction === 'url') onCancelUrlFetch?.(); setShowUrlForm(false); setUrlInput(''); }}
+          />
         )}
       </div>
     </>

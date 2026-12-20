@@ -82,6 +82,36 @@ def _format_step_lines(steps: list[StepItem]) -> list[str]:
     return out
 
 
+def _format_ingredient_lines(data: RecipeData) -> list[str]:
+    if not data.ingredients:
+        return ["- (None listed)"]
+    out: list[str] = []
+    for ing in data.ingredients:
+        qty = " ".join(p for p in (ing.amount, ing.unit) if p).strip()
+        id_tag = f"[{ing.id}] " if ing.id else ""
+        grp = f"({ing.group}) " if ing.group else ""
+        note = f" — {ing.notes}" if ing.notes else ""
+        out.append(f"- {id_tag}{grp}{f'{qty} {ing.item}'.strip()}{note}")
+    return out
+
+
+def _format_prep_task_meta(task, bowl_letters: dict[str, str]) -> str:
+    parts: list[str] = []
+    if task.bowl:
+        letter = bowl_letters.get(task.bowl.lower(), "")
+        bowl_label = f"Bowl {letter}: {task.bowl}" if letter else f"Bowl: {task.bowl}"
+        parts.append(f"{bowl_label}{f', color: {task.bowl_color}' if task.bowl_color else ''}")
+    if task.estimated_minutes is not None:
+        parts.append(f"~{task.estimated_minutes}m")
+    if task.jit_placement == "during_step" and task.jit_step_id:
+        parts.append(f"during {task.jit_step_id}")
+    elif task.jit_placement == "upfront":
+        parts.append("upfront")
+    if task.ingredient_ids:
+        parts.append(f"ingredients: {', '.join(task.ingredient_ids)}")
+    return f"({'; '.join(parts)}) " if parts else ""
+
+
 def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "") -> str:
     heading = f"# {data.title} (v{version_number}{f' — {label}' if label else ''})"
     lines = [heading, *([data.description] if data.description else [])]
@@ -96,36 +126,14 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
         lines.append(" | ".join(meta))
 
     lines.append("\n## Ingredients")
-    if not data.ingredients:
-        lines.append("- (None listed)")
-    else:
-        for ing in data.ingredients:
-            qty = " ".join(p for p in (ing.amount, ing.unit) if p).strip()
-            id_tag = f"[{ing.id}] " if ing.id else ""
-            grp = f"({ing.group}) " if ing.group else ""
-            note = f" — {ing.notes}" if ing.notes else ""
-            lines.append(f"- {id_tag}{grp}{f'{qty} {ing.item}'.strip()}{note}")
+    lines.extend(_format_ingredient_lines(data))
 
     if data.prep_tasks:
         lines.append("\n## Mise en Place (Prep Tasks)")
         bowl_letters = get_bowl_letter_map(data.prep_tasks)
         for idx, task in enumerate(data.prep_tasks, start=1):
             id_tag = f"[{task.id}] " if task.id else ""
-            meta_parts: list[str] = []
-            if task.bowl:
-                letter = bowl_letters.get(task.bowl.lower(), "")
-                bowl_label = f"Bowl {letter}: {task.bowl}" if letter else f"Bowl: {task.bowl}"
-                meta_parts.append(f"{bowl_label}{f', color: {task.bowl_color}' if task.bowl_color else ''}")
-            if task.estimated_minutes is not None:
-                meta_parts.append(f"~{task.estimated_minutes}m")
-            if task.jit_placement == "during_step" and task.jit_step_id:
-                meta_parts.append(f"during {task.jit_step_id}")
-            elif task.jit_placement == "upfront":
-                meta_parts.append("upfront")
-            if task.ingredient_ids:
-                meta_parts.append(f"ingredients: {', '.join(task.ingredient_ids)}")
-            meta_tag = f"({'; '.join(meta_parts)}) " if meta_parts else ""
-            lines.append(f"{idx}. {id_tag}{meta_tag}{task.text}")
+            lines.append(f"{idx}. {id_tag}{_format_prep_task_meta(task, bowl_letters)}{task.text}")
 
     if data.steps or not data.cookbook_steps:
         lines.append("\n## Steps")
@@ -161,69 +169,74 @@ def _resolve_target_label(
     return f"on {target_type} {target_id}"
 
 
-def build_recipe_system_prompt(
+def _render_version_diff_lines(
     recipe: Recipe,
-    versions: list[RecipeVersion],
-    notes: list[Note],
-    active_version: RecipeVersion,
-    *,
-    max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS,
-) -> tuple[str, ChatContextSummary]:
-    """Assemble a bounded, high-signal system prompt with active recipe, diffs, and version-pinned notes."""
-    sorted_versions = sorted(versions, key=lambda v: v.version_number)
-    version_by_id = {v.id: v for v in sorted_versions}
-    notes_by_version: dict[str, list[Note]] = {}
-    for note in sorted(notes, key=lambda n: n.created_at):
-        notes_by_version.setdefault(note.version_id, []).append(note)
-
-    active_data = RecipeData.model_validate(active_version.data_json)
-    recipe_md = format_recipe_markdown(active_data, active_version.version_number, active_version.label)
-
-    # (version_number, has_diff, notes_count, rendered_text)
-    version_blocks: list[tuple[int, int, int, str]] = []
-    for ver in sorted_versions:
-        ver_header = f"### v{ver.version_number}{f' ({ver.label})' if ver.label else ''}{' [ACTIVE]' if ver.id == active_version.id else ''}"
-        lines = [ver_header]
-        has_diff = 0
-        if ver.parent_version_id is None and not ver.diff_from_parent_json:
-            source_hint = f"{recipe.source_type}{f' ({recipe.source_url})' if recipe.source_url else ''}"
-            lines.append(f"Origin: Initial version from {source_hint}.")
-            if ver.change_summary:
-                lines.append(f"Summary: {ver.change_summary}")
-        elif ver.diff_from_parent_json:
-            parent = version_by_id.get(ver.parent_version_id or "")
-            from_lbl = f"v{parent.version_number}" if parent else "previous"
-            try:
-                diff_obj = RecipeDiff.model_validate(ver.diff_from_parent_json)
-                has_diff = 1
-                lines.append(
-                    format_diff_for_llm(
-                        diff_obj, from_label=from_lbl, to_label=f"v{ver.version_number}", change_summary=ver.change_summary
-                    )
-                )
-            except ValidationError:
-                if ver.change_summary:
-                    lines.append(f"Summary ({from_lbl} -> v{ver.version_number}): {ver.change_summary}")
-        elif ver.change_summary:
+    ver: RecipeVersion,
+    version_by_id: dict[str, RecipeVersion],
+) -> tuple[int, list[str]]:
+    if ver.parent_version_id is None and not ver.diff_from_parent_json:
+        source_hint = f"{recipe.source_type}{f' ({recipe.source_url})' if recipe.source_url else ''}"
+        lines = [f"Origin: Initial version from {source_hint}."]
+        if ver.change_summary:
             lines.append(f"Summary: {ver.change_summary}")
+        return 0, lines
+    if ver.diff_from_parent_json:
+        parent = version_by_id.get(ver.parent_version_id or "")
+        from_lbl = f"v{parent.version_number}" if parent else "previous"
+        try:
+            diff_obj = RecipeDiff.model_validate(ver.diff_from_parent_json)
+            return 1, [
+                format_diff_for_llm(
+                    diff_obj, from_label=from_lbl, to_label=f"v{ver.version_number}", change_summary=ver.change_summary
+                )
+            ]
+        except ValidationError:
+            return 0, ([f"Summary ({from_lbl} -> v{ver.version_number}): {ver.change_summary}"] if ver.change_summary else [])
+    return 0, ([f"Summary: {ver.change_summary}"] if ver.change_summary else [])
 
-        ver_notes = notes_by_version.get(ver.id, [])
-        if ver_notes:
-            has_targets = any(n.target_type != "recipe" and n.target_id for n in ver_notes)
-            ing_names, step_nums = _build_target_lookup(ver) if has_targets else ({}, {})
-            for note in ver_notes:
-                bits = [
-                    f"v{ver.version_number} note",
-                    *([] if not note.cooked_at else [f"cooked {note.cooked_at}"]),
-                    *([] if note.rating is None else [f"rated {note.rating}/5"]),
-                ]
-                if lbl := _resolve_target_label(note.target_type, note.target_id, ing_names, step_nums):
-                    bits.append(lbl)
-                lines.append(f'  * [{", ".join(bits)}]: "{note.content}"')
 
-        version_blocks.append((ver.version_number, has_diff, len(ver_notes), "\n".join(lines)))
+def _render_version_notes(ver: RecipeVersion, ver_notes: list[Note]) -> list[str]:
+    if not ver_notes:
+        return []
+    has_targets = any(n.target_type != "recipe" and n.target_id for n in ver_notes)
+    ing_names, step_nums = _build_target_lookup(ver) if has_targets else ({}, {})
+    lines: list[str] = []
+    for note in ver_notes:
+        bits = [
+            f"v{ver.version_number} note",
+            *([] if not note.cooked_at else [f"cooked {note.cooked_at}"]),
+            *([] if note.rating is None else [f"rated {note.rating}/5"]),
+        ]
+        if lbl := _resolve_target_label(note.target_type, note.target_id, ing_names, step_nums):
+            bits.append(lbl)
+        lines.append(f'  * [{", ".join(bits)}]: "{note.content}"')
+    return lines
 
-    # Prioritize active version, then its parent ancestry chain, then remaining newest versions within budget.
+
+def _render_version_block(
+    recipe: Recipe,
+    ver: RecipeVersion,
+    active_version_id: str,
+    version_by_id: dict[str, RecipeVersion],
+    notes_by_version: dict[str, list[Note]],
+) -> tuple[int, int, int, str]:
+    ver_header = (
+        f"### v{ver.version_number}"
+        f"{f' ({ver.label})' if ver.label else ''}"
+        f"{' [ACTIVE]' if ver.id == active_version_id else ''}"
+    )
+    has_diff, diff_lines = _render_version_diff_lines(recipe, ver, version_by_id)
+    ver_notes = notes_by_version.get(ver.id, [])
+    lines = [ver_header, *diff_lines, *_render_version_notes(ver, ver_notes)]
+    return (ver.version_number, has_diff, len(ver_notes), "\n".join(lines))
+
+
+def _select_version_indices(
+    sorted_versions: list[RecipeVersion],
+    version_blocks: list[tuple[int, int, int, str]],
+    active_version: RecipeVersion,
+    max_history_chars: int,
+) -> list[int]:
     idx_by_ver_id = {ver.id: idx for idx, ver in enumerate(sorted_versions)}
     selected_set: set[int] = set()
     used_chars = 0
@@ -257,7 +270,33 @@ def build_recipe_system_prompt(
         if idx not in selected_set and idx not in ancestor_indices and not try_select(idx):
             break
 
-    selected_indices = sorted(selected_set)
+    return sorted(selected_set)
+
+
+def build_recipe_system_prompt(
+    recipe: Recipe,
+    versions: list[RecipeVersion],
+    notes: list[Note],
+    active_version: RecipeVersion,
+    *,
+    max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS,
+) -> tuple[str, ChatContextSummary]:
+    """Assemble a bounded, high-signal system prompt with active recipe, diffs, and version-pinned notes."""
+    sorted_versions = sorted(versions, key=lambda v: v.version_number)
+    version_by_id = {v.id: v for v in sorted_versions}
+    notes_by_version: dict[str, list[Note]] = {}
+    for note in sorted(notes, key=lambda n: n.created_at):
+        notes_by_version.setdefault(note.version_id, []).append(note)
+
+    active_data = RecipeData.model_validate(active_version.data_json)
+    recipe_md = format_recipe_markdown(active_data, active_version.version_number, active_version.label)
+    version_blocks = [
+        _render_version_block(recipe, ver, active_version.id, version_by_id, notes_by_version)
+        for ver in sorted_versions
+    ]
+
+    selected_indices = _select_version_indices(sorted_versions, version_blocks, active_version, max_history_chars)
+    selected_set = set(selected_indices)
     omitted = [f"v{version_blocks[i][0]}" for i in range(len(version_blocks)) if i not in selected_set]
     rendered_blocks = [
         *([f"(Omitted {', '.join(omitted)} to fit context budget.)"] if omitted else []),

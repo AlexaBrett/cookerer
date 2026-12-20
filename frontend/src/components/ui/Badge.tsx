@@ -5,9 +5,9 @@ export type BadgeTone = 'neutral' | 'terracotta' | 'sage' | 'amber' | 'rose' | '
 export type BadgeSize = 'sm' | 'md';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral: 'border-[#E5DDD2] bg-[#FAF7F2] text-[#6B6056]',
-  terracotta: 'border-[#C8553D]/30 bg-[#FDF1EE] text-[#C8553D]',
-  sage: 'border-[#3D6B56]/25 bg-[#EFF5F2] text-[#2E5443]',
+  neutral: 'border-border-warm bg-cream text-ink-muted',
+  terracotta: 'border-terracotta/30 bg-terracotta-soft text-terracotta',
+  sage: 'border-sage/25 bg-sage-soft text-sage-dark',
   amber: 'border-amber-300 bg-amber-50 text-amber-900',
   rose: 'border-rose-200 bg-rose-50 text-rose-800',
   emerald: 'border-emerald-300 bg-emerald-50 text-emerald-800',

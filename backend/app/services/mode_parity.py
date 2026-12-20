@@ -95,6 +95,19 @@ def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> lis
     return out
 
 
+def _merge_prep_metadata(cand: PrepTaskItem, matched: PrepTaskItem, used_ids: set[str]) -> PrepTaskItem:
+    patch: dict[str, object] = {}
+    if not cand.id.strip() and matched.id and matched.id not in used_ids:
+        patch["id"] = matched.id
+    if not cand.ingredient_ids and matched.ingredient_ids:
+        patch["ingredient_ids"] = list(matched.ingredient_ids)
+    if not cand.bowl_color and cand.bowl and matched.bowl_color:
+        patch["bowl_color"] = matched.bowl_color
+    if cand.estimated_minutes is None and matched.estimated_minutes is not None:
+        patch["estimated_minutes"] = matched.estimated_minutes
+    return cand.model_copy(update=patch) if patch else cand
+
+
 def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
     """Restore stable prep_* IDs and metadata if an audit rewrite omits them."""
     if not existing:
@@ -111,17 +124,7 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
             (cand.text.strip().lower(), cand.bowl.strip().lower())
         )
         if matched is not None:
-            patch: dict[str, object] = {}
-            if not cand.id.strip() and matched.id and matched.id not in used_ids:
-                patch["id"] = matched.id
-            if not cand.ingredient_ids and matched.ingredient_ids:
-                patch["ingredient_ids"] = list(matched.ingredient_ids)
-            if not cand.bowl_color and cand.bowl and matched.bowl_color:
-                patch["bowl_color"] = matched.bowl_color
-            if cand.estimated_minutes is None and matched.estimated_minutes is not None:
-                patch["estimated_minutes"] = matched.estimated_minutes
-            if patch:
-                cand = cand.model_copy(update=patch)
+            cand = _merge_prep_metadata(cand, matched, used_ids)
         if cand.id:
             used_ids.add(cand.id)
         out.append(cand)
