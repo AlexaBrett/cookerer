@@ -121,6 +121,8 @@ python3 scripts/check_complexity.py --max-cc 15
 
 ---
 
-## License
+## Support & License
+
+If Cookerer has been useful in your kitchen, you can [buy me a coffee](https://buymeacoffee.com/alexab).
 
 Released under the [MIT License](LICENSE).
