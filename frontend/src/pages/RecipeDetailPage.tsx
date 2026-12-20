@@ -93,7 +93,7 @@ function RecipeDetailLeftColumn({
   detail, activeVer, parentVer, miseEnPlaceEnabled, useCookbookProse, showInlineDiff, showRawSource,
   safeSourceUrl, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups,
   thumbAction, generatingPrep, syncingModes,
-  onSetActionError, onRunThumbAction, onAbortThumbnail, onGeneratePrep, onSyncStaleMode, onOpenCookMode, onToggleRawSource,
+  onSetActionError, onRunThumbAction, onAbortThumbnail, onGeneratePrep, onSyncStaleMode, onOpenCookMode, onDraftScaled, onToggleRawSource,
 }: {
   detail: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>;
   activeVer: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>['active_version'];
@@ -116,6 +116,7 @@ function RecipeDetailLeftColumn({
   onGeneratePrep: () => void;
   onSyncStaleMode: (source: 'cookbook' | 'mise_en_place') => void;
   onOpenCookMode: () => void;
+  onDraftScaled: (instruction: string) => void;
   onToggleRawSource: () => void;
 }) {
   const data = activeVer.data;
@@ -151,10 +152,13 @@ function RecipeDetailLeftColumn({
       )}
 
       <RecipeIngredientsCard
+        ingredients={data.ingredients}
+        servings={data.servings}
         totalCount={data.ingredients.length}
         groupedIngredients={groupedIngredients}
         ingredientBowls={prepBowlData.ingredientBowls}
         miseEnPlaceEnabled={miseEnPlaceEnabled}
+        onDraftScaled={onDraftScaled}
       />
 
       {miseEnPlaceEnabled && (
@@ -495,6 +499,7 @@ export function RecipeDetailPage() {
             onGeneratePrep={() => void actions.handleGenerateAndSaveMiseEnPlace()}
             onSyncStaleMode={(src) => void actions.handleSyncStaleMode(src)}
             onOpenCookMode={() => openCookMode()}
+            onDraftScaled={(instruction) => openUpdatePage('chat', instruction)}
             onToggleRawSource={() => setShowRawSource((v) => !v)}
           />
 
