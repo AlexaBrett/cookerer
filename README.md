@@ -1,6 +1,17 @@
-# Cookerer
+<p align="center">
+  <img src="frontend/public/icon-512.png" alt="Cookerer" width="88" />
+</p>
 
-A self-hosted recipe manager and kitchen notebook with versioned recipes, word-level diffs, lettered prep bowls, Cookbook prose mode, Cook Mode timers, deterministic Scale & Convert, and social Reels/blog import — packaged as a **single Unraid-friendly Docker container** (Vite + React + TypeScript frontend + Python FastAPI backend + SQLite).
+<h1 align="center">Cookerer</h1>
+
+<p align="center">
+  <strong>Self-hosted recipe manager &amp; kitchen notebook</strong><br />
+  Packaged as a single Unraid-friendly Docker container (Vite + React + TypeScript + FastAPI + SQLite)
+</p>
+
+---
+
+Cookerer helps you collect recipes, cook from them cleanly, and track how they evolve over time — with versioned recipes, word-level diffs, lettered prep bowls, Cookbook prose mode, Cook Mode timers, deterministic Scale & Convert, and social Reels/blog import.
 
 Works with local LLMs (**Ollama**, **LM Studio**, **vLLM**, **llama.cpp**) and cloud APIs (**Google Gemini**, **Anthropic Claude**, **ChatGPT / OpenAI**, **OpenRouter**, **Groq**, **DeepSeek**, **Mistral**, **xAI**), all switchable live in **Settings** without restarting.
 
