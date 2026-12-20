@@ -37,6 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/coo
 
 Then open Unraid WebGUI → **Docker** → **Add Container** → select **`cookerer`** from the *Template* dropdown.
 
+> **Migrating an existing container to the template:** Check what host path `/data` was mapped to (usually `/mnt/user/appdata/cookerer`), optionally back it up (`cp -a /mnt/user/appdata/cookerer /mnt/user/appdata/cookerer-backup`), **Stop → Remove** the old container (your appdata folder is untouched), then add the `cookerer` template pointing **App Data (`/data`)** at the same path. All recipes, versions, notes, photos, and settings saved in Settings carry over automatically.
+
 ### Option B: Docker Compose (Unraid Compose Manager / Any Docker Host)
 
 Use [`docker-compose.yml`](docker-compose.yml) (change `./data` to `/mnt/user/appdata/cookerer` on Unraid):
@@ -77,10 +79,30 @@ All AI providers, API keys, models, and Whisper settings are configured inside *
 * **Unraid Docker UI / Template:** Click **Check for Updates** → **apply update**, or use the **CA Auto Update Applications** plugin.
 * **Docker Compose:** Run `docker compose pull && docker compose up -d` (or click **Update Stack** in Compose Manager).
 
+### Installing as a Phone / iPad App (PWA) & Tailscale HTTPS
+
+Cookerer ships as a full Progressive Web App (standalone home-screen app, icons, service worker, and Android Share Target).
+
+> **Why browsers say "This app cannot be installed" on a local IP:** Chrome on Android (and Screen Wake Lock / Android Share Sheet) require **HTTPS with a trusted certificate** — plain `http://192.168.x.x:8000` is blocked from PWA installation.
+
+#### Recommended: Enable Tailscale HTTPS directly in Unraid 7+
+1. **One-time setup:** Install the official **Tailscale** plugin from Community Apps (**Settings → Tailscale**), and enable **MagicDNS** and **HTTPS Certificates** in the [Tailscale Admin Console → DNS](https://login.tailscale.com/admin/dns).
+2. **Edit the `cookerer` container** in Unraid → **Docker** (toggle **Advanced View** top-right if needed):
+   * **Use Tailscale:** `On`
+   * **Tailscale Hostname:** `cookerer` (creates `https://cookerer.<your-tailnet>.ts.net`)
+   * **Tailscale Serve:** `Serve` / `HTTPS` (proxies port `443` to Cookerer's internal port `8000` with an automatic Let's Encrypt certificate)
+3. Click **Apply**, open **cookerer → Logs**, and visit the Tailscale login URL printed there to approve the device.
+
+*(Alternatively, put Cookerer behind Nginx Proxy Manager, Caddy, SWAG, or a Cloudflare Tunnel with a valid HTTPS certificate.)*
+
+#### Install on Mobile / Tablet
+* **iPhone / iPad (Safari):** Open your Cookerer URL → tap **Share** → **Add to Home Screen**. Works standalone over HTTPS (with Cook Mode **Screen Wake Lock**) or plain LAN HTTP (without Wake Lock).
+* **Android (Chrome):** Open your HTTPS URL → **⋮** → **Install app**. Once installed over HTTPS, Cookerer appears directly in Instagram's and TikTok's native Share menu. *(Over plain HTTP, use **⋮ → Add to Home screen → Create shortcut** for a basic bookmark icon.)*
+
 ### Sharing Reels from Your Phone
 
 * **iOS (Apple Shortcuts):** Open **Settings → Share Reels from Your Phone** in Cookerer to copy your host's deep-link template (`https://<your-cookerer>/import?text=`), then create a Shortcut enabled for the Share Sheet (*URL Encode Shortcut Input → Open URLs*).
-* **Android (PWA Share Target):** Open Cookerer over HTTPS (e.g. Tailscale Serve or reverse proxy) in Chrome and tap **Install App / Add to Home Screen**.
+* **Android (PWA Share Target):** Install Cookerer over HTTPS in Chrome (above) to share Reels/TikToks straight from the system Share sheet.
 
 ---
 

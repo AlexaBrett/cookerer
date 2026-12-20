@@ -23,6 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/coo
 
 1. In Unraid WebGUI → **Docker** → **Add Container** → select **`cookerer`** from the *Template* dropdown.
 2. Confirm the icon loads, the `/data` path and port `8000` appear cleanly (`PUID`/`PGID` under *Show more settings*), and clicking the container icon → **WebUI** opens Cookerer where you can configure your AI provider live in **Settings**.
+3. *(Optional — Unraid 7+ Tailscale HTTPS & Mobile PWA)* Toggle **Use Tailscale → On**, set **Tailscale Hostname** to `cookerer`, enable **Tailscale Serve**, click **Apply**, and approve the auth URL in the container logs. This gives Cookerer a trusted `https://cookerer.<your-tailnet>.ts.net` URL for Android/iOS PWA install, Share Sheet Reel imports, and Cook Mode Screen Wake Lock.
 
 ## 3. Submit to Unraid Community Applications
 
