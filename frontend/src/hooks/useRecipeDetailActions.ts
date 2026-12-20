@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import type { PhotoAction } from '../components/RecipePhotoCard';
 import type { useStreamingChat } from './useStreamingChat';
-import type { ChatHistoryOut, RecipeDetailOut, VersionSummaryOut } from '../types/recipe';
+import type { ChatHistoryOut, CookModeContext, RecipeDetailOut, VersionSummaryOut } from '../types/recipe';
 import {
   buildPrepVersionPayload,
   buildSyncVersionPayload,
@@ -245,14 +245,20 @@ export function useRecipeDetailActions({
     }
   };
 
-  const handleSendChat = async (message: string) => {
+  const handleSendChat = async (message: string, cookContext?: CookModeContext) => {
     if (!id || !detail) return;
     const targetId = id;
     await chat.sendTurn(
       targetId,
       detail.active_version.id,
       message,
-      (handlers, sig) => api.streamChat(targetId, { message, version_id: detail.active_version.id }, handlers, sig),
+      (handlers, sig) =>
+        api.streamChat(
+          targetId,
+          { message, version_id: detail.active_version.id, ...(cookContext ? { cook_context: cookContext } : {}) },
+          handlers,
+          sig
+        ),
       (assistantMsg, userMsg, summary) => {
         const currentKey = queryKeys.chat(targetId, viewedVersionId);
         queryClient.setQueriesData<ChatHistoryOut>({ queryKey: queryKeys.chatAll(targetId) }, (prev) => {

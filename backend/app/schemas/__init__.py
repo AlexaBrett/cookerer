@@ -1,4 +1,5 @@
 from .api import (
+    ActiveTimerContext,
     AnthropicTestRequest,
     ChatContextSummary,
     ChatHistoryOut,
@@ -6,6 +7,7 @@ from .api import (
     ChatRequest,
     ChatTurn,
     CompareVersionsOut,
+    CookModeContext,
     DiffPreviewRequest,
     DiffPreviewResponse,
     DraftVersionRequest,
@@ -68,6 +70,7 @@ from .recipe import (
 )
 
 __all__ = [
+    "ActiveTimerContext",
     "AnthropicTestRequest",
     "ChatContextSummary",
     "ChatHistoryOut",
@@ -75,6 +78,7 @@ __all__ = [
     "ChatRequest",
     "ChatTurn",
     "CompareVersionsOut",
+    "CookModeContext",
     "DEFAULT_PREP_TASK_MINUTES",
     "DiffPreviewRequest",
     "DiffPreviewResponse",

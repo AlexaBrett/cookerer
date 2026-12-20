@@ -1,6 +1,6 @@
 import type {
   AnthropicModelInfo, ChatContextSummary, ChatHistoryOut, ChatMessageOut, ChatTurn, CompareVersionsOut,
-  DraftVersionResponse, GeminiModelInfo, HealthResponse, IngestParseResponse, LLMProvider,
+  CookModeContext, DraftVersionResponse, GeminiModelInfo, HealthResponse, IngestParseResponse, LLMProvider,
   NoteOut, OllamaModelInfo, OpenAIModelInfo, PrepTaskItem, RecipeData, RecipeDetailOut, RecipeDiff,
   RecipeListItemOut, SettingsOut, StepItem, VersionDetailOut,
 } from '../types/recipe';
@@ -199,7 +199,12 @@ export const api = {
   getChatHistory: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     get<ChatHistoryOut>(versionId ? `/recipes/${enc(recipeId)}/chat?version_id=${enc(versionId)}` : `/recipes/${enc(recipeId)}/chat`, signal),
   clearChatHistory: (recipeId: string) => del(`/recipes/${enc(recipeId)}/chat`),
-  streamChat: (recipeId: string, payload: { message: string; version_id?: string; draft_data?: RecipeData | null }, callbacks: StreamChatCallbacks, signal?: AbortSignal) =>
+  streamChat: (
+    recipeId: string,
+    payload: { message: string; version_id?: string; draft_data?: RecipeData | null; cook_context?: CookModeContext | null },
+    callbacks: StreamChatCallbacks,
+    signal?: AbortSignal
+  ) =>
     streamChatSse(`/api/recipes/${enc(recipeId)}/chat`, payload, callbacks, signal),
   streamUpdateChat: (
     recipeId: string,

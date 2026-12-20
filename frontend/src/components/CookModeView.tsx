@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Save, X } from 'lucide-react';
-import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
-import type { ChatContextSummary, ChatMessageOut, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
+import type {
+  ActiveTimerContext, ChatContextSummary, ChatMessageOut, CookModeContext,
+  IngredientItem, PrepTaskItem, RecipeData, StepItem,
+} from '../types/recipe';
 import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { errMsg, groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { ChatPanel } from './ChatPanel';
@@ -20,7 +23,7 @@ export interface CookModeChatProps {
   streamingText: string;
   isStreaming: boolean;
   error: string | null;
-  onSend: (message: string) => Promise<void>;
+  onSend: (message: string, cookContext?: CookModeContext) => Promise<void>;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
   draftSuggestionTitle?: string;
@@ -86,11 +89,94 @@ function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean):
   return null;
 }
 
+function getTimerStatus(state: TimerState, totalSec: number): ActiveTimerContext['status'] | null {
+  if (state.ringing) return 'ringing';
+  if (state.finished) return 'finished';
+  if (state.endsAt !== null) return 'running';
+  if (state.remainingSec > 0 && state.remainingSec < totalSec) return 'paused';
+  return null;
+}
+
+function collectActiveTimerContexts(activeSteps: StepItem[], timers: Record<string, TimerState>): ActiveTimerContext[] {
+  const out: ActiveTimerContext[] = [];
+  for (let i = 0; i < activeSteps.length; i += 1) {
+    const step = activeSteps[i];
+    if (!step.timer_minutes || step.timer_minutes <= 0) continue;
+    const state = timers[step.id];
+    const totalSec = Math.max(1, Math.min(86400, Math.round(step.timer_minutes * 60)));
+    const status = state ? getTimerStatus(state, totalSec) : null;
+    if (status) {
+      out.push({
+        label: `Step ${i + 1}`,
+        remaining_seconds: Math.max(0, Math.min(86400, Math.round(state.remainingSec))),
+        total_seconds: totalSec,
+        status,
+      });
+    }
+  }
+  return out.slice(0, 20);
+}
+
+function buildCookChatStatusNote(
+  stage: CookStage,
+  miseEnPlaceEnabled: boolean,
+  donePrep: number,
+  totalPrep: number,
+  currentStepNum: number | null,
+  totalSteps: number,
+  runningTimers: number
+): string {
+  const parts: string[] = [];
+  if (miseEnPlaceEnabled && stage === 'prep') {
+    parts.push(`Prepare ${donePrep}/${totalPrep}`);
+  } else if (currentStepNum !== null) {
+    parts.push(`Step ${currentStepNum}/${totalSteps}`);
+  } else if (totalSteps > 0) {
+    parts.push('All steps done');
+  }
+  if (runningTimers > 0) parts.push(`${runningTimers} ${runningTimers === 1 ? 'timer' : 'timers'} running`);
+  return parts.join(' · ') || 'Live Cook Mode';
+}
+
+function buildLiveCookContext(opts: {
+  stage: CookStage;
+  miseEnPlaceEnabled: boolean;
+  useCookbookProse: boolean;
+  donePrepCount: number;
+  totalPrepCount: number;
+  activeSteps: StepItem[];
+  checkedSteps: Record<string, boolean>;
+  timers: Record<string, TimerState>;
+}): { context: CookModeContext; doneStepsCount: number; currentStepNumber: number | null } {
+  const doneStepsCount = opts.activeSteps.filter((s) => opts.checkedSteps[s.id]).length;
+  const currentStepIdx = opts.activeSteps.findIndex((s) => !opts.checkedSteps[s.id]);
+  const currentStepNumber = currentStepIdx >= 0 ? currentStepIdx + 1 : null;
+  const rawStepText = currentStepIdx >= 0 ? opts.activeSteps[currentStepIdx].text.trim() : null;
+  const currentStepText = rawStepText && rawStepText.length > 500 ? `${rawStepText.slice(0, 499).trimEnd()}…` : rawStepText;
+  return {
+    doneStepsCount,
+    currentStepNumber,
+    context: {
+      stage: opts.miseEnPlaceEnabled ? opts.stage : 'cook',
+      mode: opts.miseEnPlaceEnabled ? 'prepare_first' : opts.useCookbookProse ? 'cookbook_prose' : 'prep_as_you_go',
+      done_prep_count: opts.donePrepCount,
+      total_prep_count: opts.totalPrepCount,
+      done_steps_count: doneStepsCount,
+      total_steps_count: opts.activeSteps.length,
+      current_step_number: currentStepNumber,
+      current_step_text: currentStepText,
+      active_timers: collectActiveTimerContexts(opts.activeSteps, opts.timers),
+    },
+  };
+}
+
 function CookChatDrawer({
-  chat, drawerRef, onClose, onDraftFromChat,
+  chat, drawerRef, contextStatusNote, onSend, onClose, onDraftFromChat,
 }: {
   chat: CookModeChatProps;
   drawerRef: React.RefObject<HTMLElement | null>;
+  contextStatusNote: string;
+  onSend: (message: string) => Promise<void>;
   onClose: () => void;
   onDraftFromChat?: (instruction?: string) => void;
 }) {
@@ -106,7 +192,7 @@ function CookChatDrawer({
           <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close Chef Chat" icon={<X className="h-4 w-4" />} />
         </div>
         <div className="flex min-h-0 flex-1 flex-col p-4">
-          <ChatPanel {...chat} onDraftFromChat={onDraftFromChat} fillHeight />
+          <ChatPanel {...chat} onSend={onSend} onDraftFromChat={onDraftFromChat} contextStatusNote={contextStatusNote} fillHeight />
         </div>
       </aside>
     </div>
@@ -242,7 +328,15 @@ export function CookModeView({
 
   const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
   const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
-  const doneStepsCount = activeSteps.filter((s) => checkedSteps[s.id]).length;
+  const { context: liveCookContext, doneStepsCount, currentStepNumber } = buildLiveCookContext({
+    stage, miseEnPlaceEnabled, useCookbookProse, donePrepCount: donePrepChecklist, totalPrepCount: totalPrepChecklist,
+    activeSteps, checkedSteps, timers,
+  });
+  const cookChatStatusNote = buildCookChatStatusNote(
+    stage, miseEnPlaceEnabled, donePrepChecklist, totalPrepChecklist,
+    currentStepNumber, activeSteps.length, runningTimerCount
+  );
+  const handleSendCookChat = (message: string) => (chat ? chat.onSend(message, liveCookContext) : Promise.resolve());
 
   const handleGeneratePrep = async () => {
     if (!onGenerateMiseEnPlace) return;
@@ -342,6 +436,8 @@ export function CookModeView({
           <CookChatDrawer
             chat={chat}
             drawerRef={chatDrawerRef}
+            contextStatusNote={cookChatStatusNote}
+            onSend={handleSendCookChat}
             onClose={() => setShowChatDrawer(false)}
             onDraftFromChat={chat.onDraftFromChat ? handleDraftFromCookChat : undefined}
           />

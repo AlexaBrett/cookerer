@@ -70,6 +70,46 @@ def build_chat_draft_action_instructions(*, in_update_mode: bool) -> str:
     )
 
 
+def _format_timer_mmss(total_seconds: int) -> str:
+    clamped = max(0, total_seconds)
+    return f"{clamped // 60:02d}:{clamped % 60:02d}"
+
+
+def format_cook_context_block(cook_context) -> str:
+    """Format live Cook Mode state (stage, progress, current step, active timers) for the LLM."""
+    if cook_context is None:
+        return ""
+    mode_labels = {
+        "prepare_first": "Prepare First (lettered prep bowls)",
+        "prep_as_you_go": "Prep as You Go",
+        "cookbook_prose": "Cookbook Prose",
+    }
+    stage_label = "Prepare stage" if cook_context.stage == "prep" else "Cooking steps stage"
+    lines = [
+        "\n\n## Live Kitchen State (Right Now)",
+        f"- Active view: {stage_label} · {mode_labels.get(cook_context.mode, cook_context.mode)}",
+    ]
+    if cook_context.total_prep_count > 0:
+        lines.append(f"- Prep checklist progress: {cook_context.done_prep_count}/{cook_context.total_prep_count} items checked")
+    if cook_context.total_steps_count > 0:
+        lines.append(f"- Cooking steps completed: {cook_context.done_steps_count}/{cook_context.total_steps_count}")
+    if cook_context.current_step_number is not None and cook_context.current_step_text:
+        clean_step = " ".join(cook_context.current_step_text.split())
+        lines.append(f"- Current step (Step {cook_context.current_step_number}): {clean_step}")
+    elif cook_context.total_steps_count > 0 and cook_context.done_steps_count >= cook_context.total_steps_count:
+        lines.append("- Current step: All cooking steps are checked off.")
+    if cook_context.active_timers:
+        timer_bits = []
+        for t in cook_context.active_timers:
+            clean_label = " ".join(t.label.split())
+            timer_bits.append(f"{clean_label} ({t.status}, {_format_timer_mmss(t.remaining_seconds)} left of {_format_timer_mmss(t.total_seconds)})")
+        lines.append(f"- Active timers: {'; '.join(timer_bits)}")
+    else:
+        lines.append("- Active timers: none running")
+    lines.append("Tailor your answer to where the user is right now in the kitchen.")
+    return "\n".join(lines)
+
+
 def _format_step_lines(steps: list[StepItem]) -> list[str]:
     out: list[str] = []
     for idx, step in enumerate(steps, start=1):
