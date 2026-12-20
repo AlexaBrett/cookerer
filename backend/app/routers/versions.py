@@ -32,6 +32,7 @@ from app.schemas import (
 from app.services import llm_client, mode_parity
 from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown, strip_chat_action_tags
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
+from app.services.kitchen_math import compute_verified_kitchen_math
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
@@ -338,10 +339,11 @@ async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
         "- Provide a concise 1-sentence `change_summary` describing what changed and why.\n\n"
         f"Instruction: {user_goal}{draft_snippet}{chat_snippet}\n"
     )
+    verified_math = compute_verified_kitchen_math(user_goal, clean_draft or base_data)
     try:
         envelope = await llm_client.chat_structured(
             config=llm_cfg,
-            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": draft_prompt}],
+            messages=[{"role": "system", "content": system_prompt + verified_math}, {"role": "user", "content": draft_prompt}],
             response_model=_DraftVersionEnvelope,
             temperature=0.2,
         )

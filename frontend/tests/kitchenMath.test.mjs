@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   convertKitchenValue,
   formatKitchenNumber,
+  formatUnitLabel,
   isCrossMassVolume,
   parseBaseServings,
   parseKitchenNumber,
@@ -42,6 +43,23 @@ test('convertKitchenValue handles weight, US/UK volume, temperature, and calibra
   const panko = convertKitchenValue(1, 'cup', 'g', 'breadcrumbs_panko');
   assert.equal(panko?.formatted, '60');
 
+  const freshBreadcrumbs = convertKitchenValue(1, 'cup', 'g', 'breadcrumbs_fresh');
+  assert.equal(freshBreadcrumbs?.formatted, '45');
+
+  const coarseSalt = convertKitchenValue(1, 'cup', 'g', 'salt_coarse');
+  assert.equal(coarseSalt?.formatted, '230');
+
+  const instantDryMilk = convertKitchenValue(1, 'cup', 'g', 'milk_powder_instant');
+  assert.equal(instantDryMilk?.formatted, '68');
+
+  const waterKg = convertKitchenValue(1, 'l', 'g', 'water');
+  assert.equal(waterKg?.formatted, '1000');
+
+  assert.equal(formatUnitLabel('l'), 'L');
+  const liter = convertKitchenValue(1000, 'ml', 'l');
+  assert.equal(liter?.formatted, '1');
+  assert.equal(liter?.unitLabel, 'L');
+
   const ukPint = convertKitchenValue(1, 'uk pt', 'ml');
   assert.equal(ukPint?.formatted, '568.3');
 
@@ -55,6 +73,10 @@ test('convertKitchenValue handles weight, US/UK volume, temperature, and calibra
   assert.equal(temp.formatted, '190.6');
   assert.equal(temp.unitLabel, '°C');
   assert.equal(temp.note, 'Oven ~190°C');
+
+  // Near-zero temperatures keep 1-decimal precision matching backend and never produce "-0°C"
+  assert.equal(convertKitchenValue(32.1, 'f', 'c')?.formatted, '0.1');
+  assert.equal(convertKitchenValue(31.95, 'f', 'c')?.formatted, '0');
 
   // Freezer temps do not get an "Oven ~..." note
   const freezer = convertKitchenValue(-18, 'c', 'f');

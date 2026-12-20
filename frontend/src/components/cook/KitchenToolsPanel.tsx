@@ -4,6 +4,7 @@ import type { IngredientItem } from '../../types/recipe';
 import {
   convertKitchenValue,
   formatKitchenNumber,
+  formatUnitLabel,
   INGREDIENT_DENSITIES,
   isCrossMassVolume,
   KITCHEN_UNIT_OPTIONS,
@@ -12,7 +13,7 @@ import {
   scaleAmountText,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
-import { Button, Card, INPUT_CLS } from '../ui';
+import { Button, Card, INPUT_CLS, SegmentedTabs } from '../ui';
 
 const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
 
@@ -31,22 +32,29 @@ function RecipeScalerTab({
   const baseServings = parseBaseServings(servings);
   const [factor, setFactor] = useState(1);
   const [servingsInput, setServingsInput] = useState(baseServings ? String(baseServings) : '');
+  const [servingsInvalid, setServingsInvalid] = useState(false);
 
   useEffect(() => {
     setFactor(1);
     setServingsInput(baseServings ? String(baseServings) : '');
+    setServingsInvalid(false);
   }, [baseServings]);
 
   const selectFactor = (next: number) => {
     setFactor(next);
+    setServingsInvalid(false);
     if (baseServings) setServingsInput(formatKitchenNumber(baseServings * next, false));
   };
 
   const handleServingsChange = (raw: string) => {
     setServingsInput(raw);
+    if (!baseServings) return;
     const parsed = parseKitchenNumber(raw);
-    if (baseServings && parsed && parsed > 0 && parsed <= baseServings * 20) {
+    if (parsed !== null && parsed > 0 && parsed <= baseServings * 20) {
       setFactor(parsed / baseServings);
+      setServingsInvalid(false);
+    } else {
+      setServingsInvalid(true);
     }
   };
 
@@ -75,17 +83,25 @@ function RecipeScalerTab({
           })}
         </div>
         {baseServings && (
-          <label className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-            <span>Servings:</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Target servings"
-              value={servingsInput}
-              onChange={(e) => handleServingsChange(e.target.value)}
-              className="w-16 rounded-lg border border-border-warm bg-cream px-2 py-1 text-center font-mono text-xs text-ink focus:border-terracotta focus:bg-white focus:outline-none"
-            />
-          </label>
+          <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+            <label className="inline-flex items-center gap-1.5">
+              <span>Servings:</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                aria-label="Target servings"
+                aria-invalid={servingsInvalid}
+                value={servingsInput}
+                onChange={(e) => handleServingsChange(e.target.value)}
+                className={`w-16 rounded-lg border px-2 py-1 text-center font-mono text-xs text-ink focus:bg-white focus:outline-none ${
+                  servingsInvalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-cream focus:border-terracotta'
+                }`}
+              />
+            </label>
+            {servingsInvalid && (
+              <span className="text-[11px] text-rose-700">1–{formatKitchenNumber(baseServings * 20, false)}</span>
+            )}
+          </div>
         )}
       </div>
 
@@ -151,7 +167,7 @@ function UnitConverterTab() {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[90px_1fr_auto_1fr]">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[90px_1fr_auto_1fr] sm:items-center">
         <input
           type="text"
           aria-label="Amount to convert"
@@ -171,6 +187,7 @@ function UnitConverterTab() {
         <Button
           variant="secondary"
           size="icon"
+          className="justify-self-center"
           aria-label="Swap units"
           onClick={() => { setFromUnit(toUnit); setToUnit(fromUnit); }}
           icon={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -195,7 +212,7 @@ function UnitConverterTab() {
             className={INPUT_CLS}
           >
             {INGREDIENT_DENSITIES.map((d) => (
-              <option key={d.id} value={d.id}>{d.label} ({d.gramsPerCup} g/cup)</option>
+              <option key={d.id} value={d.id}>{d.label} ({formatKitchenNumber(d.gramsPerCup, false)} g/US cup)</option>
             ))}
           </select>
         </label>
@@ -205,7 +222,7 @@ function UnitConverterTab() {
         {result ? (
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="font-mono text-base font-semibold text-ink">
-              {amountInput.trim()} {fromUnit === 'c' ? '°C' : fromUnit === 'f' ? '°F' : fromUnit} ={' '}
+              {amountInput.trim()} {formatUnitLabel(fromUnit)} ={' '}
               <span className="text-sage-deep">{result.formatted} {result.unitLabel}</span>
             </span>
             {result.note && <span className="text-xs text-sage-dark">{result.note}</span>}
@@ -226,32 +243,27 @@ export function KitchenToolsPanel({ ingredients, servings, onDraftScaled, onClos
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Scale className="h-4 w-4 text-sage" aria-hidden="true" />
-          <div className="flex rounded-lg border border-border-warm bg-cream p-0.5 text-xs font-semibold">
-            {([
+          <SegmentedTabs
+            size="sm"
+            value={tab}
+            onChange={setTab}
+            items={[
               { id: 'scale', label: 'Scale Recipe' },
               { id: 'convert', label: 'Unit Converter' },
-            ] as const).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                aria-pressed={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={`rounded-md px-2.5 py-1 transition ${tab === t.id ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'}`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+            ]}
+          />
         </div>
         {onClose && (
           <Button variant="ghost" size="iconXs" aria-label="Close kitchen math tools" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
         )}
       </div>
-      {tab === 'scale' ? (
+      {/* Keep both tabs mounted so switching between Scale & Convert preserves user input */}
+      <div className={tab === 'scale' ? '' : 'hidden'}>
         <RecipeScalerTab ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} />
-      ) : (
+      </div>
+      <div className={tab === 'convert' ? '' : 'hidden'}>
         <UnitConverterTab />
-      )}
+      </div>
     </Card>
   );
 }

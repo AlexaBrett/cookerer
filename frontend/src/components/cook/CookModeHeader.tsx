@@ -117,6 +117,7 @@ export function CookModeHeader({
       <div className="flex items-center gap-2">
         <Button
           variant={showKitchenTools ? 'softSage' : 'secondary'} size="sm" className="h-9"
+          title="Scale & Convert"
           aria-expanded={showKitchenTools} aria-label={showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert'}
           onClick={onToggleKitchenTools}
           icon={<Scale className="h-4 w-4" aria-hidden="true" />}

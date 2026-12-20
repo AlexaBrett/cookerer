@@ -39,7 +39,7 @@ export const METRIC_CUP_ML = 250.0;
 
 // Aligned 1:1 with backend/app/services/kitchen_math.py (USDA FoodData Central & King Arthur Baking).
 export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
-  { id: 'water', label: 'Water', gramsPerCup: 237 },
+  { id: 'water', label: 'Water', gramsPerCup: US_CUP_ML },
   { id: 'milk', label: 'Milk', gramsPerCup: 244 },
   { id: 'stock', label: 'Stock / Broth', gramsPerCup: 240 },
   { id: 'flour_ap', label: 'All-purpose / Plain flour', gramsPerCup: 120 },
@@ -62,7 +62,8 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'cream_cheese', label: 'Cream cheese', gramsPerCup: 232 },
   { id: 'yoghurt', label: 'Yoghurt', gramsPerCup: 245 },
   { id: 'condensed_milk', label: 'Sweetened condensed milk', gramsPerCup: 306 },
-  { id: 'milk_powder', label: 'Dry milk powder', gramsPerCup: 128 },
+  { id: 'milk_powder_whole', label: 'Whole dry milk powder', gramsPerCup: 128 },
+  { id: 'milk_powder_instant', label: 'Instant nonfat dry milk', gramsPerCup: 68 },
   { id: 'honey', label: 'Honey', gramsPerCup: 340 },
   { id: 'maple_syrup', label: 'Maple syrup', gramsPerCup: 315 },
   { id: 'golden_syrup', label: 'Golden syrup', gramsPerCup: 336 },
@@ -71,11 +72,13 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'oats', label: 'Rolled oats', gramsPerCup: 90 },
   { id: 'breadcrumbs_dry', label: 'Dry breadcrumbs', gramsPerCup: 108 },
   { id: 'breadcrumbs_panko', label: 'Panko breadcrumbs', gramsPerCup: 60 },
+  { id: 'breadcrumbs_fresh', label: 'Fresh soft breadcrumbs', gramsPerCup: 45 },
   { id: 'cocoa', label: 'Cocoa powder', gramsPerCup: 85 },
   { id: 'cornflour', label: 'Cornstarch / Cornflour', gramsPerCup: 128 },
-  { id: 'salt_fine', label: 'Fine table salt', gramsPerCup: 288 },
+  { id: 'salt_fine', label: 'Fine table / sea salt', gramsPerCup: 288 },
   { id: 'salt_kosher_dc', label: 'Kosher salt (Diamond Crystal)', gramsPerCup: 128 },
   { id: 'salt_kosher_morton', label: 'Kosher salt (Morton)', gramsPerCup: 240 },
+  { id: 'salt_coarse', label: 'Coarse sea salt', gramsPerCup: 230 },
   { id: 'salt_flaky', label: 'Flaky sea salt (Maldon)', gramsPerCup: 120 },
   { id: 'baking_powder', label: 'Baking powder', gramsPerCup: 192 },
   { id: 'baking_soda', label: 'Baking soda', gramsPerCup: 220 },
@@ -102,13 +105,20 @@ const VOLUME_TO_ML: Partial<Record<KitchenUnit, number>> = {
 };
 
 const UNIT_DISPLAY_LABELS: Partial<Record<KitchenUnit, string>> = {
+  l: 'L',
   'fl oz': 'US fl oz',
   cup: 'US cup',
   'metric cup': 'metric cup',
   pt: 'US pt',
   'uk pt': 'UK pt',
   qt: 'US qt',
+  c: '°C',
+  f: '°F',
 };
+
+export function formatUnitLabel(unit: KitchenUnit): string {
+  return UNIT_DISPLAY_LABELS[unit] ?? unit;
+}
 
 const UNICODE_FRACS: Record<string, number> = {
   '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3,
@@ -147,6 +157,11 @@ export function parseKitchenNumber(raw: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
+function formatFixedDecimal(val: number, decimals: number): string {
+  const text = val.toFixed(decimals).replace(/\.?0+$/, '');
+  return text === '' || text === '-0' ? '0' : text;
+}
+
 export function formatKitchenNumber(val: number, allowFractions = true): string {
   if (!Number.isFinite(val)) return '';
   if (val === 0) return '0';
@@ -163,10 +178,12 @@ export function formatKitchenNumber(val: number, allowFractions = true): string 
     }
     if (bestErr < 0.02) return whole > 0 ? `${whole} ${bestSym}` : bestSym;
   }
-  if (Math.abs(val) < 0.1) return String(Number(val.toPrecision(3)));
-  const decimals = Math.abs(val) >= 10 ? 1 : 2;
-  const formatted = Number(val.toFixed(decimals));
-  return Object.is(formatted, -0) ? '0' : String(formatted);
+  if (Math.abs(val) < 0.1) {
+    const exp = Math.floor(Math.log10(Math.abs(val)));
+    const decimals = Math.max(2, Math.min(8, 2 - exp));
+    return formatFixedDecimal(val, decimals);
+  }
+  return formatFixedDecimal(val, Math.abs(val) >= 10 ? 1 : 2);
 }
 
 export function isCrossMassVolume(from: KitchenUnit, to: KitchenUnit): boolean {
@@ -191,11 +208,11 @@ function isValidTempRange(amount: number, unit: 'c' | 'f'): boolean {
 function convertTempValue(amount: number, from: KitchenUnit, to: KitchenUnit): ConvertedOutput | null {
   if (!isTempUnit(from) || !isTempUnit(to) || !isValidTempRange(amount, from)) return null;
   const val = from === to ? amount : from === 'c' ? (amount * 9) / 5 + 32 : ((amount - 32) * 5) / 9;
-  const unitLabel = to === 'c' ? '°C' : '°F';
-  const isOven = to === 'c' ? val >= 100 && val <= 300 : val >= 212 && val <= 575;
+  const unitLabel = formatUnitLabel(to);
+  const isOven = to === 'c' ? val >= 100 && val <= 300 : val >= 212 && val <= 572;
   return {
     value: val,
-    formatted: formatKitchenNumber(val, false),
+    formatted: formatFixedDecimal(val, 1),
     unitLabel,
     note: from !== to && isOven ? `Oven ~${Math.round(val / 5) * 5}${unitLabel}` : undefined,
   };
@@ -214,11 +231,12 @@ function convertDensityValue(
   const val = from in VOLUME_TO_ML
     ? (amount * VOLUME_TO_ML[from]! * gPerMl) / MASS_TO_GRAMS[to]!
     : (amount * MASS_TO_GRAMS[from]!) / (gPerMl * VOLUME_TO_ML[to]!);
+  const cupGramsLabel = formatFixedDecimal(density.gramsPerCup, 1);
   return {
     value: val,
     formatted: formatKitchenNumber(val, useFractions),
-    unitLabel: UNIT_DISPLAY_LABELS[to] ?? to,
-    note: `${density.label} (${density.gramsPerCup} g/US cup)`,
+    unitLabel: formatUnitLabel(to),
+    note: `${density.label} (${cupGramsLabel} g/US cup)`,
   };
 }
 
@@ -234,7 +252,7 @@ export function convertKitchenValue(
   if (isTempUnit(from) || isTempUnit(to)) return convertTempValue(amount, from, to);
   if (amount < 0 || amount > 1e7) return null;
   const useFractions = FRACTION_UNITS.has(to);
-  const unitLabel = UNIT_DISPLAY_LABELS[to] ?? to;
+  const unitLabel = formatUnitLabel(to);
   if (from in MASS_TO_GRAMS && to in MASS_TO_GRAMS) {
     const val = (amount * MASS_TO_GRAMS[from]!) / MASS_TO_GRAMS[to]!;
     return { value: val, formatted: formatKitchenNumber(val, useFractions), unitLabel };

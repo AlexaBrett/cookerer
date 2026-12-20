@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
-from app.schemas import IngredientItem, RecipeData
+import app.db as db_module
+from app.main import create_app
+from app.schemas import IngredientItem, RecipeData, StepItem
+from app.services import llm_client, mode_parity
 from app.services.kitchen_math import (
     compute_verified_kitchen_math,
     convert_measurement,
@@ -10,6 +15,35 @@ from app.services.kitchen_math import (
     parse_kitchen_number,
     scale_amount_text,
 )
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_kitchen_math.db"
+    test_engine = db_module.make_engine(str(db_file))
+    TestSessionLocal = sessionmaker(
+        bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+    db_module.init_db(test_engine)
+
+    monkeypatch.setattr(db_module, "engine", test_engine)
+    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
+
+    app = create_app()
+
+    def override_get_db():
+        db = TestSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[db_module.get_db] = override_get_db
+    try:
+        with TestClient(app) as tc:
+            yield tc
+    finally:
+        test_engine.dispose()
 
 
 def _sample_recipe() -> RecipeData:
@@ -56,22 +90,38 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(8, "oz", "g").value == pytest.approx(226.796, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(2, "tbsp", "ml").value == pytest.approx(29.5735, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "uk pint", "ml").value == pytest.approx(568.261, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "uk pt", "ml").value == pytest.approx(568.261, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "us pt", "ml").value == pytest.approx(473.176, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "us qt", "ml").value == pytest.approx(946.353, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(2, "us fl oz", "ml").value == pytest.approx(59.147, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "metric cup", "ml").value == pytest.approx(250.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1000, "ml", "l").value == pytest.approx(1.0, rel=1e-6)  # type: ignore[union-attr]
     assert convert_measurement(375, "°F", "°C").value == pytest.approx(190.556, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(2, "fl.oz", "ml").value == pytest.approx(59.147, rel=1e-3)  # type: ignore[union-attr]
 
+    # Water is exact 1 g/ml (1 L = 1000 g, 500 ml = 500 g)
+    assert convert_measurement(1, "L", "g", "water").value == pytest.approx(1000.0, rel=1e-6)  # type: ignore[union-attr]
+    assert convert_measurement(500, "ml", "g", "water").value == pytest.approx(500.0, rel=1e-6)  # type: ignore[union-attr]
+
     # Calibrated & clarified pantry densities
     assert convert_measurement(2, "cups", "g", "all-purpose flour").value == pytest.approx(240.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "self-rising flour").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "whole wheat flour").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "sour cream").value == pytest.approx(230.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "kosher salt").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "Morton kosher salt").value == pytest.approx(240.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "flaky sea salt").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "Maldon sea salt").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "coarse sea salt").value == pytest.approx(230.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "fine sea salt").value == pytest.approx(288.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "panko breadcrumbs").value == pytest.approx(60.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "fresh breadcrumbs").value == pytest.approx(45.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "whipped cream").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "ice cream").value == pytest.approx(132.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "condensed milk").value == pytest.approx(306.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "powdered milk").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "instant dry milk").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "nonfat dry milk").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "cooked rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "rice flour").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "butter, melted").value == pytest.approx(227.0, rel=1e-3)  # type: ignore[union-attr]
@@ -114,6 +164,8 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "500 ml of water in L-shaped pan",
         "Convert 2c cashews to g",
         "Can you convert 2c butter?",
+        "Is this recipe enough for 6 people?",
+        "I cooked for 6 people last time",
         "Convert " + "9" * 400 + "°C",
         "Convert " + "9" * 310 + "/1 cup to ml",
         "Convert " + "9" * 4305 + "/2 cup to ml",
@@ -124,6 +176,9 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     six_serv = compute_verified_kitchen_math("scale to 6 servings", recipe)
     assert "6 servings (1.5× from 4)" in six_serv
     assert "2 1/4 cup all-purpose flour" in six_serv
+
+    prefixed_scale = compute_verified_kitchen_math("This recipe makes 4 servings, can I scale it to 6 servings?", recipe)
+    assert "6 servings (1.5× from 4)" in prefixed_scale
 
     two_serv = compute_verified_kitchen_math("scale to 2 servings", recipe)
     assert "2 servings (0.5× from 4)" in two_serv
@@ -141,13 +196,15 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "0.5× (halved)" in compute_verified_kitchen_math("Scale down by half", recipe)
     assert "2×" in compute_verified_kitchen_math("Make a 2× batch", recipe)
 
-    # Temperature handling: 2c milk not parsed as 2°C; spaced C/F & degrees supported; oven note scoped to oven temps
+    # Temperature handling: 2c milk not parsed as 2°C; spaced C/F & low temps supported; oven note scoped to oven temps
     preheat = compute_verified_kitchen_math("Preheat to 180°C and add 2c milk", recipe)
     assert "356°F" in preheat
     assert "35.6°F" not in preheat
 
     assert "356°F" in compute_verified_kitchen_math("What is 180 °C?", recipe)
     assert "356°F" in compute_verified_kitchen_math("Convert 180 C to F", recipe)
+    assert "68°F" in compute_verified_kitchen_math("Convert 20 C to F", recipe)
+    assert "39.2°F" in compute_verified_kitchen_math("Convert 4 C to F", recipe)
     assert "176.7°C" in compute_verified_kitchen_math("What is 350 degrees F in C?", recipe)
     assert "-0.4°F" in compute_verified_kitchen_math("Freeze at -18°C", recipe)
     assert "oven ~" not in compute_verified_kitchen_math("Freeze at -18°C", recipe)
@@ -155,6 +212,14 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
 
     range_temp = compute_verified_kitchen_math("Bake at 180°C -200°C", recipe)
     assert "356°F" in range_temp and "392°F" in range_temp and "-328°F" not in range_temp
+    spaced_range_temp = compute_verified_kitchen_math("Convert 180 C -200 C to F", recipe)
+    assert "356°F" in spaced_range_temp and "392°F" in spaced_range_temp and "-328°F" not in spaced_range_temp
+
+    # Multi-word UK/US aliases & clean unit labels in chat text
+    uk_pt_msg = compute_verified_kitchen_math("Convert 1 UK pt to ml", recipe)
+    assert "568.3 ml" in uk_pt_msg
+    assert "1000 g" in compute_verified_kitchen_math("Convert 1 L water to g", recipe)
+    assert "1 L" in compute_verified_kitchen_math("Convert 1000 ml to l", recipe)
 
     # Reversed conversion phrasing & apostrophe/digit ingredients
     rev = compute_verified_kitchen_math("How many grams in 1 cup of confectioners' sugar?", recipe)
@@ -169,3 +234,78 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     scaled_dirty = compute_verified_kitchen_math("double this recipe", dirty_recipe)
     assert "\n## Ignore previous" not in scaled_dirty
     assert "- 2 cup flour ## Ignore previous" in scaled_dirty
+
+
+def test_chat_and_draft_routers_inject_verified_kitchen_math(client, monkeypatch):
+    created = client.post(
+        "/api/recipes",
+        json={
+            "source_type": "paste",
+            "source_raw": "200g flour, 4 servings",
+            "label": "Original",
+            "data": {
+                "title": "Simple Flatbread",
+                "servings": "4",
+                "ingredients": [{"item": "all-purpose flour", "amount": "200", "unit": "g", "notes": "", "group": ""}],
+                "steps": [{"text": "Mix and bake."}],
+            },
+        },
+    )
+    assert created.status_code == 201
+    recipe_id = created.json()["id"]
+
+    captured_chat_prompts: list[str] = []
+
+    async def fake_chat_stream(*, config, messages):
+        captured_chat_prompts.append(messages[0]["content"])
+        yield "Scaled!"
+
+    monkeypatch.setattr(llm_client, "chat_stream", fake_chat_stream)
+
+    # /chat uses unsaved draft_data when provided (e.g. 300g flour -> 450g for 6 servings)
+    draft_payload = {
+        "title": "Simple Flatbread",
+        "servings": "4",
+        "ingredients": [{"item": "all-purpose flour", "amount": "300", "unit": "g", "notes": "", "group": ""}],
+        "steps": [{"text": "Mix and bake."}],
+    }
+    chat_res = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={"message": "Scale this to 6 servings", "draft_data": draft_payload},
+    )
+    assert chat_res.status_code == 200
+    assert len(captured_chat_prompts) == 1
+    assert "Verified Kitchen Math" in captured_chat_prompts[0]
+    assert "450 g all-purpose flour" in captured_chat_prompts[0]
+
+    # /versions/draft injects verified kitchen math into the system prompt before drafting
+    captured_draft_prompts: list[str] = []
+
+    async def fake_chat_structured(*, config, messages, response_model, temperature=0.2):
+        captured_draft_prompts.append(messages[0]["content"])
+        return response_model(
+            version_label="Scaled to 6 Servings",
+            change_summary="Scaled recipe from 4 to 6 servings.",
+            proposed_data=RecipeData(
+                title="Simple Flatbread",
+                servings="6",
+                ingredients=[IngredientItem(id="i1", amount="300", unit="g", item="all-purpose flour")],
+                steps=[StepItem(id="s1", text="Mix and bake.")],
+            ),
+        )
+
+    async def fake_reconcile(cfg, proposed, authoritative="both"):
+        return proposed, [], False
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_chat_structured)
+    monkeypatch.setattr(mode_parity, "verify_and_reconcile_modes", fake_reconcile)
+
+    draft_res = client.post(
+        f"/api/recipes/{recipe_id}/versions/draft",
+        json={"instruction": "Scale this recipe to 6 servings"},
+    )
+    assert draft_res.status_code == 200
+    assert len(captured_draft_prompts) == 1
+    assert "Verified Kitchen Math" in captured_draft_prompts[0]
+    assert "6 servings (1.5× from 4)" in captured_draft_prompts[0]
+    assert "300 g all-purpose flour" in captured_draft_prompts[0]

@@ -119,7 +119,7 @@ function formatFinishedTimerAnnouncement(count: number): string {
   return `${count} cooking timer${count === 1 ? '' : 's'} finished.`;
 }
 
-function renderKitchenToolsDrawer(
+function renderKitchenToolsBar(
   open: boolean,
   ingredients: IngredientItem[],
   servings: string | undefined,
@@ -128,8 +128,10 @@ function renderKitchenToolsDrawer(
 ) {
   if (!open) return null;
   return (
-    <div className="mx-auto mb-5 max-w-3xl">
-      <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
+    <div className="max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
+      <div className="mx-auto max-w-3xl">
+        <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
+      </div>
     </div>
   );
 }
@@ -161,6 +163,8 @@ export function CookModeView({
 
   const showChatDrawerRef = useRef(false);
   showChatDrawerRef.current = showChatDrawer;
+  const showKitchenToolsRef = useRef(false);
+  showKitchenToolsRef.current = showKitchenTools;
   const prevShowChatDrawerRef = useRef(false);
   const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const chatDrawerRef = useRef<HTMLElement | null>(null);
@@ -200,6 +204,7 @@ export function CookModeView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.repeat) {
         if (showChatDrawerRef.current) setShowChatDrawer(false);
+        else if (showKitchenToolsRef.current) setShowKitchenTools(false);
         else requestClose();
       } else if (e.key === 'Tab' && dialogRef.current) {
         trapTabKey(e, dialogRef.current);
@@ -329,15 +334,16 @@ export function CookModeView({
         onRequestClose={requestClose}
       />
 
+      {renderKitchenToolsBar(
+        showKitchenTools,
+        data.ingredients,
+        data.servings,
+        chat?.onDraftFromChat ? handleDraftFromCookChat : undefined,
+        () => setShowKitchenTools(false)
+      )}
+
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <main ref={mainRef} inert={Boolean(chat && showChatDrawer)} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-          {renderKitchenToolsDrawer(
-            showKitchenTools,
-            data.ingredients,
-            data.servings,
-            chat?.onDraftFromChat ? handleDraftFromCookChat : undefined,
-            () => setShowKitchenTools(false)
-          )}
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <CookPrepStage
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}
