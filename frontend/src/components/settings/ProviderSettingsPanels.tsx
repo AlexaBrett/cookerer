@@ -526,25 +526,18 @@ export function WhisperSection(props: ProviderPanelBase & {
           </h2>
           {summary.builtInLabel && <Badge tone="sage">{summary.builtInLabel}</Badge>}
         </div>
-        <div className="flex items-center gap-2">
-          {props.settings && (
-            <Badge tone={props.settings.cookies_file_present ? 'emerald' : 'neutral'}>
-              {props.settings.cookies_file_present ? 'cookies.txt detected' : 'No cookies.txt'}
-            </Badge>
-          )}
-          {canCollapse && (
-            <Button
-              variant="ghost"
-              size="xs"
-              aria-expanded={overrideOpen}
-              aria-controls="whisper-custom-controls"
-              onClick={() => setOverrideOpen((v) => !v)}
-              icon={overrideOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
-            >
-              {overrideOpen ? 'Hide' : 'Override'}
-            </Button>
-          )}
-        </div>
+        {canCollapse && (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-expanded={overrideOpen}
+            aria-controls="whisper-custom-controls"
+            onClick={() => setOverrideOpen((v) => !v)}
+            icon={overrideOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            {overrideOpen ? 'Hide' : 'Override'}
+          </Button>
+        )}
       </div>
 
       <p className={`rounded-xl border px-3.5 py-2.5 text-xs ${
