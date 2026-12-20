@@ -56,10 +56,9 @@ services:
     environment:
       - PUID=99
       - PGID=100
-      - LLM_PROVIDER=ollama
-      - OLLAMA_BASE_URL=http://host.docker.internal:11434 # or e.g. http://192.168.1.50:11434
-      - OLLAMA_MODEL=qwen4:32b
 ```
+
+Then open `http://<host>:8000/settings` to pick your AI provider (Ollama, Gemini, Claude, or OpenAI-compatible) and optional Whisper server live — no container restart needed.
 
 ### Option C: Unraid Native Docker UI ("Add Container")
 
@@ -69,15 +68,9 @@ services:
 * **Icon URL:** `https://raw.githubusercontent.com/AlexaBrett/cookerer/main/frontend/public/icon-512.png`
 * **WebUI:** `http://[IP]:[PORT:8000]/`
 * **Extra Parameters:** `--add-host=host.docker.internal:host-gateway`
-* **Variables (all AI providers & Whisper can also be configured live inside Settings):**
-  * `PUID` = `99`, `PGID` = `100` (Unraid default `nobody:users`)
-  * `LLM_PROVIDER` = `ollama` | `gemini` | `anthropic` | `openai_compatible`
-  * **Ollama:** `OLLAMA_BASE_URL`, `OLLAMA_MODEL`
-  * **Google Gemini:** `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-2.5-flash`; also transcribes spoken Reels natively without Whisper)
-  * **Anthropic Claude:** `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-sonnet-4-5`)
-  * **OpenAI-Compatible (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp):** `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`
-  * **Optional Whisper Audio Transcription:** `WHISPER_BASE_URL` (e.g. `speaches` or `faster-whisper-server`), `WHISPER_MODEL`
-  * **Optional Instagram Cookies:** place a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt` if Instagram rate-limits anonymous Reel fetches.
+* **Variables:** `PUID` = `99`, `PGID` = `100` (Unraid default `nobody:users`)
+
+All AI providers, API keys, models, and Whisper settings are configured inside **Settings** once running (and persisted in `/data/cookerer.db`). Optional first-boot env var overrides (`LLM_PROVIDER`, `OLLAMA_*`, `GEMINI_*`, `ANTHROPIC_*`, `OPENAI_*`, `WHISPER_*`, `YTDLP_COOKIES_PATH`) are also supported via [`docker-compose.yml`](docker-compose.yml) for headless setups. If Instagram rate-limits anonymous Reel fetches, drop a Netscape-format `cookies.txt` at `/mnt/user/appdata/cookerer/cookies.txt`.
 
 ### Automatic Updates on Unraid
 
