@@ -81,3 +81,21 @@ export function parseChatMessage(raw: string, isStreaming = false): ParsedChatMe
     draftSuggestion, applyDraftInstruction, pendingDraftTag, pendingDraftKind, hadDraftTag,
   };
 }
+
+export function isChatDraftActionActive(
+  msg: { version_id: string | null; created_at: string },
+  activeVersionId?: string,
+  latestVersionCreatedAt?: string | null
+): boolean {
+  if (activeVersionId && (!msg.version_id || msg.version_id !== activeVersionId)) {
+    return false;
+  }
+  if (latestVersionCreatedAt) {
+    const msgMs = Date.parse(msg.created_at);
+    const verMs = Date.parse(latestVersionCreatedAt);
+    if (Number.isFinite(msgMs) && Number.isFinite(verMs) && msgMs < verMs) {
+      return false;
+    }
+  }
+  return true;
+}

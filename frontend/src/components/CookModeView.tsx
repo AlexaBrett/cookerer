@@ -28,6 +28,8 @@ export interface CookModeChatProps {
   onDraftFromChat?: (instruction?: string) => void;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
+  activeVersionId?: string;
+  latestVersionCreatedAt?: string | null;
 }
 
 interface CookModeViewProps {

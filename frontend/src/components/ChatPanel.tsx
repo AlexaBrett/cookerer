@@ -3,7 +3,7 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ArrowRight, Bot, Send, Sparkles, Trash2, User } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
-import { parseChatMessage } from '../utils/chatActions';
+import { isChatDraftActionActive, parseChatMessage } from '../utils/chatActions';
 import { getSafeExternalUrl } from '../utils/recipeHelpers';
 import { Alert, Button } from './ui';
 
@@ -20,6 +20,8 @@ interface ChatPanelProps {
   draftButtonLabel?: string;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
+  activeVersionId?: string;
+  latestVersionCreatedAt?: string | null;
   drafting?: boolean;
   inputDisabled?: boolean;
   starterPrompts?: string[];
@@ -66,6 +68,7 @@ export function ChatPanel({
   messages, contextSummary, streamingText, isStreaming, error, onSend, onClear, onDraftFromChat,
   showHeaderDraftButton = true, draftButtonLabel = 'Draft next version',
   draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
+  activeVersionId, latestVersionCreatedAt,
   drafting = false, inputDisabled = false, starterPrompts = STARTER_PROMPTS,
   emptyStateText = 'Ask your AI chef about substitutions, timing, troubleshooting, or how to evolve this recipe based on your past versions & notes.',
   placeholder = 'Ask your chef... (Enter to send)',
@@ -76,6 +79,9 @@ export function ChatPanel({
   const listRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
   const effectiveInputDisabled = isStreaming || inputDisabled;
+  const hasActiveDraftableChat = messages.some(
+    (m) => !m.id.startsWith('temp-') && isChatDraftActionActive(m, activeVersionId, latestVersionCreatedAt)
+  );
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -114,7 +120,7 @@ export function ChatPanel({
         </div>
         {messages.length > 0 && (
           <div className="flex items-center gap-1.5">
-            {onDraftFromChat && showHeaderDraftButton && (
+            {onDraftFromChat && showHeaderDraftButton && hasActiveDraftableChat && (
               <Button variant="softTerracotta" size="xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} icon={<Sparkles className="h-3 w-3" />}>
                 {drafting ? 'Drafting...' : draftButtonLabel}
               </Button>
@@ -152,7 +158,10 @@ export function ChatPanel({
               const parsed = isUserMsg
                 ? { displayText: msg.content, draftSuggestion: null, applyDraftInstruction: null, pendingDraftTag: false, pendingDraftKind: null, hadDraftTag: false }
                 : parseChatMessage(msg.content, false);
-              const showDraftCard = !isUserMsg && Boolean(parsed.draftSuggestion && onDraftFromChat);
+              const showDraftCard =
+                !isUserMsg &&
+                Boolean(parsed.draftSuggestion && onDraftFromChat) &&
+                isChatDraftActionActive(msg, activeVersionId, latestVersionCreatedAt);
               const visibleText = parsed.displayText
                 || (showDraftCard ? 'Ready to draft these changes:'
                   : parsed.applyDraftInstruction ? 'Updating the draft...'

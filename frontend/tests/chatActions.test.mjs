@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_DRAFT_SUGGESTION_CHARS, parseChatMessage } from '../src/utils/chatActions.ts';
+import { isChatDraftActionActive, MAX_DRAFT_SUGGESTION_CHARS, parseChatMessage } from '../src/utils/chatActions.ts';
 import { formatDraftUpdateMessage } from '../src/utils/formatDraftSummary.ts';
 
 test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', () => {
@@ -287,4 +287,40 @@ test('formatDraftUpdateMessage renders concise bulleted explanations for initial
   assert.match(summary, /- \*\*Added:\*\* 45 g ground almonds/);
   assert.match(summary, /- \*\*Steps:\*\* Step 1 updated/);
   assert.ok(!/mise en place/i.test(summary));
+});
+
+test('isChatDraftActionActive hides draft CTAs from prior versions or messages superseded by newer versions', () => {
+  const v1Created = '2026-12-19T10:00:00+00:00';
+  const v1Msg = { version_id: 'ver_1', created_at: '2026-12-19T10:05:00+00:00' };
+  const v2Created = '2026-12-19T10:06:00+00:00';
+  const v2Msg = { version_id: 'ver_2', created_at: '2026-12-19T10:08:00+00:00' };
+  const newV1Msg = { version_id: 'ver_1', created_at: '2026-12-19T10:10:00+00:00' };
+  const orphanMsg = { version_id: null, created_at: '2026-12-19T10:09:00+00:00' };
+
+  // Active on v1 before v2 exists
+  assert.equal(isChatDraftActionActive(v1Msg, 'ver_1', v1Created), true);
+
+  // Superseded once v2 is created and user returns to v2
+  assert.equal(isChatDraftActionActive(v1Msg, 'ver_2', v2Created), false);
+
+  // Also superseded when user switches back to inspect v1 after v2 was created
+  assert.equal(isChatDraftActionActive(v1Msg, 'ver_1', v2Created), false);
+
+  // New chat message on v2 after v2 was created is active
+  assert.equal(isChatDraftActionActive(v2Msg, 'ver_2', v2Created), true);
+
+  // Brand-new chat message sent while viewing v1 AFTER v2 was created is active on v1, not on v2
+  assert.equal(isChatDraftActionActive(newV1Msg, 'ver_1', v2Created), true);
+  assert.equal(isChatDraftActionActive(newV1Msg, 'ver_2', v2Created), false);
+
+  // Orphaned message (deleted version) is never active when scoped to a version
+  assert.equal(isChatDraftActionActive(orphanMsg, 'ver_2', v2Created), false);
+
+  // Unscoped (e.g. isolated Update Chat) stays active
+  assert.equal(isChatDraftActionActive(v1Msg), true);
+
+  // Equal timestamp, unparseable timestamp, and post-delete reactivation
+  assert.equal(isChatDraftActionActive({ version_id: 'ver_1', created_at: v1Created }, 'ver_1', v1Created), true);
+  assert.equal(isChatDraftActionActive({ version_id: 'ver_1', created_at: 'not-a-date' }, 'ver_1', v2Created), true);
+  assert.equal(isChatDraftActionActive(v1Msg, 'ver_1', v1Created), true);
 });
