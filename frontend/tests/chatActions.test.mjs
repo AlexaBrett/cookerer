@@ -14,10 +14,8 @@ const baseParsed = (overrides = {}) => ({
   applyDraftInstruction: null,
   timerActions: [],
   noteAction: null,
-  pendingDraftTag: false,
-  pendingDraftKind: null,
   pendingActionKind: null,
-  hadDraftTag: false,
+  hadActionTag: false,
   ...overrides,
 });
 
@@ -27,7 +25,7 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
     baseParsed({
       displayText: 'Key changes:\n* Sugar: 2 tbsp',
       draftSuggestion: 'Increase sugar to 2 tbsp',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
@@ -36,7 +34,7 @@ test('parseChatMessage extracts complete bare and backtick-wrapped draft tags', 
     baseParsed({
       displayText: 'Try this:',
       draftSuggestion: 'Add 45 g ground almonds',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 });
@@ -47,18 +45,13 @@ test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION s
     baseParsed({
       displayText: 'Updating now.',
       applyDraftInstruction: 'Bump sugar to 3 tbsp and simmer 10 min',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
   assert.deepEqual(
     parseChatMessage('Updating\n[[APPLY_D', true),
-    baseParsed({
-      displayText: 'Updating',
-      pendingDraftTag: true,
-      pendingDraftKind: 'apply',
-      pendingActionKind: 'apply',
-    })
+    baseParsed({ displayText: 'Updating', pendingActionKind: 'apply' })
   );
 
   assert.deepEqual(
@@ -66,41 +59,45 @@ test('parseChatMessage extracts APPLY_DRAFT tags separately from DRAFT_VERSION s
     baseParsed({
       displayText: 'Done',
       applyDraftInstruction: 'Use 35 g butter',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 });
 
-test('parseChatMessage extracts START_TIMER and SAVE_NOTE tags with validation, deduping, and streaming prefixes', () => {
+test('parseChatMessage extracts START_TIMER and SAVE_NOTE tags with validation, caps, recovery, and streaming prefixes', () => {
   assert.deepEqual(
     parseChatMessage(
-      'Simmer gently for 12 minutes.\n[[START_TIMER: 12 | Simmer sauce]]\n[[START_TIMER: 12 | simmer sauce]]\n[[START_TIMER: 0.5 | Toast spices]]\n`[[SAVE_NOTE: 200ml cream made the sauce silkier]]`'
+      'Simmer gently for 12 minutes.\n[[START_TIMER: 12 min | Simmer sauce]]\n[[START_TIMER: 12 | simmer sauce]]\n[[START_TIMER: 0.25 | Toast spices]]\n[[START_TIMER: 5]]\n[[START_TIMER: 480 | Ignored 4th over cap]]\n`[[SAVE_NOTE: 200ml cream made the sauce silkier]]`'
     ),
     baseParsed({
       displayText: 'Simmer gently for 12 minutes.',
       timerActions: [
-        { minutes: 12, seconds: 720, label: 'Simmer sauce' },
-        { minutes: 0.5, seconds: 30, label: 'Toast spices' },
+        { seconds: 720, label: 'Simmer sauce' },
+        { seconds: 15, label: 'Toast spices' },
+        { seconds: 300, label: 'Kitchen timer' },
       ],
       noteAction: '200ml cream made the sauce silkier',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
-  // Invalid / out-of-range timers are safely stripped without emitting an action
-  const badTimer = parseChatMessage('Done\n[[START_TIMER: 0 | Too short]]\n[[START_TIMER: 9999 | Too long]]\n[[START_TIMER: abc]]');
-  assert.equal(badTimer.displayText, 'Done');
-  assert.deepEqual(badTimer.timerActions, []);
+  // 80-char label clamp + invalid/out-of-range timers stripped cleanly
+  const longLbl = 'x'.repeat(100);
+  const clamped = parseChatMessage(`Ok\n[[START_TIMER: 480 | ${longLbl}]]\n[[START_TIMER: 0 | Too short]]\n[[START_TIMER: 9999 | Too long]]\n[[START_TIMER: abc]]`);
+  assert.equal(clamped.displayText, 'Ok');
+  assert.equal(clamped.timerActions.length, 1);
+  assert.equal(clamped.timerActions[0].seconds, 480 * 60);
+  assert.equal(clamped.timerActions[0].label.length, 80);
 
-  // Streaming partial prefixes for START_TIMER and SAVE_NOTE
-  assert.deepEqual(
-    parseChatMessage('Start now\n[[START_TI', true),
-    baseParsed({ displayText: 'Start now', pendingDraftTag: true, pendingActionKind: 'timer' })
-  );
-  assert.deepEqual(
-    parseChatMessage('Noted\n[[SAVE_NO', true),
-    baseParsed({ displayText: 'Noted', pendingDraftTag: true, pendingActionKind: 'note' })
-  );
+  // Unclosed trailing recovery for START_TIMER & SAVE_NOTE
+  assert.equal(parseChatMessage('Rest\n[[START_TIMER: 5 | Rest meat]').timerActions[0]?.seconds, 300);
+  assert.equal(parseChatMessage('Noted\n[[SAVE_NOTE: Add lemon at end]').noteAction, 'Add lemon at end');
+
+  // Ambiguous streaming prefixes return 'unknown' (no draft flash), unambiguous prefixes return exact kind
+  assert.deepEqual(parseChatMessage('Wait\n[[', true), baseParsed({ displayText: 'Wait', pendingActionKind: 'unknown' }));
+  assert.deepEqual(parseChatMessage('Wait\n[[S', true), baseParsed({ displayText: 'Wait', pendingActionKind: 'unknown' }));
+  assert.deepEqual(parseChatMessage('Start now\n[[START_TI', true), baseParsed({ displayText: 'Start now', pendingActionKind: 'timer' }));
+  assert.deepEqual(parseChatMessage('Noted\n[[SAVE_NO', true), baseParsed({ displayText: 'Noted', pendingActionKind: 'note' }));
 
   assert.equal(formatTimerDurationLabel(30), '30s');
   assert.equal(formatTimerDurationLabel(90), '1m 30s');
@@ -113,7 +110,7 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
     baseParsed({
       displayText: 'Bake at `180°C`',
       draftSuggestion: 'Increase sugar [2 tbsp]',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
@@ -123,14 +120,11 @@ test('parseChatMessage preserves adjacent inline code backticks and nested singl
       displayText: 'Use `180°C` then',
       draftSuggestion: 'First',
       applyDraftInstruction: 'Second',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
-  assert.deepEqual(
-    parseChatMessage('Bake at `180°C`[', true),
-    baseParsed({ displayText: 'Bake at `180°C`' })
-  );
+  assert.deepEqual(parseChatMessage('Bake at `180°C`[', true), baseParsed({ displayText: 'Bake at `180°C`' }));
 });
 
 test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated tags', () => {
@@ -139,42 +133,32 @@ test('parseChatMessage handles multiple tags, empty tags, and unclosed/truncated
     baseParsed({
       displayText: 'Part 1 \nPart 2',
       draftSuggestion: 'Second edit',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
-  assert.deepEqual(parseChatMessage('[[DRAFT_VERSION:   ]]'), baseParsed({ hadDraftTag: true }));
+  assert.deepEqual(parseChatMessage('[[DRAFT_VERSION:   ]]'), baseParsed({ hadActionTag: true }));
 
   assert.deepEqual(
     parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g]'),
     baseParsed({
       displayText: 'Tweak sauce',
       draftSuggestion: 'Cut passata to 350 g',
-      hadDraftTag: true,
+      hadActionTag: true,
     })
   );
 
   assert.deepEqual(
     parseChatMessage('Tweak sauce\n[[DRAFT_VERSION: Cut passata to 350 g'),
-    baseParsed({ displayText: 'Tweak sauce', hadDraftTag: true })
+    baseParsed({ displayText: 'Tweak sauce', hadActionTag: true })
   );
 });
 
 test('parseChatMessage streaming hides partial prefixes without false-positive badge on lone [', () => {
   assert.deepEqual(parseChatMessage('Add garnish [', true), baseParsed({ displayText: 'Add garnish' }));
   assert.deepEqual(parseChatMessage('Add garnish [optional]', true), baseParsed({ displayText: 'Add garnish [optional]' }));
-  assert.deepEqual(
-    parseChatMessage('Key changes\n[[', true),
-    baseParsed({ displayText: 'Key changes', pendingDraftTag: true, pendingDraftKind: 'draft', pendingActionKind: 'draft' })
-  );
-  assert.deepEqual(
-    parseChatMessage('Key changes\n[[DRAFT_VER', true),
-    baseParsed({ displayText: 'Key changes', pendingDraftTag: true, pendingDraftKind: 'draft', pendingActionKind: 'draft' })
-  );
-  assert.deepEqual(
-    parseChatMessage('Key changes\n[[DRAFT_VERSION: Reduce passata', true),
-    baseParsed({ displayText: 'Key changes', pendingDraftTag: true, pendingDraftKind: 'draft', pendingActionKind: 'draft' })
-  );
+  assert.deepEqual(parseChatMessage('Key changes\n[[DRAFT_VER', true), baseParsed({ displayText: 'Key changes', pendingActionKind: 'draft' }));
+  assert.deepEqual(parseChatMessage('Key changes\n[[DRAFT_VERSION: Reduce passata', true), baseParsed({ displayText: 'Key changes', pendingActionKind: 'draft' }));
   assert.deepEqual(parseChatMessage('Note [[foo', true), baseParsed({ displayText: 'Note [[foo' }));
 });
 

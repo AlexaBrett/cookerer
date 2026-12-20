@@ -25,6 +25,7 @@ export interface CookModeChatProps {
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
   onSaveNote?: (content: string) => Promise<void>;
+  savedNoteContents?: ReadonlySet<string>;
   activeVersionNumber?: number;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
@@ -161,6 +162,9 @@ export function CookModeView({
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(data.cookbook_steps ?? []);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
+  const prepUnsavedRef = useRef(false);
+  prepUnsavedRef.current = prepUnsaved;
+  const prevVersionNumberRef = useRef(versionNumber);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
 
@@ -177,11 +181,14 @@ export function CookModeView({
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    const versionChanged = prevVersionNumberRef.current !== versionNumber;
+    prevVersionNumberRef.current = versionNumber;
+    if (!versionChanged && prepUnsavedRef.current) return;
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
     setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
-  }, [data.prep_tasks, data.steps, data.cookbook_steps]);
+  }, [versionNumber, data.prep_tasks, data.steps, data.cookbook_steps]);
 
   const allTimerSteps = useMemo(() => [...localSteps, ...localCookbookSteps], [localSteps, localCookbookSteps]);
   const wakeLockActive = useScreenWakeLock();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StepItem } from '../types/recipe';
 
 export interface TimerState {
@@ -79,17 +79,47 @@ const makeIdleTimer = (minutes: number): TimerState => ({
   remainingSec: Math.max(1, Math.round(minutes * 60)), endsAt: null, finished: false, ringing: false,
 });
 
+let sharedAudioCtx: AudioContext | null = null;
+let sharedAudioUnlocked = false;
+
+/** Unlocks a shared Web Audio context synchronously inside a user click gesture (Safari/iOS autoplay safe). */
+export function unlockKitchenAudio(): AudioContext | null {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+      sharedAudioUnlocked = false;
+    }
+    const ctx = sharedAudioCtx;
+    if ((ctx.state as string) !== 'running') ctx.resume().catch(() => {});
+    if (!sharedAudioUnlocked && ctx.state === 'running') {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+      sharedAudioUnlocked = true;
+    } else if (!sharedAudioUnlocked) {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+    }
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
 /** Wall-clock step timers with Web Audio kitchen beep alarm + iOS Safari silent-buffer unlock. */
 export function useKitchenTimers(steps: StepItem[]) {
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const audioUnlockedRef = useRef(false);
   const activeBeepGainRef = useRef<GainNode | null>(null);
   const beepSeqRef = useRef(0);
 
-  const stopActiveBeep = (cancelAlarm = true) => {
+  const stopActiveBeep = useCallback((cancelAlarm = true) => {
     if (cancelAlarm) beepSeqRef.current += 1;
     const gain = activeBeepGainRef.current;
-    const ctx = audioCtxRef.current;
+    const ctx = sharedAudioCtx;
     if (gain && ctx && ctx.state !== 'closed') {
       try {
         gain.gain.cancelScheduledValues(ctx.currentTime);
@@ -101,37 +131,16 @@ export function useKitchenTimers(steps: StepItem[]) {
     if (cancelAlarm) {
       try { navigator.vibrate?.(0); } catch { /* ignore */ }
     }
-  };
-
-  const ensureAudioUnlocked = () => {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-        audioCtxRef.current = new AudioCtx();
-        audioUnlockedRef.current = false;
-      }
-      const ctx = audioCtxRef.current;
-      if ((ctx.state as string) !== 'running') ctx.resume().catch(() => {});
-      if (!audioUnlockedRef.current) {
-        const src = ctx.createBufferSource();
-        src.buffer = ctx.createBuffer(1, 1, 22050);
-        src.connect(ctx.destination);
-        src.start(0);
-        audioUnlockedRef.current = true;
-      }
-    } catch { /* ignore */ }
-  };
+  }, []);
 
   const playBeepPattern = async () => {
     const seq = ++beepSeqRef.current;
     try { navigator.vibrate?.([180, 80, 180, 80, 180]); } catch { /* ignore */ }
     try {
-      ensureAudioUnlocked();
-      const ctx = audioCtxRef.current;
+      const ctx = unlockKitchenAudio();
       if (!ctx || ctx.state === 'closed') return;
       if ((ctx.state as string) !== 'running') await ctx.resume();
-      if (beepSeqRef.current !== seq || audioCtxRef.current !== ctx || ctx.state !== 'running') return;
+      if (beepSeqRef.current !== seq || sharedAudioCtx !== ctx || ctx.state !== 'running') return;
 
       stopActiveBeep(false);
       const masterGain = ctx.createGain();
@@ -161,12 +170,7 @@ export function useKitchenTimers(steps: StepItem[]) {
     } catch { /* ignore */ }
   };
 
-  useEffect(() => () => {
-    stopActiveBeep();
-    audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
-    audioUnlockedRef.current = false;
-  }, []);
+  useEffect(() => () => { stopActiveBeep(); }, [stopActiveBeep]);
 
   const [customTimers, setCustomTimers] = useState<CustomTimerMeta[]>([]);
   const customSeqRef = useRef(0);
@@ -258,7 +262,7 @@ export function useKitchenTimers(steps: StepItem[]) {
   const dismissAllRinging = () => { stopActiveBeep(); clearAllRinging(); };
 
   const toggleTimer = (stepId: string, defaultMinutes: number) => {
-    ensureAudioUnlocked();
+    unlockKitchenAudio();
     setTimers((prev) => {
       const cur = prev[stepId];
       if (!cur) return prev;
@@ -273,18 +277,26 @@ export function useKitchenTimers(steps: StepItem[]) {
   const resetTimer = (stepId: string, minutes: number) =>
     setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
 
-  const startCustomTimer = (seconds: number, label: string): string => {
-    ensureAudioUnlocked();
+  const customTimersRef = useRef(customTimers);
+  customTimersRef.current = customTimers;
+
+  const startCustomTimer = useCallback((seconds: number, label: string): string => {
+    unlockKitchenAudio();
     const clampedSec = Math.max(15, Math.min(480 * 60, Math.round(seconds)));
-    const id = `custom-timer-${++customSeqRef.current}`;
     const cleanLabel = label.trim() || 'Kitchen timer';
-    setCustomTimers((prev) => [...prev, { id, label: cleanLabel, totalSec: clampedSec }]);
+    const existing = customTimersRef.current.find(
+      (t) => t.totalSec === clampedSec && t.label.toLowerCase() === cleanLabel.toLowerCase()
+    );
+    const id = existing ? existing.id : `custom-timer-${++customSeqRef.current}`;
+    if (!existing) {
+      setCustomTimers((prev) => [...prev, { id, label: cleanLabel, totalSec: clampedSec }]);
+    }
     setTimers((prev) => ({
       ...prev,
       [id]: { remainingSec: clampedSec, endsAt: Date.now() + clampedSec * 1000, finished: false, ringing: false },
     }));
     return id;
-  };
+  }, []);
 
   const removeCustomTimer = (id: string) => {
     if (timersRef.current[id]?.ringing) stopActiveBeep();

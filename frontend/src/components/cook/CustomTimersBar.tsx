@@ -27,6 +27,7 @@ export function CustomTimersBar({
           if (!state) return null;
           const running = state.endsAt !== null;
           const minutes = meta.totalSec / 60;
+          const hoverCls = state.ringing ? 'hover:bg-white/25' : 'hover:bg-black/10';
           const pillTone = state.ringing
             ? 'animate-pulse border-emerald-400 bg-emerald-600 text-white'
             : state.finished
@@ -35,43 +36,43 @@ export function CustomTimersBar({
                 ? 'border-terracotta/40 bg-terracotta-soft text-terracotta-dark'
                 : 'border-border-warm bg-cream text-ink';
           return (
-            <div key={meta.id} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs ${pillTone}`}>
-              <span className="max-w-[140px] truncate font-medium">{meta.label}</span>
+            <div key={meta.id} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs ${pillTone}`}>
+              <span title={meta.label} className="max-w-[140px] truncate font-medium">{meta.label}</span>
               <span className="font-mono font-semibold">{formatSeconds(state.remainingSec)}</span>
               {state.ringing ? (
                 <button
                   type="button"
                   onClick={() => onDismissRingingTimer(meta.id)}
                   aria-label={`Silence ${meta.label} timer`}
-                  className="inline-flex items-center gap-0.5 rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-white/30"
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30"
                 >
-                  <BellOff className="h-3 w-3" aria-hidden="true" /> Stop
+                  <BellOff className="h-3.5 w-3.5" aria-hidden="true" /> Stop
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => onToggleTimer(meta.id, minutes)}
                   aria-label={running ? `Pause ${meta.label} timer` : `Start ${meta.label} timer`}
-                  className="rounded-md p-1 hover:bg-black/10"
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
                 >
-                  {running ? <Pause className="h-3 w-3" aria-hidden="true" /> : <Play className="h-3 w-3" aria-hidden="true" />}
+                  {running ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => onResetTimer(meta.id, minutes)}
                 aria-label={`Reset ${meta.label} timer`}
-                className="rounded-md p-0.5 hover:bg-black/10"
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
               >
-                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => onRemoveTimer(meta.id)}
                 aria-label={`Remove ${meta.label} timer`}
-                className="rounded-md p-0.5 hover:bg-black/10"
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
               >
-                <X className="h-3 w-3" aria-hidden="true" />
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           );
