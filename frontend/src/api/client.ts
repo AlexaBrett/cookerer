@@ -1,7 +1,7 @@
 import type {
-  ChatContextSummary, ChatHistoryOut, ChatMessageOut, ChatTurn, CompareVersionsOut,
+  AnthropicModelInfo, ChatContextSummary, ChatHistoryOut, ChatMessageOut, ChatTurn, CompareVersionsOut,
   DraftVersionResponse, GeminiModelInfo, HealthResponse, IngestParseResponse, LLMProvider,
-  NoteOut, OllamaModelInfo, PrepTaskItem, RecipeData, RecipeDetailOut, RecipeDiff,
+  NoteOut, OllamaModelInfo, OpenAIModelInfo, PrepTaskItem, RecipeData, RecipeDetailOut, RecipeDiff,
   RecipeListItemOut, SettingsOut, StepItem, VersionDetailOut,
 } from '../types/recipe';
 import { isAbortError } from '../utils/recipeHelpers';
@@ -109,12 +109,19 @@ export const api = {
   getSettings: (signal?: AbortSignal) => get<SettingsOut>('/settings', signal),
   updateSettings: (payload: {
     llm_provider?: LLMProvider; ollama_base_url?: string; ollama_model?: string;
-    gemini_api_key?: string; gemini_model?: string; whisper_base_url?: string; whisper_model?: string;
+    gemini_api_key?: string; gemini_model?: string;
+    openai_base_url?: string; openai_api_key?: string; openai_model?: string;
+    anthropic_api_key?: string; anthropic_model?: string;
+    whisper_base_url?: string; whisper_model?: string;
   }) => put<SettingsOut>('/settings', payload),
   listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     get<{ base_url: string; models: OllamaModelInfo[] }>(baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models', signal),
   testGemini: (apiKey?: string, signal?: AbortSignal) =>
     post<{ reachable: boolean; models: GeminiModelInfo[] }>('/settings/gemini/test', apiKey ? { api_key: apiKey } : {}, signal),
+  testOpenAI: (payload: { base_url?: string; api_key?: string } = {}, signal?: AbortSignal) =>
+    post<{ base_url: string; reachable: boolean; models: OpenAIModelInfo[] }>('/settings/openai/test', payload, signal),
+  testAnthropic: (apiKey?: string, signal?: AbortSignal) =>
+    post<{ reachable: boolean; models: AnthropicModelInfo[] }>('/settings/anthropic/test', apiKey ? { api_key: apiKey } : {}, signal),
   testWhisper: (baseUrl?: string, signal?: AbortSignal) =>
     get<{ base_url: string; reachable: boolean; models: string[] }>(baseUrl ? `/settings/whisper/test?base_url=${enc(baseUrl)}` : '/settings/whisper/test', signal),
 

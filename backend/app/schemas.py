@@ -670,12 +670,20 @@ class UpdateChatRequest(ChatRequest):
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
+LLMProviderLiteral = Literal["ollama", "gemini", "openai_compatible", "anthropic"]
+
+
 class SettingsOut(BaseModel):
-    llm_provider: Literal["ollama", "gemini"] = "ollama"
+    llm_provider: LLMProviderLiteral = "ollama"
     ollama_base_url: str
     ollama_model: str
     gemini_model: str = "gemini-2.5-flash"
     gemini_api_key_set: bool = False
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    openai_api_key_set: bool = False
+    anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_api_key_set: bool = False
     whisper_base_url: str = ""
     whisper_model: str = ""
     cookies_file_present: bool = False
@@ -685,11 +693,16 @@ class SettingsOut(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    llm_provider: Literal["ollama", "gemini"] | None = None
+    llm_provider: LLMProviderLiteral | None = None
     ollama_base_url: OptHttpUrl = None
     ollama_model: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
+    openai_base_url: OptHttpUrl = None
+    openai_api_key: str | None = None
+    openai_model: str | None = None
+    anthropic_api_key: str | None = None
+    anthropic_model: str | None = None
     whisper_base_url: str | None = None
     whisper_model: str | None = None
 
@@ -702,4 +715,13 @@ class SettingsUpdate(BaseModel):
 
 
 class GeminiTestRequest(BaseModel):
+    api_key: str | None = None
+
+
+class OpenAITestRequest(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class AnthropicTestRequest(BaseModel):
     api_key: str | None = None
