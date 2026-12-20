@@ -9,6 +9,7 @@ import { ChatPanel } from './ChatPanel';
 import { CookModeHeader } from './cook/CookModeHeader';
 import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
+import { CustomTimersBar } from './cook/CustomTimersBar';
 import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
 import { Button } from './ui';
 
@@ -24,10 +25,19 @@ export interface CookModeChatProps {
   onSend: (message: string) => Promise<void>;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
+  onSaveNote?: (content: string) => Promise<void>;
+  savedNoteContents?: ReadonlySet<string>;
+  activeVersionNumber?: number;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
   activeVersionId?: string;
   latestVersionCreatedAt?: string | null;
+}
+
+export interface PendingKitchenTimer {
+  id: number;
+  seconds: number;
+  label: string;
 }
 
 interface CookModeViewProps {
@@ -42,6 +52,8 @@ interface CookModeViewProps {
   onGenerateMiseEnPlace?: () => Promise<GeneratedPrepPayload | null>;
   onSaveMiseEnPlace?: (payload: GeneratedPrepPayload) => Promise<void>;
   chat?: CookModeChatProps;
+  initialTimer?: PendingKitchenTimer | null;
+  onConsumeInitialTimer?: () => void;
   onClose: () => void;
 }
 
@@ -88,10 +100,11 @@ function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean):
 }
 
 function CookChatDrawer({
-  chat, drawerRef, onClose, onDraftFromChat,
+  chat, drawerRef, onStartTimer, onClose, onDraftFromChat,
 }: {
   chat: CookModeChatProps;
   drawerRef: React.RefObject<HTMLElement | null>;
+  onStartTimer: (seconds: number, label: string) => void;
   onClose: () => void;
   onDraftFromChat?: (instruction?: string) => void;
 }) {
@@ -107,11 +120,25 @@ function CookChatDrawer({
           <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close Chef Chat" icon={<X className="h-4 w-4" />} />
         </div>
         <div className="flex min-h-0 flex-1 flex-col p-4">
-          <ChatPanel {...chat} onDraftFromChat={onDraftFromChat} fillHeight />
+          <ChatPanel {...chat} onStartTimer={onStartTimer} onDraftFromChat={onDraftFromChat} fillHeight />
         </div>
       </aside>
     </div>
   );
+}
+
+function useConsumePendingTimer(
+  initialTimer: PendingKitchenTimer | null | undefined,
+  startCustomTimer: (seconds: number, label: string) => string,
+  onConsumeInitialTimer?: () => void
+) {
+  const consumedTimerIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialTimer || consumedTimerIdRef.current === initialTimer.id) return;
+    consumedTimerIdRef.current = initialTimer.id;
+    startCustomTimer(initialTimer.seconds, initialTimer.label);
+    onConsumeInitialTimer?.();
+  }, [initialTimer, startCustomTimer, onConsumeInitialTimer]);
 }
 
 function formatFinishedTimerAnnouncement(count: number): string {
@@ -137,20 +164,25 @@ function renderKitchenToolsBar(
   );
 }
 
-function useRestoreFocusOnClose(
-  isOpen: boolean,
-  blockedRef: React.RefObject<boolean>,
+type CookOverlayPanel = 'chat' | 'tools' | null;
+
+function useCookOverlayFocus(
+  activePanel: CookOverlayPanel,
   dialogRef: React.RefObject<HTMLElement | null>,
-  toggleBtnRef: React.RefObject<HTMLButtonElement | null>
+  chatDrawerRef: React.RefObject<HTMLElement | null>,
+  chatToggleBtnRef: React.RefObject<HTMLButtonElement | null>,
+  kitchenToolsToggleBtnRef: React.RefObject<HTMLButtonElement | null>
 ) {
-  const prevOpenRef = useRef(false);
+  const prevPanelRef = useRef<CookOverlayPanel>(null);
   useEffect(() => {
-    const wasOpen = prevOpenRef.current;
-    prevOpenRef.current = isOpen;
-    if (wasOpen && !isOpen && !blockedRef.current && !dialogRef.current?.contains(document.activeElement)) {
-      toggleBtnRef.current?.focus();
+    const prev = prevPanelRef.current;
+    prevPanelRef.current = activePanel;
+    if (prev !== 'chat' && activePanel === 'chat') {
+      chatDrawerRef.current?.focus();
+    } else if (prev && !activePanel && !dialogRef.current?.contains(document.activeElement)) {
+      (prev === 'chat' ? chatToggleBtnRef : kitchenToolsToggleBtnRef).current?.focus();
     }
-  }, [isOpen, blockedRef, dialogRef, toggleBtnRef]);
+  }, [activePanel, dialogRef, chatDrawerRef, chatToggleBtnRef, kitchenToolsToggleBtnRef]);
 }
 
 function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
@@ -164,25 +196,27 @@ function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => v
 
 export function CookModeView({
   recipeTitle, versionNumber, data, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
-  generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, onClose,
+  generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(data.cookbook_steps ?? []);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
+  const prepUnsavedRef = useRef(false);
+  prepUnsavedRef.current = prepUnsaved;
+  const versionKey = chat?.activeVersionId ?? String(versionNumber);
+  const prevVersionKeyRef = useRef(versionKey);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
 
   const [prepChecklist, setPrepChecklist] = useState<{ prep: Record<string, boolean>; ingredients: Record<string, boolean> }>({ prep: {}, ingredients: {} });
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
-  const [showChatDrawer, setShowChatDrawer] = useState(false);
-  const [showKitchenTools, setShowKitchenTools] = useState(false);
+  const [activePanel, setActivePanel] = useState<CookOverlayPanel>(null);
+  const showChatDrawer = activePanel === 'chat';
+  const showKitchenTools = activePanel === 'tools';
 
-  const showChatDrawerRef = useRef(false);
-  showChatDrawerRef.current = showChatDrawer;
-  const showKitchenToolsRef = useRef(false);
-  showKitchenToolsRef.current = showKitchenTools;
-  const prevShowChatDrawerRef = useRef(false);
+  const activePanelRef = useRef<CookOverlayPanel>(null);
+  activePanelRef.current = activePanel;
   const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const kitchenToolsToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const chatDrawerRef = useRef<HTMLElement | null>(null);
@@ -190,18 +224,23 @@ export function CookModeView({
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    const versionChanged = prevVersionKeyRef.current !== versionKey;
+    prevVersionKeyRef.current = versionKey;
+    if (!versionChanged && prepUnsavedRef.current) return;
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
     setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
-  }, [data.prep_tasks, data.steps, data.cookbook_steps]);
+  }, [versionKey, data.prep_tasks, data.steps, data.cookbook_steps]);
 
   const allTimerSteps = useMemo(() => [...localSteps, ...localCookbookSteps], [localSteps, localCookbookSteps]);
   const wakeLockActive = useScreenWakeLock();
   const {
-    timers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
-    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer,
+    timers, customTimers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,
+    dismissRingingTimer, dismissAllRinging, toggleTimer, resetTimer, startCustomTimer, removeCustomTimer,
   } = useKitchenTimers(allTimerSteps);
+
+  useConsumePendingTimer(initialTimer, startCustomTimer, onConsumeInitialTimer);
 
   const hasRunningTimerRef = useRef(false);
   hasRunningTimerRef.current = hasRunningTimer;
@@ -221,8 +260,7 @@ export function CookModeView({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.repeat) {
-        if (showChatDrawerRef.current) setShowChatDrawer(false);
-        else if (showKitchenToolsRef.current) setShowKitchenTools(false);
+        if (activePanelRef.current) setActivePanel(null);
         else requestClose();
       } else if (e.key === 'Tab' && dialogRef.current) {
         trapTabKey(e, dialogRef.current);
@@ -241,14 +279,7 @@ export function CookModeView({
     if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) dialogRef.current.focus();
   }, [stage]);
 
-  useEffect(() => {
-    const wasOpen = prevShowChatDrawerRef.current;
-    prevShowChatDrawerRef.current = showChatDrawer;
-    if (!wasOpen && showChatDrawer) chatDrawerRef.current?.focus();
-    else if (wasOpen && !showChatDrawer && !dialogRef.current?.contains(document.activeElement)) chatToggleBtnRef.current?.focus();
-  }, [showChatDrawer]);
-
-  useRestoreFocusOnClose(showKitchenTools, showChatDrawerRef, dialogRef, kitchenToolsToggleBtnRef);
+  useCookOverlayFocus(activePanel, dialogRef, chatDrawerRef, chatToggleBtnRef, kitchenToolsToggleBtnRef);
 
   const effectivePrepTasks = useMemo(() => derivePrepTasks(localPrepTasks, data.ingredients), [localPrepTasks, data.ingredients]);
   const { hasBowls, groups: prepBowlGroups, ingredientBowls, bowlByLetter, taskToIngredientIds, ingredientToTaskIds } = useMemo(
@@ -335,12 +366,8 @@ export function CookModeView({
 
   const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, () => void handleSavePrep());
   const chatDrawerOpen = Boolean(chat && showChatDrawer);
-  const toggleChatDrawer = () => {
-    setShowChatDrawer((v) => {
-      if (!v) setShowKitchenTools(false);
-      return !v;
-    });
-  };
+  const togglePanel = (target: 'chat' | 'tools') => setActivePanel((p) => (p === target ? null : target));
+  const draftFromCookChat = chat?.onDraftFromChat ? handleDraftFromCookChat : undefined;
 
   return createPortal(
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="fixed inset-0 z-50 m-0 flex flex-col bg-cream outline-none">
@@ -355,10 +382,10 @@ export function CookModeView({
         doneStepsCount={doneStepsCount} localStepsCount={localSteps.length} activeStepsCount={activeSteps.length}
         hasChat={Boolean(chat)} chatIsStreaming={Boolean(chat?.isStreaming)} chatMessageCount={chat?.messages.length ?? 0}
         showChatDrawer={showChatDrawer} chatToggleBtnRef={chatToggleBtnRef}
-        onToggleChatDrawer={toggleChatDrawer}
+        onToggleChatDrawer={() => togglePanel('chat')}
         showKitchenTools={showKitchenTools}
         kitchenToolsToggleBtnRef={kitchenToolsToggleBtnRef}
-        onToggleKitchenTools={() => setShowKitchenTools((v) => !v)}
+        onToggleKitchenTools={() => togglePanel('tools')}
         onRequestClose={requestClose}
       />
 
@@ -367,12 +394,20 @@ export function CookModeView({
         chatDrawerOpen,
         data.ingredients,
         data.servings,
-        chat?.onDraftFromChat ? handleDraftFromCookChat : undefined,
-        () => setShowKitchenTools(false)
+        draftFromCookChat,
+        () => setActivePanel(null)
       )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <main ref={mainRef} inert={chatDrawerOpen} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+          <CustomTimersBar
+            customTimers={customTimers}
+            timers={timers}
+            onToggleTimer={toggleTimer}
+            onResetTimer={resetTimer}
+            onDismissRingingTimer={dismissRingingTimer}
+            onRemoveTimer={removeCustomTimer}
+          />
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <CookPrepStage
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}
@@ -404,8 +439,9 @@ export function CookModeView({
           <CookChatDrawer
             chat={chat}
             drawerRef={chatDrawerRef}
-            onClose={() => setShowChatDrawer(false)}
-            onDraftFromChat={chat.onDraftFromChat ? handleDraftFromCookChat : undefined}
+            onStartTimer={(seconds, label) => { startCustomTimer(seconds, label); }}
+            onClose={() => setActivePanel(null)}
+            onDraftFromChat={draftFromCookChat}
           />
         )}
       </div>

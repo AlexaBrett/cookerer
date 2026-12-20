@@ -133,6 +133,7 @@ function RecipeScalerTab({
           <Button
             variant="softTerracotta"
             size="xs"
+            disabled={servingsInvalid}
             icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
             onClick={() => onDraftScaled(draftInstruction)}
           >

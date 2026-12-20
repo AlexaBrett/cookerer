@@ -95,6 +95,8 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "powdered sugar": ("powdered / icing sugar", 120.0),
     "icing sugar": ("powdered / icing sugar", 120.0),
     "confectioners sugar": ("powdered / icing sugar", 120.0),
+    "10x sugar": ("powdered / icing sugar", 120.0),
+    "10x powdered sugar": ("powdered / icing sugar", 120.0),
     "brown sugar": ("packed brown sugar", 213.0),
     "caster sugar": ("caster / granulated sugar", 200.0),
     "granulated sugar": ("granulated sugar", 200.0),
@@ -116,6 +118,8 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "oil": ("cooking oil", 218.0),
     # Dairy & liquids (water uses exact US_CUP_ML so 1 L = 1000 g exactly)
     "whipped cream": ("whipped cream", 120.0),
+    "whipped heavy cream": ("whipped cream", 120.0),
+    "whipped double cream": ("whipped cream", 120.0),
     "ice cream": ("ice cream", 132.0),
     "cream cheese": ("cream cheese", 232.0),
     "sour cream": ("sour cream", 230.0),
@@ -123,6 +127,8 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "coconut cream": ("coconut cream", 240.0),
     "double cream": ("heavy / double cream", 238.0),
     "heavy cream": ("heavy / double cream", 238.0),
+    "heavy whipping cream": ("heavy / double cream", 238.0),
+    "whipping cream": ("heavy / double cream", 238.0),
     "single cream": ("single cream", 240.0),
     "cream": ("heavy / double cream", 238.0),
     "greek yogurt": ("yoghurt", 245.0),
@@ -136,36 +142,67 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "instant milk powder": ("instant nonfat dry milk", 68.0),
     "instant powdered milk": ("instant nonfat dry milk", 68.0),
     "nonfat dry milk": ("nonfat dry milk", 120.0),
+    "nonfat milk powder": ("nonfat dry milk", 120.0),
     "skim milk powder": ("nonfat dry milk", 120.0),
     "whole milk powder": ("whole dry milk powder", 128.0),
+    "instant whole milk powder": ("whole dry milk powder", 128.0),
+    "instant whole dry milk": ("whole dry milk powder", 128.0),
     "dry whole milk": ("whole dry milk powder", 128.0),
     "powdered whole milk": ("whole dry milk powder", 128.0),
+    "milk dry": ("whole dry milk powder", 128.0),
     "powdered milk": ("whole dry milk powder", 128.0),
     "milk powder": ("whole dry milk powder", 128.0),
     "dry milk": ("whole dry milk powder", 128.0),
     "coconut milk": ("coconut milk", 240.0),
     "buttermilk": ("buttermilk", 245.0),
+    "whole milk": ("milk", 244.0),
+    "skim milk": ("milk", 244.0),
+    "2% milk": ("milk", 244.0),
+    "low fat milk": ("milk", 244.0),
     "milk": ("milk", 244.0),
     "water": ("water", US_CUP_ML),
     "stock": ("stock / broth", 240.0),
+    "chicken stock": ("stock / broth", 240.0),
+    "vegetable stock": ("stock / broth", 240.0),
+    "beef stock": ("stock / broth", 240.0),
     "broth": ("stock / broth", 240.0),
+    "chicken broth": ("stock / broth", 240.0),
+    "vegetable broth": ("stock / broth", 240.0),
+    "beef broth": ("stock / broth", 240.0),
     # Grains, crumbs & pantry
     "cooked rice": ("cooked rice", 158.0),
+    "cooked white rice": ("cooked rice", 158.0),
+    "cooked brown rice": ("cooked rice", 158.0),
+    "cooked basmati rice": ("cooked rice", 158.0),
+    "cooked jasmine rice": ("cooked rice", 158.0),
+    "cooked long grain rice": ("cooked rice", 158.0),
+    "white rice": ("uncooked rice", 185.0),
+    "brown rice": ("uncooked rice", 185.0),
     "basmati rice": ("uncooked rice", 185.0),
+    "jasmine rice": ("uncooked rice", 185.0),
+    "long grain rice": ("uncooked rice", 185.0),
     "risotto rice": ("uncooked risotto rice", 200.0),
     "arborio rice": ("uncooked risotto rice", 200.0),
     "rice": ("uncooked rice", 185.0),
     "steel cut oats": ("steel-cut oats", 156.0),
     "rolled oats": ("rolled oats", 90.0),
+    "old fashioned oats": ("rolled oats", 90.0),
     "oats": ("rolled oats", 90.0),
     "panko breadcrumbs": ("panko breadcrumbs", 60.0),
     "panko": ("panko breadcrumbs", 60.0),
+    "fresh soft breadcrumbs": ("fresh soft breadcrumbs", 45.0),
     "fresh breadcrumbs": ("fresh soft breadcrumbs", 45.0),
+    "soft breadcrumbs": ("fresh soft breadcrumbs", 45.0),
+    "dry breadcrumbs": ("dry breadcrumbs", 108.0),
     "breadcrumbs": ("dry breadcrumbs", 108.0),
+    "unsweetened cocoa powder": ("cocoa powder", 85.0),
+    "unsweetened cocoa": ("cocoa powder", 85.0),
     "cocoa powder": ("cocoa powder", 85.0),
     "cocoa": ("cocoa powder", 85.0),
     "shredded parmesan": ("shredded parmesan", 80.0),
+    "parmesan shredded": ("shredded parmesan", 80.0),
     "parmesan": ("grated parmesan", 100.0),
+    "parmigiano reggiano": ("grated parmesan", 100.0),
     "tomato paste": ("tomato purée / paste", 262.0),
     "tomato puree": ("tomato purée / paste", 262.0),
     # Salts & leaveners
@@ -174,6 +211,7 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "diamond crystal kosher salt": ("Diamond Crystal kosher salt", 128.0),
     "kosher salt": ("kosher salt (Diamond Crystal; Morton ~240 g/cup)", 128.0),
     "maldon sea salt": ("flaky sea salt", 120.0),
+    "maldon flaky sea salt": ("flaky sea salt", 120.0),
     "maldon salt": ("flaky sea salt", 120.0),
     "flaky sea salt": ("flaky sea salt", 120.0),
     "flaky salt": ("flaky sea salt", 120.0),
@@ -186,15 +224,21 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "salt": ("fine table salt", 288.0),
     "baking powder": ("baking powder", 192.0),
     "baking soda": ("baking soda", 220.0),
+    "bicarbonate of soda": ("baking soda", 220.0),
 }
 
-_DENSITY_PATTERNS: list[tuple[re.Pattern[str], str, float]] = [
-    (re.compile(rf"(?:^|\b){re.escape(key)}$"), label, grams_per_cup / US_CUP_ML)
-    for key, (label, grams_per_cup) in sorted(INGREDIENT_GRAMS_PER_CUP.items(), key=lambda kv: len(kv[0]), reverse=True)
-]
-_TRAILING_STATE_RE = re.compile(
-    r"(?:(?:,\s*|\s+)(?:melted|softened|sifted|packed|grated|finely grated|room temperature|chilled|cold|warm|hot|unsalted|salted|dry|uncooked|raw))+$",
-    re.IGNORECASE,
+# Density-neutral modifiers safe to strip only if the exact phrase is not already in INGREDIENT_GRAMS_PER_CUP.
+# Density-changing qualifiers (dry, shredded, whipped, frozen, cooked, puffed, instant, unsweetened) are intentionally excluded.
+_SAFE_LEADING_MODS: tuple[str, ...] = (
+    "extra virgin", "cold pressed", "room temperature", "lightly packed", "firmly packed",
+    "finely grated", "freshly grated", "full fat", "unsalted", "salted", "melted", "softened",
+    "sifted", "packed", "grated", "organic", "raw", "uncooked", "pure", "virgin", "chilled",
+    "cold", "warm", "unbleached", "bleached", "plain", "natural", "light", "dark", "fine",
+)
+_SAFE_TRAILING_MODS: tuple[str, ...] = (
+    "room temperature", "lightly packed", "firmly packed", "finely grated", "freshly grated",
+    "melted", "softened", "sifted", "packed", "grated", "chilled", "cold", "warm", "hot",
+    "unsalted", "salted", "uncooked", "raw",
 )
 _METRIC_UNITS: frozenset[str] = frozenset({"mg", "g", "kg", "ml", "l"})
 
@@ -231,14 +275,14 @@ _REVERSED_CONVERSION_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Explicit temperature signals (linear-time O(N): each optional [ \t]* is anchored after a required token).
+# Explicit temperature signals (linear-time O(N): captures optional first unit so mixed-unit pairs like "180°C to 350°F" stay accurate).
 _TEMP_RANGE_OR_SINGLE_RE = re.compile(
-    r"(?<![\w°])(-?\d+(?:\.\d+)?)"
-    r"(?:[ \t]*(?:°[ \t]*)?(?:[cf][ \t]*)?[-–—][ \t]*(-?\d+(?:\.\d+)?)"
-    r"|(?:[ \t]+(?:°[ \t]*)?(?:[cf][ \t]+)?|°[ \t]*(?:[cf][ \t]+)?)to[ \t]+(-?\d+(?:\.\d+)?))?"
-    r"(?:[ \t]*°[ \t]*(c|f)|[ \t]*(?:degrees?|deg\.?)[ \t]*(c|f|celsius|fahrenheit|centigrade)|"
-    r"[ \t]+(celsius|fahrenheit|centigrade)|"
-    r"[ \t]*(c|f)(?=[ \t]+(?:to|in|into)[ \t]+(?:°[ \t]*)?(?:c|f|celsius|fahrenheit)\b))\b",
+    r"(?<![\w°])(?P<n1>-?\d+(?:\.\d+)?)"
+    r"(?:[ \t]*(?:°[ \t]*)?(?:(?P<u1_dash>[cf])[ \t]*)?[-–—][ \t]*(?P<n2_dash>-?\d+(?:\.\d+)?)"
+    r"|(?:[ \t]+(?:°[ \t]*)?(?:(?P<u1_sp>[cf])[ \t]+)?|°[ \t]*(?:(?P<u1_deg>[cf])[ \t]+)?)to[ \t]+(?P<n2_to>-?\d+(?:\.\d+)?))?"
+    r"(?:[ \t]*°[ \t]*(?P<u2_deg>c|f)|[ \t]*(?:degrees?|deg\.?)[ \t]*(?P<u2_word>c|f|celsius|fahrenheit|centigrade)|"
+    r"[ \t]+(?P<u2_full>celsius|fahrenheit|centigrade)|"
+    r"[ \t]*(?P<u2_bare>c|f)(?=[ \t]+(?:to|in|into)[ \t]+(?:°[ \t]*)?(?:c|f|celsius|fahrenheit)\b))\b",
     re.IGNORECASE,
 )
 
@@ -335,53 +379,42 @@ def normalize_unit(raw: str) -> str | None:
 
 
 def _normalize_ingredient_name(ingredient: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", ingredient.strip().lower())
+    raw = ingredient.strip()
+    if not raw or len(raw) > 80:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", raw.lower())
     ascii_text = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    norm = re.sub(r"['’]", "", ascii_text).replace("-", " ")
-    norm = re.sub(r"\s+", " ", norm).strip(" ,.")
-    norm = norm.replace("yoghurt", "yogurt").replace("self rising", "self raising")
-    return _TRAILING_STATE_RE.sub("", norm).strip(" ,.")
+    norm = re.sub(r"['’]s\b", "", ascii_text)
+    norm = re.sub(r"['’]", "", norm).replace("-", " ")
+    norm = re.sub(r"[,\s]+", " ", norm).strip(" .")
+    return norm.replace("yoghurt", "yogurt").replace("self rising", "self raising").replace("skimmed", "skim")
 
 
-_QUALIFIED_DENSITY_RULES: tuple[tuple[frozenset[str], str | None, tuple[str, float] | None], ...] = (
-    (frozenset({"puffed"}), "rice", None),
-    (frozenset({"cooked"}), "rice", ("cooked rice", 158.0 / US_CUP_ML)),
-    (frozenset({"shredded", "parmesan"}), None, ("shredded parmesan", 80.0 / US_CUP_ML)),
-    (frozenset({"morton", "kosher", "salt"}), None, ("Morton kosher salt", 240.0 / US_CUP_ML)),
-)
-
-
-def _resolve_dry_milk_density(norm: str, words: set[str]) -> tuple[bool, tuple[str, float] | None]:
-    if "instant" in words and any(p in norm for p in ("dry milk", "milk powder", "powdered milk")):
-        return True, ("instant nonfat dry milk", 68.0 / US_CUP_ML)
-    if norm.endswith("milk") and words & {"dry", "powdered"}:
-        if words & {"nonfat", "skim"}:
-            return True, ("nonfat dry milk", 120.0 / US_CUP_ML)
-        return True, ("whole dry milk powder", 128.0 / US_CUP_ML)
-    return False, None
-
-
-def _resolve_qualified_density(norm: str) -> tuple[bool, tuple[str, float] | None]:
-    """Handle multi-word qualifier combos & block misleading 1-word suffix fallbacks."""
-    words = set(re.findall(r"[a-z0-9]+", norm))
-    for req_words, suffix, result in _QUALIFIED_DENSITY_RULES:
-        if req_words <= words and (suffix is None or norm.endswith(suffix)):
-            return True, result
-    return _resolve_dry_milk_density(norm, words)
+def _strip_one_safe_modifier(norm: str) -> str | None:
+    for mod in _SAFE_TRAILING_MODS:
+        suffix = f" {mod}"
+        if norm.endswith(suffix):
+            return norm[: -len(suffix)].strip()
+    for mod in _SAFE_LEADING_MODS:
+        prefix = f"{mod} "
+        if norm.startswith(prefix):
+            return norm[len(prefix) :].strip()
+    return None
 
 
 def lookup_ingredient_density(ingredient: str | None) -> tuple[str, float] | None:
     if not ingredient:
         return None
     norm = _normalize_ingredient_name(ingredient)
-    if not norm:
-        return None
-    handled, qualified = _resolve_qualified_density(norm)
-    if handled:
-        return qualified
-    for pattern, label, g_per_ml in _DENSITY_PATTERNS:
-        if pattern.search(norm):
-            return label, g_per_ml
+    for _ in range(5):
+        if not norm:
+            return None
+        if entry := INGREDIENT_GRAMS_PER_CUP.get(norm):
+            return entry[0], entry[1] / US_CUP_ML
+        stripped = _strip_one_safe_modifier(norm)
+        if not stripped:
+            return None
+        norm = stripped
     return None
 
 
@@ -516,16 +549,21 @@ def _format_single_temp(raw_num: str, src: str) -> str | None:
     return f"- {raw_num}{res.from_unit} = **{exact_text}{res.to_unit}**{oven_note}"
 
 
+def _extract_temp_pairs(m: re.Match[str]) -> list[tuple[str, str]]:
+    u2_tok = next((m.group(k) for k in ("u2_deg", "u2_word", "u2_full", "u2_bare") if m.group(k)), "").lower()
+    src2 = "c" if u2_tok.startswith("c") else "f"
+    u1_tok = next((m.group(k) for k in ("u1_dash", "u1_sp", "u1_deg") if m.group(k)), "").lower()
+    src1 = u1_tok or src2
+    second = m.group("n2_dash") or m.group("n2_to")
+    return [(m.group("n1"), src1), *(([(second, src2)]) if second else [])]
+
+
 def _collect_temp_conversion_lines(user_text: str, used_spans: list[tuple[int, int]], seen: set[str]) -> list[str]:
     out: list[str] = []
     for m in _TEMP_RANGE_OR_SINGLE_RE.finditer(user_text):
         if any(m.start() < end and m.end() > start for start, end in used_spans):
             continue
-        unit_tok = next((g for g in m.groups()[3:] if g), "").lower()
-        src = "c" if unit_tok.startswith("c") else "f"
-        second = m.group(2) or m.group(3)
-        nums = [m.group(1)] + ([second] if second else [])
-        for raw_num in nums:
+        for raw_num, src in _extract_temp_pairs(m):
             line = _format_single_temp(raw_num, src)
             if line and line not in seen:
                 seen.add(line)

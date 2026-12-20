@@ -128,10 +128,19 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(1, "cup", "g", "instant dry milk").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "instant nonfat dry milk").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "instant nonfat milk powder").value == pytest.approx(68.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "instant whole milk powder").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "nonfat dry milk").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "nonfat milk powder").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "skimmed milk powder").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "dry whole milk").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "milk, dry").value == pytest.approx(128.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "Morton's kosher salt").value == pytest.approx(240.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "Morton coarse kosher salt").value == pytest.approx(240.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "coarse salt").value == pytest.approx(230.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "fresh soft breadcrumbs").value == pytest.approx(45.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "soft breadcrumbs").value == pytest.approx(45.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "whipped heavy cream").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "10x sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "cooked basmati rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "steel-cut oats").value == pytest.approx(156.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "shredded parmesan").value == pytest.approx(80.0, rel=1e-3)  # type: ignore[union-attr]
@@ -141,13 +150,20 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(1, "cup", "g", "oat flour").value == pytest.approx(92.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "potato flour").value == pytest.approx(160.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "clarified butter").value == pytest.approx(205.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "extra virgin olive oil").value == pytest.approx(216.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "unsalted butter, softened").value == pytest.approx(227.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "cooked rice").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "rice flour").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "butter, melted").value == pytest.approx(227.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "confectioners' sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
 
-    # Modifier-word collisions & unknown ingredients must return None instead of wrong densities
-    for unknown in ("mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans", "milk chocolate", "cream of tartar", "puffed rice"):
+    # Modifier-word collisions, compound foods & unknown ingredients must return None instead of wrong densities
+    for unknown in (
+        "mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans",
+        "milk chocolate", "cream of tartar", "puffed rice", "cauliflower rice", "instant rice",
+        "crispy rice", "marshmallow cream", "whipped butter", "apple butter", "frozen yogurt",
+        "hot cocoa", "cooked polenta", "unsweetened condensed milk",
+    ):
         assert convert_measurement(1, "cup", "g", unknown) is None
 
     # Negative non-temperature values are rejected
@@ -189,6 +205,9 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Can you convert 2c butter?",
         "Convert 1-2 cups of flour to g",
         "Convert -5 cups to ml",
+        "How many grams in 2 cups of flour and 1 tbsp of sugar?",
+        "How many grams in 1 cup of flour instead of butter?",
+        "Convert 1 cup of water with salt to g",
         "Is this recipe enough for 6 people?",
         "I cooked for 6 people last time",
         "Scale to 100 servings",
@@ -260,6 +279,13 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "356°F" in to_range_temp and "392°F" in to_range_temp
     neg_range_temp = compute_verified_kitchen_math("Freeze at -18 - -10°C", recipe)
     assert "-0.4°F" in neg_range_temp and "14°F" in neg_range_temp
+    # Mixed-unit temperature pairs must preserve each number's own unit
+    mixed_c_to_f = compute_verified_kitchen_math("Change oven from 180°C to 350°F", recipe)
+    assert "180°C = **356°F**" in mixed_c_to_f and "350°F = **176.7°C**" in mixed_c_to_f and "82.2°C" not in mixed_c_to_f
+    mixed_f_to_c = compute_verified_kitchen_math("Change oven from 350°F to 180°C", recipe)
+    assert "350°F = **176.7°C**" in mixed_f_to_c and "180°C = **356°F**" in mixed_f_to_c and "662°F" not in mixed_f_to_c
+    mixed_dash = compute_verified_kitchen_math("180°C - 350°F", recipe)
+    assert "180°C = **356°F**" in mixed_dash and "350°F = **176.7°C**" in mixed_dash
 
     # Reversed conversion phrasing including "is"
     assert "120 g" in compute_verified_kitchen_math("How many grams is 1 cup of flour?", recipe)
