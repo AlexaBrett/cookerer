@@ -291,7 +291,7 @@ _CONVERSION_RE = re.compile(
 _REVERSED_CONVERSION_RE = re.compile(
     rf"\bhow[ \t]+many[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)[ \t]+(?:(?:are[ \t]+)?(?:in|make)|is)[ \t]+"
     rf"({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
-    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?(?=[?.!\n]|$|[ \t]+(?:and|or)[ \t]+how\b)",
+    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?(?=[?.!;\n]|$|(?:,[ \t]+|[ \t]+)(?:and|or)[ \t]+how\b)",
     re.IGNORECASE,
 )
 
@@ -325,7 +325,7 @@ _SCALE_BY_RE = re.compile(
 _BATCH_MULT_RE = re.compile(
     rf"(?:\b(?:make|cook|do|scale(?:\s+to)?)\s+(?:a\s+)?({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)"
     r"(?:(?=$|[.,!?;:\n)])|[ \t]+(?:(?:the|this)[ \t]+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)|"
-    rf"(?<![/\w\-–—.])({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)\s+(?:the\s+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)",
+    rf"(?<![/\w\-–—.])({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)\s+(?:(?:the|this)\s+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)",
     re.IGNORECASE,
 )
 _NAMED_SCALE_RE = re.compile(

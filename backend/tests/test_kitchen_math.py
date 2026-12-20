@@ -304,6 +304,8 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "2.5 servings (0.63× from 4)" in compute_verified_kitchen_math("scale to 2-1/2 servings", recipe)
     assert "1.5×" in compute_verified_kitchen_math("make a 1-1/2x batch", recipe)
     assert "2.5×" in compute_verified_kitchen_math("2-1/2x the batch", recipe)
+    assert "2×" in compute_verified_kitchen_math("2x this batch", recipe)
+    assert "0.5×" in compute_verified_kitchen_math("0.5x this recipe", recipe)
     assert "8 servings (2× from 4)" in compute_verified_kitchen_math("scale from 4 servings to 8 servings", recipe)
     assert "6 servings (1.5× from 4)" in compute_verified_kitchen_math("scale from 2 servings to 6 servings", recipe)
     assert "2 servings (0.5× from 4)" in compute_verified_kitchen_math("scale down from 4 servings to 2 servings", recipe)
@@ -332,6 +334,10 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "236.6 ml" in prose_d and "29.6 ml" not in prose_d
     multi_rev = compute_verified_kitchen_math("How many ml in 1 cup and how many tsp in 1 tbsp?", recipe)
     assert "236.6 ml" in multi_rev and "3 tsp" in multi_rev
+    multi_rev_comma = compute_verified_kitchen_math("How many ml in 1 cup, and how many tsp in 1 tbsp?", recipe)
+    assert "236.6 ml" in multi_rev_comma and "3 tsp" in multi_rev_comma
+    multi_rev_semi = compute_verified_kitchen_math("How many ml in 1 cup; how many tsp in 1 tbsp?", recipe)
+    assert "236.6 ml" in multi_rev_semi and "3 tsp" in multi_rev_semi
     assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
 
     # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)
