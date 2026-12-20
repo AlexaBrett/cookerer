@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -242,10 +243,58 @@ class ChatHistoryOut(BaseModel):
     context_summary: ChatContextSummary
 
 
+def _clamp_timer_int(v: Any, lo: int, hi: int) -> Any:
+    if isinstance(v, bool):
+        raise ValueError("Timer seconds must be a number, not a boolean.")
+    if isinstance(v, int):
+        return max(lo, min(hi, v))
+    if isinstance(v, float) and math.isfinite(v):
+        return max(lo, min(hi, int(v)))
+    return v
+
+
+class ActiveTimerContext(BaseModel):
+    label: StrippedText = Field(..., min_length=1, max_length=120)
+    remaining_seconds: int = Field(..., ge=0, le=86400)
+    total_seconds: int = Field(..., ge=1, le=86400)
+    status: Literal["running", "paused", "finished", "ringing"]
+
+    @field_validator("remaining_seconds", mode="before")
+    @classmethod
+    def _clamp_remaining(cls, v: Any) -> Any:
+        return _clamp_timer_int(v, 0, 86400)
+
+    @field_validator("total_seconds", mode="before")
+    @classmethod
+    def _clamp_total(cls, v: Any) -> Any:
+        return _clamp_timer_int(v, 1, 86400)
+
+
+class CookModeContext(BaseModel):
+    stage: Literal["prep", "cook"]
+    mode: Literal["prepare_first", "prep_as_you_go", "cookbook_prose"]
+    done_prep_count: int = Field(default=0, ge=0, le=500)
+    total_prep_count: int = Field(default=0, ge=0, le=500)
+    done_steps_count: int = Field(default=0, ge=0, le=200)
+    total_steps_count: int = Field(default=0, ge=0, le=200)
+    current_step_number: int | None = Field(default=None, ge=1, le=200)
+    current_step_text: OptTrimmedStr = Field(default=None, max_length=500)
+    active_timers: list[ActiveTimerContext] = Field(default_factory=list, max_length=20)
+
+    @field_validator("current_step_text", mode="before")
+    @classmethod
+    def _truncate_step_text(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return f"{trimmed[:499].rstrip()}…" if len(trimmed) > 500 else trimmed
+        return v
+
+
 class ChatRequest(BaseModel):
     message: StrippedText = Field(..., min_length=1, max_length=8000)
     version_id: str | None = None
     draft_data: RecipeData | None = None
+    cook_context: CookModeContext | None = None
 
 
 class UpdateChatRequest(ChatRequest):

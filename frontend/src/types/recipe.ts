@@ -162,3 +162,22 @@ export interface OllamaModelInfo {
   name: string; size: number | null; modified_at: string | null;
   parameter_size: string | null; quantization_level: string | null;
 }
+
+export interface ActiveTimerContext {
+  label: string;
+  remaining_seconds: number;
+  total_seconds: number;
+  status: 'running' | 'paused' | 'finished' | 'ringing';
+}
+
+export interface CookModeContext {
+  stage: 'prep' | 'cook';
+  mode: 'prepare_first' | 'prep_as_you_go' | 'cookbook_prose';
+  done_prep_count: number;
+  total_prep_count: number;
+  done_steps_count: number;
+  total_steps_count: number;
+  current_step_number: number | null;
+  current_step_text: string | null;
+  active_timers: ActiveTimerContext[];
+}

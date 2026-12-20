@@ -108,7 +108,7 @@ function TimerActionButton({
       size="xs"
       disabled={disabled}
       onClick={handleClick}
-      icon={recentlyStarted ? <Check className="h-3 w-3 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 text-terracotta" aria-hidden="true" />}
+      icon={recentlyStarted ? <Check className="h-3 w-3 shrink-0 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 shrink-0 text-terracotta" aria-hidden="true" />}
     >
       {recentlyStarted ? `Started · ${dur} (${action.label})` : `Start ${dur} timer · ${action.label}`}
     </Button>
@@ -149,7 +149,7 @@ function SaveNoteActionCard({
           size="xs"
           disabled={disabled || saving || isSaved}
           onClick={() => void handleSave()}
-          icon={isSaved ? <Check className="h-3 w-3" aria-hidden="true" /> : <NotebookPen className="h-3 w-3" aria-hidden="true" />}
+          icon={isSaved ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
         >
           {isSaved ? `Saved to ${verLabel} notes` : saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
         </Button>
