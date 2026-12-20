@@ -211,8 +211,14 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Can you convert 2c butter?",
         "Convert 1-2 cups of flour to g",
         "Convert 1 - 2 cups to ml",
+        "Convert 1 to 2 cups to ml",
+        "Convert 2 to 3 tbsp to ml",
+        "Convert ½ - ¾ cup to ml",
+        "Convert 1½ - 2½ cups to ml",
         "Convert 1/2 - 3/4 cup to ml",
         "Convert 1 1/2 - 2 1/2 cups to ml",
+        "Bake at .5°C",
+        "Convert 1/2°C to F",
         "Convert -5 cups to ml",
         "Convert 1/2-3/4 cup to ml",
         "Convert 1/4-1/2 tsp to ml",
@@ -246,6 +252,7 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Scale this recipe to -2 servings",
         "Scale to 2-2 1/2 servings",
         "Scale to 1 1/2-2 1/2 servings",
+        "Scale to 2 to 3 servings",
         "Scale to -1 1/2 servings",
         "-2x the recipe",
         ".5x the recipe",
@@ -271,8 +278,11 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     for bad_scale in ("Scale to 24 servings", "Scale to 20 guests", "Scale to 2.5 servings"):
         assert compute_verified_kitchen_math(bad_scale, no_servings_recipe) == ""
 
-    # "Scale this recipe by/to N" works (including KitchenToolsPanel's button instruction without servings)
+    # "Scale this recipe by/to N" works (including sentence-final periods & KitchenToolsPanel's button instruction)
     assert "1.5×" in compute_verified_kitchen_math("Scale this recipe by 1.5", no_servings_recipe)
+    assert "1.5×" in compute_verified_kitchen_math("Scale this recipe by 1.5.", no_servings_recipe)
+    assert "2×" in compute_verified_kitchen_math("Scale by 2.", no_servings_recipe)
+    assert "0.5×" in compute_verified_kitchen_math("Scale by 0.5. Keep salt low.", no_servings_recipe)
     assert "2×" in compute_verified_kitchen_math("Scale this recipe by 2× and adjust ingredient quantities accordingly.", no_servings_recipe)
     assert "2×" in compute_verified_kitchen_math("Scale this recipe to 2×", no_servings_recipe)
 
@@ -299,6 +309,17 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "2 servings (0.5× from 4)" in compute_verified_kitchen_math("scale down from 4 servings to 2 servings", recipe)
     assert "8 servings (2× from 4)" in compute_verified_kitchen_math("scale up from 4 servings to 8 servings", recipe)
     assert "2 servings (0.5× from 4)" in compute_verified_kitchen_math("scale this recipe down from 4 servings to 2 servings", recipe)
+    assert "6 servings (1.5× from 4)" in compute_verified_kitchen_math("Adjust recipe from 4 servings to 6 servings", recipe)
+    assert "8 servings (2× from 4)" in compute_verified_kitchen_math("Scale my recipe from 4 servings to 8 servings", recipe)
+    assert "6 servings (1.5× from 4)" in compute_verified_kitchen_math("Scale from 4 to 6 servings", recipe)
+
+    # Multiple conversions in one prompt split cleanly instead of cross-wiring
+    multi_a = compute_verified_kitchen_math("Convert 1 cup to ml and 2 tbsp to tsp", recipe)
+    assert "236.6 ml" in multi_a and "6 tsp" in multi_a and "48 tsp" not in multi_a
+    multi_b = compute_verified_kitchen_math("What is 100 g to oz and 1 lb to kg?", recipe)
+    assert "3.53 oz" in multi_b and "0.45 kg" in multi_b and "0.1 kg" not in multi_b
+    multi_c = compute_verified_kitchen_math("Convert 2 cups to ml, 3 oz to g", recipe)
+    assert "473.2 ml" in multi_c and "85 g" in multi_c
     assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
 
     # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)
@@ -362,6 +383,11 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "180°C = **356°F**" in mixed_dash and "350°F = **176.7°C**" in mixed_dash
     compact_mixed = compute_verified_kitchen_math("180C to 350°F", recipe)
     assert "180°C = **356°F**" in compact_mixed and "350°F = **176.7°C**" in compact_mixed
+    # Prose labels before temperature dashes must not convert the step number as a temperature
+    step_temp = compute_verified_kitchen_math("Step 1 - 180°C", recipe)
+    assert "180°C = **356°F**" in step_temp and "1°C" not in step_temp
+    part_temp = compute_verified_kitchen_math("Part 2 - 350°F", recipe)
+    assert "350°F = **176.7°C**" in part_temp and "2°F" not in part_temp
     # Failed density lookup must not swallow a valid embedded temperature
     embedded_temp = compute_verified_kitchen_math("1 cup mystery at 180 Celsius to g", recipe)
     assert "180°C = **356°F**" in embedded_temp
@@ -369,9 +395,14 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     # Reversed conversion phrasing including "is"
     assert "120 g" in compute_verified_kitchen_math("How many grams is 1 cup of flour?", recipe)
 
-    # ReDoS regression guard: whitespace-padded temperature strings must run in linear time
+    # ReDoS & O(N) prefix-scan regression guard
     t0 = time.perf_counter()
-    for adversarial in ("180" + " " * 2000 + "C", "180 C to" + " " * 2000 + "X", "180" + " " * 2000 + "to" + " " * 2000 + "X"):
+    for adversarial in (
+        "180" + " " * 2000 + "C",
+        "180 C to" + " " * 2000 + "X",
+        "180" + " " * 2000 + "to" + " " * 2000 + "X",
+        "1 cup to ml " * 5000,
+    ):
         compute_verified_kitchen_math(adversarial, recipe)
     assert (time.perf_counter() - t0) < 0.25
 

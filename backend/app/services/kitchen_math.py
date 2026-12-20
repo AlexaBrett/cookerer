@@ -279,7 +279,7 @@ _NUM_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+[ \t]*[¼½¾⅓⅔⅛
 _ING_TOKEN = r"[a-z0-9][a-z0-9 \t,\-'’%éèêîïàâç]{0,36}?"
 _CONVERSION_RE = re.compile(
     rf"(?<![/\w\-–—.])({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
-    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?"
+    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))??"
     rf"[ \t]+(?:to|in|into|as)[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)",
     re.IGNORECASE,
 )
@@ -292,7 +292,7 @@ _REVERSED_CONVERSION_RE = re.compile(
 
 # Explicit temperature signals (linear-time O(N): captures optional first unit so mixed-unit pairs like "180°C to 350°F" stay accurate).
 _TEMP_RANGE_OR_SINGLE_RE = re.compile(
-    r"(?<![\w°])(?P<n1>-?\d+(?:\.\d+)?)"
+    r"(?<![\w°.])(?<!\d/)(?P<n1>-?\d+(?:\.\d+)?)"
     r"(?:[ \t]*(?:°[ \t]*)?(?:(?P<u1_dash>[cf])[ \t]*)?[-–—][ \t]*(?P<n2_dash>-?\d+(?:\.\d+)?)"
     r"|(?:[ \t]+(?:°[ \t]*)?(?:(?P<u1_sp>[cf])[ \t]+)?|°[ \t]*(?:(?P<u1_deg>[cf])[ \t]+)?|(?P<u1_bare>[cf])[ \t]+)to[ \t]+(?P<n2_to>-?\d+(?:\.\d+)?))?"
     r"(?:[ \t]*°[ \t]*(?P<u2_deg>c|f)|[ \t]*(?:degrees?|deg\.?)[ \t]*(?P<u2_word>c|f|celsius|fahrenheit|centigrade)|"
@@ -305,7 +305,7 @@ _SERVINGS_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)")
 _FACTOR_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 _TARGET_SERVINGS_RE = re.compile(
     r"\b(?:scale|adjust|convert|resize|adapt|change|make\s+(?:this|the\s+recipe|it)|(?:this\s+)?recipe\s+(?:for|to))\b"
-    r"(?:[ \t]+(?:(?:this|the)[ \t]+recipe|this|it))?"
+    r"(?:[ \t]+(?:(?:(?:this|the|my)[ \t]+)?recipe|this|it))?"
     r"(?:[ \t]+(?:down|up))?"
     rf"(?:[ \t]+from[ \t]+{_FACTOR_TOKEN}(?:[ \t]+(?:servings?|portions?|people|guests))?)?"
     rf"[^.!?\n]{{0,24}}?(?<![/\w\-–—.])({_FACTOR_TOKEN})(?![/\d.])\s*(?:servings?|portions?|people|guests)\b",
@@ -313,7 +313,7 @@ _TARGET_SERVINGS_RE = re.compile(
 )
 _SCALE_BY_RE = re.compile(
     r"\bscale[ \t]+(?:(?:(?:this|the)[ \t]+recipe|this|it)[ \t]+)?(?:(?P<dir>down|up)[ \t]+)?(?P<prep>by|to)[ \t]+"
-    rf"(?P<factor>{_FACTOR_TOKEN})(?![\d./%])"
+    rf"(?P<factor>{_FACTOR_TOKEN})(?![\d/%]|\.\d)"
     r"(?:[ \t]*(?P<mult>[x×](?!\w)|times\b)|(?=$|[.,!?;:\n)]|[ \t]+(?:and|or|for|please|then|so|but|if|before|after|when|while|with|instead|right|now)\b))",
     re.IGNORECASE,
 )
@@ -521,17 +521,26 @@ def _valid_scale_factor(factor: float | None) -> bool:
     return factor is not None and (0.1 - 1e-9) <= factor <= (20.0 + 1e-9) and abs(factor - 1.0) > 1e-6
 
 
-_MIXED_NEG_CONT_RE = re.compile(r"[-–—]\s*\d+[ \t]+$")
-_SPACED_RANGE_CONT_RE = re.compile(r"(?:(?P<prev>[a-z]+)[ \t]+)?\b\d+(?:\.\d+|/\d+)?[ \t]+[-–—][ \t]+$", re.IGNORECASE)
+_MIXED_NEG_CONT_RE = re.compile(r"[-–—][ \t]*\d+[ \t]+$")
+_RANGE_LEFT_NUM = r"(?:\d+(?:\.\d+|/\d+)?|\d*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚])"
+_SPACED_RANGE_CONT_RE = re.compile(
+    rf"(?:(?P<prev>[a-z]+)[ \t]+)?(?<![\w/]){_RANGE_LEFT_NUM}[ \t]+(?P<sep>[-–—]|to)[ \t]+$",
+    re.IGNORECASE,
+)
+_PROSE_LABEL_PREFIX_RE = re.compile(r"\b(?:step|part|bowl|stage)[ \t]+$", re.IGNORECASE)
+_FROM_PREFIX_RE = re.compile(r"\bfrom[ \t]+$", re.IGNORECASE)
 
 
 def _is_range_or_neg_continuation(text: str, num_start: int) -> bool:
-    """Reject trailing numbers orphaned from a dashed/spaced range or negative mixed number."""
-    prefix = text[:num_start]
+    """Reject trailing numbers orphaned from a dashed/spaced/word range or negative mixed number (O(1) bounded window)."""
+    prefix = text[max(0, num_start - 48) : num_start]
     if _MIXED_NEG_CONT_RE.search(prefix):
         return True
     if m := _SPACED_RANGE_CONT_RE.search(prefix):
-        return (m.group("prev") or "").lower() not in ("step", "part", "bowl", "stage")
+        prev = (m.group("prev") or "").lower()
+        if m.group("sep").lower() == "to":
+            return prev != "from"
+        return prev not in ("step", "part", "bowl", "stage")
     return False
 
 
@@ -539,9 +548,10 @@ def _extract_servings_scale(user_text: str, base_servings: float | None) -> tupl
     if not base_servings or base_servings <= 0:
         return None
     for m in _TARGET_SERVINGS_RE.finditer(user_text):
-        if re.search(r"\bfrom[ \t]+$", user_text[: m.start(1)], re.IGNORECASE):
+        num_start = m.start(1)
+        if _FROM_PREFIX_RE.search(user_text[max(0, num_start - 16) : num_start]):
             continue
-        if _is_range_or_neg_continuation(user_text, m.start(1)):
+        if _is_range_or_neg_continuation(user_text, num_start):
             continue
         target = parse_kitchen_number(m.group(1))
         factor = (target / base_servings) if target and target > 0 else None
@@ -616,44 +626,57 @@ def _format_single_temp(raw_num: str, src: str) -> str | None:
     return f"- {raw_num}{res.from_unit} = **{exact_text}{res.to_unit}**{oven_note}"
 
 
-def _extract_temp_pairs(m: re.Match[str]) -> list[tuple[str, str]]:
-    u2_tok = next((m.group(k) for k in ("u2_deg", "u2_word", "u2_full", "u2_bare") if m.group(k)), "").lower()
+def _first_group(m: re.Match[str], keys: tuple[str, ...]) -> str:
+    return next((m.group(k) for k in keys if m.group(k)), "").lower()
+
+
+def _extract_temp_pairs(m: re.Match[str], user_text: str) -> list[tuple[str, str]]:
+    u2_tok = _first_group(m, ("u2_deg", "u2_word", "u2_full", "u2_bare"))
     src2 = "c" if u2_tok.startswith("c") else "f"
     target = (m.group("u2_target") or "").lower()
-    if m.group("u2_bare") and target and target.startswith(src2):
+    if m.group("u2_bare") and target.startswith(src2):
         return []
-    u1_tok = next((m.group(k) for k in ("u1_dash", "u1_sp", "u1_deg", "u1_bare") if m.group(k)), "").lower()
-    src1 = u1_tok or src2
+    u1_tok = _first_group(m, ("u1_dash", "u1_sp", "u1_deg", "u1_bare"))
     second = m.group("n2_dash") or m.group("n2_to")
-    return [(m.group("n1"), src1), *(([(second, src2)]) if second else [])]
+    if second and not u1_tok:
+        n1_start = m.start("n1")
+        if _PROSE_LABEL_PREFIX_RE.search(user_text[max(0, n1_start - 16) : n1_start]):
+            return [(second, src2)]
+    return [(m.group("n1"), u1_tok or src2), *(([(second, src2)]) if second else [])]
 
 
-def _collect_temp_conversion_lines(user_text: str, used_spans: list[tuple[int, int]], seen: set[str]) -> list[str]:
+def _collect_temp_conversion_lines(user_text: str, used_spans: list[tuple[int, int]], seen: set[str], limit: int) -> list[str]:
     out: list[str] = []
     for m in _TEMP_RANGE_OR_SINGLE_RE.finditer(user_text):
+        if len(out) >= limit:
+            break
         if any(m.start() < end and m.end() > start for start, end in used_spans):
             continue
-        for raw_num, src in _extract_temp_pairs(m):
+        for raw_num, src in _extract_temp_pairs(m, user_text):
             line = _format_single_temp(raw_num, src)
             if line and line not in seen:
                 seen.add(line)
                 out.append(line)
+                if len(out) >= limit:
+                    break
     return out
+
+
+def _iter_conversion_candidates(user_text: str):
+    for m in _CONVERSION_RE.finditer(user_text):
+        if not _is_range_or_neg_continuation(user_text, m.start(1)):
+            yield m.span(), m.group(1), m.group(2), m.group(4), m.group(3)
+    for m in _REVERSED_CONVERSION_RE.finditer(user_text):
+        yield m.span(), m.group(2), m.group(3), m.group(1), m.group(4)
 
 
 def _collect_conversion_lines(user_text: str) -> list[str]:
     lines: list[str] = []
     seen: set[str] = set()
     used_spans: list[tuple[int, int]] = []
-    candidates: list[tuple[tuple[int, int], str, str, str, str | None]] = [
-        (m.span(), m.group(1), m.group(2), m.group(4), m.group(3))
-        for m in _CONVERSION_RE.finditer(user_text)
-        if not _is_range_or_neg_continuation(user_text, m.start(1))
-    ]
-    candidates.extend(
-        (m.span(), m.group(2), m.group(3), m.group(1), m.group(4)) for m in _REVERSED_CONVERSION_RE.finditer(user_text)
-    )
-    for span, raw_amt, raw_from, raw_to, raw_ing in candidates:
+    for span, raw_amt, raw_from, raw_to, raw_ing in _iter_conversion_candidates(user_text):
+        if len(lines) >= 8:
+            break
         val = parse_kitchen_number(raw_amt)
         if val is None:
             continue
@@ -665,7 +688,8 @@ def _collect_conversion_lines(user_text: str) -> list[str]:
         if line not in seen:
             seen.add(line)
             lines.append(line)
-    lines.extend(_collect_temp_conversion_lines(user_text, used_spans, seen))
+    if len(lines) < 8:
+        lines.extend(_collect_temp_conversion_lines(user_text, used_spans, seen, 8 - len(lines)))
     return lines[:8]
 
 
