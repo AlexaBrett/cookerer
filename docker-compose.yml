@@ -17,15 +17,22 @@ services:
       # Unraid default nobody:users (99:100) so /data files stay writable & SMB-friendly
       - PUID=${PUID:-99}
       - PGID=${PGID:-100}
-      # Active AI provider: ollama (local) or gemini (Google Gemini API)
+      # Active AI provider: ollama, gemini, anthropic, or openai_compatible (all switchable live in Settings)
       - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
-      # Point to your existing Ollama instance on Unraid (e.g. http://192.168.1.50:11434 or http://ollama:11434)
+      # Local Ollama (e.g. http://192.168.1.50:11434 or http://ollama:11434)
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen4:32b}
-      # Optional: Google Gemini API (or configure live in Settings without setting env vars)
+      # Optional: Google Gemini API
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
-      # Optional: OpenAI-compatible Whisper container on Unraid GPU for transcribing spoken Reels/TikToks
+      # Optional: Anthropic Claude API
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+      # Optional: OpenAI-Compatible API (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp)
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      # Optional: OpenAI-compatible Whisper container for transcribing spoken Reels/TikToks
       - WHISPER_BASE_URL=${WHISPER_BASE_URL:-}
       - WHISPER_MODEL=${WHISPER_MODEL:-Systran/faster-whisper-small}
       - YTDLP_COOKIES_PATH=${YTDLP_COOKIES_PATH:-/data/cookies.txt}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>
+    Self-hosted Docker applications maintained by AlexaBrett, including Cookerer — an AI cooking lab with versioned recipes, word-level diffs, lettered prep bowls, Cookbook prose mode, and Reels/blog recipe import. For bug reports, feature requests, or support, please open an issue on GitHub.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/AlexaBrett/cookerer/main/frontend/public/icon-512.png</Icon>
+  <WebPage>https://github.com/AlexaBrett/cookerer</WebPage>
+</CommunityApplications>
