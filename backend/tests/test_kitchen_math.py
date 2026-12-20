@@ -158,6 +158,7 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
     assert convert_measurement(1, "cup", "g", "rice flour").value == pytest.approx(158.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "butter, melted").value == pytest.approx(227.0, rel=1e-3)  # type: ignore[union-attr]
     assert convert_measurement(1, "cup", "g", "confectioners' sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
+    assert convert_measurement(1, "cup", "g", "confectioner's sugar").value == pytest.approx(120.0, rel=1e-3)  # type: ignore[union-attr]
 
     # Modifier-word collisions, compound foods & unknown ingredients must return None instead of wrong densities
     for unknown in (
@@ -209,7 +210,20 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Convert 2c cashews to g",
         "Can you convert 2c butter?",
         "Convert 1-2 cups of flour to g",
+        "Convert 1 - 2 cups to ml",
+        "Convert 1/2 - 3/4 cup to ml",
+        "Convert 1 1/2 - 2 1/2 cups to ml",
         "Convert -5 cups to ml",
+        "Convert 1/2-3/4 cup to ml",
+        "Convert 1/4-1/2 tsp to ml",
+        "Convert 1/2–3/4 cup flour to g",
+        "Convert -1/2 cup to ml",
+        "Convert 1-1/2-2-1/2 cups to ml",
+        "Convert 1/2/3 cup to ml",
+        "Convert a/2 cup to ml",
+        "Convert 2-2 1/2 cups to ml",
+        "Convert 1 1/2-2 1/2 cups to ml",
+        "Convert -1 1/2 cups to ml",
         "How many grams in 2 cups of flour and 1 tbsp of sugar?",
         "How many grams in 1 cup of flour instead of butter?",
         "Convert 1 cup of water with salt to g",
@@ -230,9 +244,19 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Make this for 1-2 people",
         "Make a 2-3x batch",
         "Scale this recipe to -2 servings",
+        "Scale to 2-2 1/2 servings",
+        "Scale to 1 1/2-2 1/2 servings",
+        "Scale to -1 1/2 servings",
         "-2x the recipe",
         ".5x the recipe",
         "Make a .5x batch",
+        "2-2 1/2x batch",
+        "Make a 1 1/2-2 1/2x batch",
+        "-1 1/2x batch",
+        "Cook 2x longer for crispier skin",
+        "Make 3x more sauce",
+        "Do 2x as much garlic",
+        "Make a 10x powdered sugar icing",
         "Convert 180 C to C",
         "How many grams in 1 cup of oats, cooked?",
         "How many grams in 1 cup of butter, whipped?",
@@ -272,6 +296,9 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "2.5×" in compute_verified_kitchen_math("2-1/2x the batch", recipe)
     assert "8 servings (2× from 4)" in compute_verified_kitchen_math("scale from 4 servings to 8 servings", recipe)
     assert "6 servings (1.5× from 4)" in compute_verified_kitchen_math("scale from 2 servings to 6 servings", recipe)
+    assert "2 servings (0.5× from 4)" in compute_verified_kitchen_math("scale down from 4 servings to 2 servings", recipe)
+    assert "8 servings (2× from 4)" in compute_verified_kitchen_math("scale up from 4 servings to 8 servings", recipe)
+    assert "2 servings (0.5× from 4)" in compute_verified_kitchen_math("scale this recipe down from 4 servings to 2 servings", recipe)
     assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
 
     # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)

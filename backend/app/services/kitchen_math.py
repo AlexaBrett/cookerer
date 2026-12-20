@@ -97,6 +97,7 @@ INGREDIENT_GRAMS_PER_CUP: dict[str, tuple[str, float]] = {
     "sugar powdered": ("powdered / icing sugar", 120.0),
     "icing sugar": ("powdered / icing sugar", 120.0),
     "confectioners sugar": ("powdered / icing sugar", 120.0),
+    "confectioner sugar": ("powdered / icing sugar", 120.0),
     "10x sugar": ("powdered / icing sugar", 120.0),
     "10x powdered sugar": ("powdered / icing sugar", 120.0),
     "brown sugar": ("packed brown sugar", 213.0),
@@ -277,7 +278,7 @@ _UNIT_PATTERN = "|".join(re.escape(k).replace(r"\ ", r"[ \t]+") + r"\.?" for k i
 _NUM_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+[ \t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?)"
 _ING_TOKEN = r"[a-z0-9][a-z0-9 \t,\-'’%éèêîïàâç]{0,36}?"
 _CONVERSION_RE = re.compile(
-    rf"(?<![\w\-–—.])({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
+    rf"(?<![/\w\-–—.])({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
     rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?"
     rf"[ \t]+(?:to|in|into|as)[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)",
     re.IGNORECASE,
@@ -304,7 +305,8 @@ _SERVINGS_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)")
 _FACTOR_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 _TARGET_SERVINGS_RE = re.compile(
     r"\b(?:scale|adjust|convert|resize|adapt|change|make\s+(?:this|the\s+recipe|it)|(?:this\s+)?recipe\s+(?:for|to))\b"
-    rf"(?:[ \t]+(?:(?:this|the)[ \t]+recipe|this|it))?"
+    r"(?:[ \t]+(?:(?:this|the)[ \t]+recipe|this|it))?"
+    r"(?:[ \t]+(?:down|up))?"
     rf"(?:[ \t]+from[ \t]+{_FACTOR_TOKEN}(?:[ \t]+(?:servings?|portions?|people|guests))?)?"
     rf"[^.!?\n]{{0,24}}?(?<![/\w\-–—.])({_FACTOR_TOKEN})(?![/\d.])\s*(?:servings?|portions?|people|guests)\b",
     re.IGNORECASE,
@@ -316,7 +318,8 @@ _SCALE_BY_RE = re.compile(
     re.IGNORECASE,
 )
 _BATCH_MULT_RE = re.compile(
-    rf"(?:\b(?:make|cook|do|scale(?:\s+to)?)\s+(?:a\s+)?({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)|"
+    rf"(?:\b(?:make|cook|do|scale(?:\s+to)?)\s+(?:a\s+)?({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)"
+    r"(?:(?=$|[.,!?;:\n)])|[ \t]+(?:(?:the|this)[ \t]+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)|"
     rf"(?<![/\w\-–—.])({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)\s+(?:the\s+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)",
     re.IGNORECASE,
 )
@@ -369,7 +372,9 @@ def _round_half_up(val: float, decimals: int = 0) -> Decimal:
 
 
 def _format_fixed_decimal(val: float, decimals: int) -> str:
-    text = format(_round_half_up(val, decimals), "f").rstrip("0").rstrip(".")
+    text = format(_round_half_up(val, decimals), "f")
+    if decimals > 0:
+        text = text.rstrip("0").rstrip(".")
     return "0" if text in ("", "-0") else text
 
 
@@ -516,11 +521,27 @@ def _valid_scale_factor(factor: float | None) -> bool:
     return factor is not None and (0.1 - 1e-9) <= factor <= (20.0 + 1e-9) and abs(factor - 1.0) > 1e-6
 
 
+_MIXED_NEG_CONT_RE = re.compile(r"[-–—]\s*\d+[ \t]+$")
+_SPACED_RANGE_CONT_RE = re.compile(r"(?:(?P<prev>[a-z]+)[ \t]+)?\b\d+(?:\.\d+|/\d+)?[ \t]+[-–—][ \t]+$", re.IGNORECASE)
+
+
+def _is_range_or_neg_continuation(text: str, num_start: int) -> bool:
+    """Reject trailing numbers orphaned from a dashed/spaced range or negative mixed number."""
+    prefix = text[:num_start]
+    if _MIXED_NEG_CONT_RE.search(prefix):
+        return True
+    if m := _SPACED_RANGE_CONT_RE.search(prefix):
+        return (m.group("prev") or "").lower() not in ("step", "part", "bowl", "stage")
+    return False
+
+
 def _extract_servings_scale(user_text: str, base_servings: float | None) -> tuple[float, str] | None:
     if not base_servings or base_servings <= 0:
         return None
     for m in _TARGET_SERVINGS_RE.finditer(user_text):
         if re.search(r"\bfrom[ \t]+$", user_text[: m.start(1)], re.IGNORECASE):
+            continue
+        if _is_range_or_neg_continuation(user_text, m.start(1)):
             continue
         target = parse_kitchen_number(m.group(1))
         factor = (target / base_servings) if target and target > 0 else None
@@ -545,7 +566,10 @@ def _extract_scale_by(user_text: str) -> float | None:
         factor = parse_kitchen_number(m.group("factor"))
         return factor if factor is not None and _valid_scale_factor(factor) and _scale_by_match_valid(m, factor) else None
     if m := _BATCH_MULT_RE.search(user_text):
-        factor = parse_kitchen_number(m.group(1) or m.group(2) or "")
+        num_idx = 1 if m.group(1) else 2
+        if _is_range_or_neg_continuation(user_text, m.start(num_idx)):
+            return None
+        factor = parse_kitchen_number(m.group(num_idx))
         return factor if _valid_scale_factor(factor) else None
     return None
 
@@ -622,7 +646,9 @@ def _collect_conversion_lines(user_text: str) -> list[str]:
     seen: set[str] = set()
     used_spans: list[tuple[int, int]] = []
     candidates: list[tuple[tuple[int, int], str, str, str, str | None]] = [
-        (m.span(), m.group(1), m.group(2), m.group(4), m.group(3)) for m in _CONVERSION_RE.finditer(user_text)
+        (m.span(), m.group(1), m.group(2), m.group(4), m.group(3))
+        for m in _CONVERSION_RE.finditer(user_text)
+        if not _is_range_or_neg_continuation(user_text, m.start(1))
     ]
     candidates.extend(
         (m.span(), m.group(2), m.group(3), m.group(1), m.group(4)) for m in _REVERSED_CONVERSION_RE.finditer(user_text)
