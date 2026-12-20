@@ -164,7 +164,10 @@ def test_convert_measurement_densities_uk_us_and_collision_guards():
         "mystery spice", "unsalted cashews", "boiled potatoes", "sugar snap peas", "butter beans",
         "milk chocolate", "cream of tartar", "puffed rice", "cauliflower rice", "instant rice",
         "crispy rice", "marshmallow cream", "whipped butter", "apple butter", "frozen yogurt",
-        "hot cocoa", "cooked polenta", "unsweetened condensed milk", "melted ice cream", "grated butter", "sifted powdered sugar",
+        "hot cocoa", "cooked polenta", "unsweetened condensed milk", "melted ice cream", "ice cream, melted",
+        "melted organic ice cream", "grated butter", "butter, grated", "cold grated butter",
+        "unsalted butter, grated", "finely grated butter", "melted whipped cream", "whipped cream, melted",
+        "sifted powdered sugar",
     ):
         assert convert_measurement(1, "cup", "g", unknown) is None
 
@@ -222,6 +225,14 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
         "Scale down to 2",
         "Scale up by 0.5",
         "Scale to 6",
+        "Scale from 4 servings",
+        "Scale this recipe to 4-6 servings",
+        "Make this for 1-2 people",
+        "Make a 2-3x batch",
+        "Scale this recipe to -2 servings",
+        "-2x the recipe",
+        ".5x the recipe",
+        "Make a .5x batch",
         "Convert 180 C to C",
         "How many grams in 1 cup of oats, cooked?",
         "How many grams in 1 cup of butter, whipped?",
@@ -249,11 +260,18 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     prefixed_scale = compute_verified_kitchen_math("This recipe makes 4 servings, can I scale it to 6 servings?", recipe)
     assert "6 servings (1.5× from 4)" in prefixed_scale
 
-    # Fractional & mixed serving targets parse the full fraction (not just the denominator)
+    # Fractional & mixed serving targets (including hyphenated mixed & "from X servings to Y servings")
     half_serv = compute_verified_kitchen_math("make this for 1/2 serving", recipe)
     assert "0.5 servings (0.13× from 4)" in half_serv
     one_half_serv = compute_verified_kitchen_math("make this for 1 1/2 servings", recipe)
     assert "1.5 servings (0.38× from 4)" in one_half_serv
+    hyphen_serv = compute_verified_kitchen_math("scale to 1-1/2 servings", recipe)
+    assert "1.5 servings (0.38× from 4)" in hyphen_serv
+    assert "2.5 servings (0.63× from 4)" in compute_verified_kitchen_math("scale to 2-1/2 servings", recipe)
+    assert "1.5×" in compute_verified_kitchen_math("make a 1-1/2x batch", recipe)
+    assert "2.5×" in compute_verified_kitchen_math("2-1/2x the batch", recipe)
+    assert "8 servings (2× from 4)" in compute_verified_kitchen_math("scale from 4 servings to 8 servings", recipe)
+    assert "6 servings (1.5× from 4)" in compute_verified_kitchen_math("scale from 2 servings to 6 servings", recipe)
     assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
 
     # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)

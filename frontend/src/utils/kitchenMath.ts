@@ -160,14 +160,29 @@ export function parseKitchenNumber(raw: string): number | null {
 }
 
 function formatFixedDecimal(val: number, decimals: number): string {
-  const text = val.toFixed(decimals).replace(/\.?0+$/, '');
-  return text === '' || text === '-0' ? '0' : text;
+  const neg = val < 0;
+  const [coeff, expStr] = String(Math.abs(val)).toLowerCase().split('e');
+  const exp = expStr ? Number(expStr) : 0;
+  const dot = coeff.indexOf('.');
+  const digits = dot >= 0 ? coeff.slice(0, dot) + coeff.slice(dot + 1) : coeff;
+  const fracLen = dot >= 0 ? coeff.length - dot - 1 : 0;
+  const shift = decimals - fracLen + exp;
+  const scaled = shift >= 0 ? digits + '0'.repeat(shift) : digits;
+  const cut = shift >= 0 ? scaled.length : digits.length + shift;
+  const head = cut > 0 ? scaled.slice(0, cut) : '0';
+  const roundUp = cut >= 0 && cut < scaled.length && Number(scaled[cut]) >= 5;
+  const roundedInt = String(BigInt(head) + (roundUp ? 1n : 0n));
+  const padded = decimals > 0 ? roundedInt.padStart(decimals + 1, '0') : roundedInt;
+  const text = decimals > 0
+    ? `${padded.slice(0, -decimals)}.${padded.slice(-decimals)}`.replace(/\.?0+$/, '')
+    : padded;
+  return text === '' || text === '0' ? '0' : neg ? `-${text}` : text;
 }
 
 export function formatKitchenNumber(val: number, allowFractions = true): string {
   if (!Number.isFinite(val)) return '';
   if (val === 0) return '0';
-  const nearest = Math.round(val);
+  const nearest = Number(formatFixedDecimal(val, 0));
   if (nearest !== 0 && Math.abs(val - nearest) < 0.015) return String(nearest);
   if (allowFractions && val > 0 && val < 10) {
     const whole = Math.floor(val);
@@ -216,7 +231,7 @@ function convertTempValue(amount: number, from: KitchenUnit, to: KitchenUnit): C
     value: val,
     formatted: formatFixedDecimal(val, 1),
     unitLabel,
-    note: from !== to && isOven ? `Oven ~${Math.round(val / 5) * 5}${unitLabel}` : undefined,
+    note: from !== to && isOven ? `Oven ~${Number(formatFixedDecimal(val / 5, 0)) * 5}${unitLabel}` : undefined,
   };
 }
 

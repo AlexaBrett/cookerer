@@ -249,7 +249,11 @@ _SAFE_TRAILING_MODS: tuple[str, ...] = (
     "melted", "softened", "packed", "grated", "chilled", "cold", "warm", "hot",
     "unsalted", "salted", "uncooked", "raw",
 )
-_DENSITY_ALTERED_PHRASES: frozenset[str] = frozenset({"melted ice cream", "grated butter"})
+_INCOMPATIBLE_BASE_MODS: dict[str, frozenset[str]] = {
+    "butter": frozenset({"grated", "finely grated", "freshly grated"}),
+    "ice cream": frozenset({"melted"}),
+    "whipped cream": frozenset({"melted"}),
+}
 _METRIC_UNITS: frozenset[str] = frozenset({"mg", "g", "kg", "ml", "l"})
 
 _UNICODE_FRACS: dict[str, float] = {
@@ -297,10 +301,12 @@ _TEMP_RANGE_OR_SINGLE_RE = re.compile(
 )
 
 _SERVINGS_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)")
-_FACTOR_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_FACTOR_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 _TARGET_SERVINGS_RE = re.compile(
     r"\b(?:scale|adjust|convert|resize|adapt|change|make\s+(?:this|the\s+recipe|it)|(?:this\s+)?recipe\s+(?:for|to))\b"
-    rf"[^.!?\n]{{0,24}}?(?<![/\d])({_FACTOR_TOKEN})(?![/\d.])\s*(?:servings?|portions?|people|guests)\b",
+    rf"(?:[ \t]+(?:(?:this|the)[ \t]+recipe|this|it))?"
+    rf"(?:[ \t]+from[ \t]+{_FACTOR_TOKEN}(?:[ \t]+(?:servings?|portions?|people|guests))?)?"
+    rf"[^.!?\n]{{0,24}}?(?<![/\w\-–—.])({_FACTOR_TOKEN})(?![/\d.])\s*(?:servings?|portions?|people|guests)\b",
     re.IGNORECASE,
 )
 _SCALE_BY_RE = re.compile(
@@ -311,7 +317,7 @@ _SCALE_BY_RE = re.compile(
 )
 _BATCH_MULT_RE = re.compile(
     rf"(?:\b(?:make|cook|do|scale(?:\s+to)?)\s+(?:a\s+)?({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)|"
-    rf"(?<![/\w])({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)\s+(?:the\s+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)",
+    rf"(?<![/\w\-–—.])({_FACTOR_TOKEN})\s*[x×](?!\s*\d)(?!\w)\s+(?:the\s+)?(?:recipe|batch|version|yield|amounts?|ingredients?)\b)",
     re.IGNORECASE,
 )
 _NAMED_SCALE_RE = re.compile(
@@ -405,15 +411,15 @@ def _normalize_ingredient_name(ingredient: str) -> str:
     return norm.replace("yoghurt", "yogurt").replace("self rising", "self raising").replace("skimmed", "skim")
 
 
-def _strip_one_safe_modifier(norm: str) -> str | None:
+def _strip_one_safe_modifier(norm: str) -> tuple[str, str] | None:
     for mod in _SAFE_TRAILING_MODS:
         suffix = f" {mod}"
         if norm.endswith(suffix):
-            return norm[: -len(suffix)].strip()
+            return norm[: -len(suffix)].strip(), mod
     for mod in _SAFE_LEADING_MODS:
         prefix = f"{mod} "
         if norm.startswith(prefix):
-            return norm[len(prefix) :].strip()
+            return norm[len(prefix) :].strip(), mod
     return None
 
 
@@ -421,17 +427,20 @@ def lookup_ingredient_density(ingredient: str | None) -> tuple[str, float] | Non
     if not ingredient:
         return None
     norm = _normalize_ingredient_name(ingredient)
-    if norm in _DENSITY_ALTERED_PHRASES:
-        return None
+    stripped_mods: set[str] = set()
     for _ in range(5):
         if not norm:
             return None
         if entry := INGREDIENT_GRAMS_PER_CUP.get(norm):
+            blocked = _INCOMPATIBLE_BASE_MODS.get(entry[0])
+            if blocked and (stripped_mods & blocked):
+                return None
             return entry[0], entry[1] / US_CUP_ML
-        stripped = _strip_one_safe_modifier(norm)
-        if not stripped:
+        res = _strip_one_safe_modifier(norm)
+        if not res:
             return None
-        norm = stripped
+        norm, mod = res
+        stripped_mods.add(mod)
     return None
 
 
@@ -460,8 +469,8 @@ def _convert_with_density(amount: float, from_u: str, to_u: str, ingredient: str
         grams = amount * VOLUME_TO_ML[from_u] * g_per_ml
         return ConversionResult(value=grams / MASS_TO_GRAMS[to_u], from_unit=from_u, to_unit=to_u, ingredient_note=ing_label)
     if from_u in MASS_TO_GRAMS and to_u in VOLUME_TO_ML:
-        ml = (amount * MASS_TO_GRAMS[from_u]) / g_per_ml
-        return ConversionResult(value=ml / VOLUME_TO_ML[to_u], from_unit=from_u, to_unit=to_u, ingredient_note=ing_label)
+        val = (amount * MASS_TO_GRAMS[from_u]) / (g_per_ml * VOLUME_TO_ML[to_u])
+        return ConversionResult(value=val, from_unit=from_u, to_unit=to_u, ingredient_note=ing_label)
     return None
 
 
@@ -511,6 +520,8 @@ def _extract_servings_scale(user_text: str, base_servings: float | None) -> tupl
     if not base_servings or base_servings <= 0:
         return None
     for m in _TARGET_SERVINGS_RE.finditer(user_text):
+        if re.search(r"\bfrom[ \t]+$", user_text[: m.start(1)], re.IGNORECASE):
+            continue
         target = parse_kitchen_number(m.group(1))
         factor = (target / base_servings) if target and target > 0 else None
         if _valid_scale_factor(factor) and factor is not None and target is not None:

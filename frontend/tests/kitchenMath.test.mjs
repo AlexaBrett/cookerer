@@ -29,6 +29,10 @@ test('parseKitchenNumber and formatKitchenNumber handle fractions, hyphenated mi
   assert.equal(formatKitchenNumber(0.654), '2/3');
   assert.equal(formatKitchenNumber(5 / 48), '0.1');
   assert.equal(formatKitchenNumber(25 / 236.5882365), '0.11');
+  // True decimal half-up rounding (exact parity with Python Decimal ROUND_HALF_UP)
+  assert.equal(formatKitchenNumber(10.35, false), '10.4');
+  assert.equal(formatKitchenNumber(5.175, false), '5.18');
+  assert.equal(formatKitchenNumber(0.09375, false), '0.0938');
 });
 
 test('convertKitchenValue handles weight, US/UK volume, temperature, and calibrated densities', () => {
