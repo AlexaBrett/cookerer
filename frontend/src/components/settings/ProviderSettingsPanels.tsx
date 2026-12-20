@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 'react-hook-form';
-import { CheckCircle2, ChevronDown, ChevronUp, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import type { StatusMsg } from '../../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
@@ -11,7 +11,7 @@ import {
   resolveInitialProviderTab,
   type ProviderTabId,
 } from '../../utils/audioTranscriptionStatus';
-import { Alert, Badge, Button, Field, INPUT_BASE_CLS, INPUT_CLS } from '../ui';
+import { Alert, Badge, Button, Field, HoverCard, INPUT_BASE_CLS, INPUT_CLS } from '../ui';
 
 export interface SettingsFormValues {
   providerTab: ProviderTabId;
@@ -132,16 +132,56 @@ export function StatusBanner({ status }: { status: StatusMsg }) {
   );
 }
 
+function DisconnectedModelIndicator({
+  connectionFailed,
+  connectHint,
+}: {
+  connectionFailed: boolean;
+  connectHint: string;
+}) {
+  return (
+    <HoverCard
+      align="field"
+      width="md"
+      triggerAriaLabel={connectionFailed ? 'Provider connection failed — view details' : 'Provider not connected — view details'}
+      trigger={<AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" />}
+    >
+      <div className="space-y-1.5">
+        <p className="font-semibold text-ink">
+          {connectionFailed ? 'Provider connection failed' : 'Provider not connected'}
+        </p>
+        <p>
+          Models appear as a dropdown once this provider is connected. {connectHint}
+        </p>
+        <p className="border-t border-sand pt-1.5 text-[11px]">
+          Until connected, you can still type any model name manually below.
+        </p>
+      </div>
+    </HoverCard>
+  );
+}
+
 export function ModelPickerField({
   id, label, selectAriaLabel, value, onSelectOption, registration, options, placeholder, required = false,
+  testing = false, status, connectHint,
 }: {
   id: string; label: string; selectAriaLabel: string; value: string;
   onSelectOption: (v: string) => void; registration: UseFormRegisterReturn;
   options: { value: string; label: string }[]; placeholder: string; required?: boolean;
+  testing?: boolean; status?: StatusMsg; connectHint?: string;
 }) {
   const known = options.some((o) => o.value === value);
+  const showDisconnected = Boolean(connectHint) && !testing && !status?.ok;
   return (
-    <Field label={label} htmlFor={id}>
+    <Field
+      label={label}
+      htmlFor={id}
+      labelSuffix={
+        showDisconnected && connectHint ? (
+          <DisconnectedModelIndicator connectionFailed={status?.ok === false} connectHint={connectHint} />
+        ) : undefined
+      }
+    >
       {options.length > 0 && (
         <select
           aria-label={selectAriaLabel}
@@ -222,7 +262,8 @@ export function OllamaPanel({
       <ModelPickerField
         id="ollama-model" label="Active Ollama Model" selectAriaLabel="Select installed Ollama model"
         value={values.model} onSelectOption={(v) => setValue('model', v, { shouldDirty: true })} registration={register('model')}
-        placeholder="qwen4:32b" required
+        placeholder="qwen4:32b" required testing={testing} status={status}
+        connectHint="Check your Ollama Base URL above and click Test & Refresh (or Save Settings) to fetch installed models."
         options={items.map((m) => ({
           value: m.name,
           label: `${m.name}${m.parameter_size ? ` (${m.parameter_size})` : ''}${m.quantization_level ? ` · ${m.quantization_level}` : ''}`,
@@ -251,7 +292,8 @@ export function GeminiPanel({
       <ModelPickerField
         id="gemini-model" label="Active Gemini Model" selectAriaLabel="Select available Gemini model"
         value={values.geminiModel} onSelectOption={(v) => setValue('geminiModel', v, { shouldDirty: true })} registration={register('geminiModel')}
-        placeholder="gemini-2.5-flash" required
+        placeholder="gemini-2.5-flash" required testing={testing} status={status}
+        connectHint="Enter your Gemini API key above and click Test & Load Models (or Save Settings)."
         options={items.map((m) => ({
           value: m.name,
           label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
@@ -280,7 +322,8 @@ export function AnthropicPanel({
       <ModelPickerField
         id="anthropic-model" label="Active Claude Model" selectAriaLabel="Select available Claude model"
         value={values.anthropicModel} onSelectOption={(v) => setValue('anthropicModel', v, { shouldDirty: true })} registration={register('anthropicModel')}
-        placeholder="claude-sonnet-4-5" required
+        placeholder="claude-sonnet-4-5" required testing={testing} status={status}
+        connectHint="Enter your Anthropic API key above and click Test & Load Models (or Save Settings)."
         options={items.map((m) => ({
           value: m.name,
           label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
@@ -315,7 +358,8 @@ export function ChatGPTPanel({
       <ModelPickerField
         id="chatgpt-model" label="Active ChatGPT Model" selectAriaLabel="Select available ChatGPT model"
         value={values.openaiModel} onSelectOption={(v) => setValue('openaiModel', v, { shouldDirty: true })} registration={register('openaiModel')}
-        placeholder="gpt-4o-mini" required
+        placeholder="gpt-4o-mini" required testing={testing} status={status}
+        connectHint="Enter your OpenAI API key above and click Test & Load Models (or Save Settings)."
         options={items.map((m) => ({
           value: m.name,
           label: `${m.name}${m.owned_by ? ` (${m.owned_by})` : ''}`,
@@ -393,7 +437,8 @@ export function OpenAIPanel({
       <ModelPickerField
         id="openai-model" label="Active Model" selectAriaLabel="Select available model"
         value={values.openaiModel} onSelectOption={(v) => setValue('openaiModel', v, { shouldDirty: true })} registration={register('openaiModel')}
-        placeholder="llama-3.3-70b-versatile" required
+        placeholder="llama-3.3-70b-versatile" required testing={testing} status={status}
+        connectHint="Pick a preset or enter a Base URL above, then click Test & Load Models (or Save Settings)."
         options={items.map((m) => ({
           value: m.name,
           label: `${m.name}${m.owned_by ? ` (${m.owned_by})` : ''}`,
@@ -490,6 +535,8 @@ function WhisperCustomControls({
             id="whisper-model" label="Transcription Model" selectAriaLabel="Select transcription model"
             value={values.whisperModel} onSelectOption={(v) => setValue('whisperModel', v, { shouldDirty: true })} registration={register('whisperModel')}
             placeholder="whisper-large-v3-turbo or Systran/faster-whisper-small"
+            testing={testing} status={status}
+            connectHint="Click Test Endpoint above (or Save Settings) to verify the server and load available transcription models."
             options={items.map((m) => ({ value: m, label: m }))}
           />
         </>
