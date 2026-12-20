@@ -44,7 +44,7 @@ export function CustomTimersBar({
                   type="button"
                   onClick={() => onDismissRingingTimer(meta.id)}
                   aria-label={`Silence ${meta.label} timer`}
-                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30"
+                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-semibold hover:bg-white/30"
                 >
                   <BellOff className="h-3.5 w-3.5" aria-hidden="true" /> Stop
                 </button>
@@ -53,26 +53,26 @@ export function CustomTimersBar({
                   type="button"
                   onClick={() => onToggleTimer(meta.id, minutes)}
                   aria-label={running ? `Pause ${meta.label} timer` : `Start ${meta.label} timer`}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
                 >
-                  {running ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {running ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => onResetTimer(meta.id, minutes)}
                 aria-label={`Reset ${meta.label} timer`}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
               >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => onRemoveTimer(meta.id)}
                 aria-label={`Remove ${meta.label} timer`}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${hoverCls}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           );

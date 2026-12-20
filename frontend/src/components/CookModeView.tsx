@@ -164,7 +164,8 @@ export function CookModeView({
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const prepUnsavedRef = useRef(false);
   prepUnsavedRef.current = prepUnsaved;
-  const prevVersionNumberRef = useRef(versionNumber);
+  const versionKey = chat?.activeVersionId ?? String(versionNumber);
+  const prevVersionKeyRef = useRef(versionKey);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
 
@@ -181,14 +182,14 @@ export function CookModeView({
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const versionChanged = prevVersionNumberRef.current !== versionNumber;
-    prevVersionNumberRef.current = versionNumber;
+    const versionChanged = prevVersionKeyRef.current !== versionKey;
+    prevVersionKeyRef.current = versionKey;
     if (!versionChanged && prepUnsavedRef.current) return;
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
     setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
-  }, [versionNumber, data.prep_tasks, data.steps, data.cookbook_steps]);
+  }, [versionKey, data.prep_tasks, data.steps, data.cookbook_steps]);
 
   const allTimerSteps = useMemo(() => [...localSteps, ...localCookbookSteps], [localSteps, localCookbookSteps]);
   const wakeLockActive = useScreenWakeLock();

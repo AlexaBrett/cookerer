@@ -93,17 +93,12 @@ export function unlockKitchenAudio(): AudioContext | null {
     }
     const ctx = sharedAudioCtx;
     if ((ctx.state as string) !== 'running') ctx.resume().catch(() => {});
-    if (!sharedAudioUnlocked && ctx.state === 'running') {
+    if (!sharedAudioUnlocked) {
       const src = ctx.createBufferSource();
       src.buffer = ctx.createBuffer(1, 1, 22050);
       src.connect(ctx.destination);
       src.start(0);
-      sharedAudioUnlocked = true;
-    } else if (!sharedAudioUnlocked) {
-      const src = ctx.createBufferSource();
-      src.buffer = ctx.createBuffer(1, 1, 22050);
-      src.connect(ctx.destination);
-      src.start(0);
+      if (ctx.state === 'running') sharedAudioUnlocked = true;
     }
     return ctx;
   } catch {
@@ -289,7 +284,9 @@ export function useKitchenTimers(steps: StepItem[]) {
     );
     const id = existing ? existing.id : `custom-timer-${++customSeqRef.current}`;
     if (!existing) {
-      setCustomTimers((prev) => [...prev, { id, label: cleanLabel, totalSec: clampedSec }]);
+      const created = { id, label: cleanLabel, totalSec: clampedSec };
+      customTimersRef.current = [...customTimersRef.current, created];
+      setCustomTimers((prev) => [...prev, created]);
     }
     setTimers((prev) => ({
       ...prev,
@@ -300,6 +297,7 @@ export function useKitchenTimers(steps: StepItem[]) {
 
   const removeCustomTimer = (id: string) => {
     if (timersRef.current[id]?.ringing) stopActiveBeep();
+    customTimersRef.current = customTimersRef.current.filter((t) => t.id !== id);
     setCustomTimers((prev) => prev.filter((t) => t.id !== id));
     setTimers((prev) => {
       if (!(id in prev)) return prev;

@@ -272,11 +272,13 @@ export function RecipeDetailPage() {
     onDeletedRecipe: () => navigate('/'),
   });
 
+  const handleBeforeCookClose = useCallback(() => {
+    actions.abortPrep();
+    setPendingTimer(null);
+  }, [actions.abortPrep]);
+
   const { cookStage, openCookMode, toggleMiseEnPlace, changeCookStage, closeCookMode } =
-    useCookModeNavigation(miseEnPlaceEnabled, setMiseEnPlaceEnabled, () => {
-      actions.abortPrep();
-      setPendingTimer(null);
-    });
+    useCookModeNavigation(miseEnPlaceEnabled, setMiseEnPlaceEnabled, handleBeforeCookClose);
 
   useEffect(() => {
     mountedRef.current = true;

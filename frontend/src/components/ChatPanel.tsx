@@ -337,25 +337,24 @@ function resolvePendingStreamLabel(
   parsed: ReturnType<typeof parseChatMessage>,
   enabled: { draft: boolean; timer: boolean; note: boolean }
 ): string | null {
-  const kind = parsed.applyDraftInstruction
-    ? 'apply'
-    : parsed.timerActions.length > 0
-      ? 'timer'
-      : parsed.noteAction
-        ? 'note'
-        : parsed.draftSuggestion
-          ? 'draft'
-          : parsed.pendingActionKind;
-  if (!kind) return null;
-  const allowed =
-    kind === 'apply' || kind === 'draft'
-      ? enabled.draft
-      : kind === 'timer'
-        ? enabled.timer
-        : kind === 'note'
-          ? enabled.note
-          : enabled.draft || enabled.timer || enabled.note;
-  return allowed ? PENDING_STREAM_LABELS[kind] : null;
+  const candidates: Array<[boolean, keyof typeof PENDING_STREAM_LABELS]> = [
+    [enabled.draft && Boolean(parsed.applyDraftInstruction), 'apply'],
+    [enabled.timer && parsed.timerActions.length > 0, 'timer'],
+    [enabled.note && Boolean(parsed.noteAction), 'note'],
+    [enabled.draft && Boolean(parsed.draftSuggestion), 'draft'],
+  ];
+  const matched = candidates.find(([active]) => active)?.[1];
+  if (matched) return PENDING_STREAM_LABELS[matched];
+  const pending = parsed.pendingActionKind;
+  if (!pending) return null;
+  const allowMap: Record<keyof typeof PENDING_STREAM_LABELS, boolean> = {
+    apply: enabled.draft,
+    draft: enabled.draft,
+    timer: enabled.timer,
+    note: enabled.note,
+    unknown: enabled.draft || enabled.timer || enabled.note,
+  };
+  return allowMap[pending] ? PENDING_STREAM_LABELS[pending] : null;
 }
 
 function StreamingBubble({
