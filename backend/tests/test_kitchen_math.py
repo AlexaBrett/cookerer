@@ -320,6 +320,18 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     assert "3.53 oz" in multi_b and "0.45 kg" in multi_b and "0.1 kg" not in multi_b
     multi_c = compute_verified_kitchen_math("Convert 2 cups to ml, 3 oz to g", recipe)
     assert "473.2 ml" in multi_c and "85 g" in multi_c
+
+    # Earlier prose measurements must NOT cross-wire with a later same-dimension conversion
+    prose_a = compute_verified_kitchen_math("I have 500 ml of milk, convert 2 tbsp to tsp", recipe)
+    assert "6 tsp" in prose_a and "101.4 tsp" not in prose_a
+    prose_b = compute_verified_kitchen_math("I used 100 g of butter, convert 2 oz to lb", recipe)
+    assert "0.13 lb" in prose_b and "0.22 lb" not in prose_b
+    prose_c = compute_verified_kitchen_math("Add 1 cup of broth and convert 2 tbsp to ml", recipe)
+    assert "29.6 ml" in prose_c and "236.6 ml" not in prose_c
+    prose_d = compute_verified_kitchen_math("Mix 2 tbsp butter in a bowl, convert 1 cup to ml", recipe)
+    assert "236.6 ml" in prose_d and "29.6 ml" not in prose_d
+    multi_rev = compute_verified_kitchen_math("How many ml in 1 cup and how many tsp in 1 tbsp?", recipe)
+    assert "236.6 ml" in multi_rev and "3 tsp" in multi_rev
     assert compute_verified_kitchen_math("scale to 3/4 serving", RecipeData(title="Big", servings="8", ingredients=recipe.ingredients)) == ""
 
     # Post-comma qualifiers in reversed questions are preserved (never silently truncated to wrong density)
@@ -395,16 +407,17 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     # Reversed conversion phrasing including "is"
     assert "120 g" in compute_verified_kitchen_math("How many grams is 1 cup of flour?", recipe)
 
-    # ReDoS & O(N) prefix-scan regression guard
+    # ReDoS & O(N log N) scaling guard (including repeated conversions + temperatures)
     t0 = time.perf_counter()
     for adversarial in (
         "180" + " " * 2000 + "C",
         "180 C to" + " " * 2000 + "X",
         "180" + " " * 2000 + "to" + " " * 2000 + "X",
         "1 cup to ml " * 5000,
+        "1 cup to ml " * 4000 + "180°C " * 4000,
     ):
         compute_verified_kitchen_math(adversarial, recipe)
-    assert (time.perf_counter() - t0) < 0.25
+    assert (time.perf_counter() - t0) < 0.5
 
     # Multi-word UK/US aliases & clean unit labels in chat text
     uk_pt_msg = compute_verified_kitchen_math("Convert 1 UK pt to ml", recipe)

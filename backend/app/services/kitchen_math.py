@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import math
 import re
 import unicodedata
@@ -276,7 +277,11 @@ _NON_TEMP_ALIASES = sorted(
 _UNIT_PATTERN = "|".join(re.escape(k).replace(r"\ ", r"[ \t]+") + r"\.?" for k in _NON_TEMP_ALIASES)
 
 _NUM_TOKEN = r"(?:\d+[ \t]+\d+/\d+|\d+-\d+/\d+|\d+/\d+|\d+[ \t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?)"
-_ING_TOKEN = r"[a-z0-9][a-z0-9 \t,\-'’%éèêîïàâç]{0,36}?"
+_ING_WORD = (
+    r"(?:00|10x|2%|(?!(?:and|or|to|in|into|as|convert|how|make|add|mix|use|with|from|instead|then|but|if|for)\b)"
+    r"[a-z][a-z\-'’éèêîïàâç]*)"
+)
+_ING_TOKEN = rf"{_ING_WORD}(?:(?:,[ \t]+|[ \t]+){_ING_WORD}){{0,5}}"
 _CONVERSION_RE = re.compile(
     rf"(?<![/\w\-–—.])({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
     rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))??"
@@ -286,7 +291,7 @@ _CONVERSION_RE = re.compile(
 _REVERSED_CONVERSION_RE = re.compile(
     rf"\bhow[ \t]+many[ \t]+({_UNIT_PATTERN})(?!\w)(?!-)[ \t]+(?:(?:are[ \t]+)?(?:in|make)|is)[ \t]+"
     rf"({_NUM_TOKEN})[ \t]*({_UNIT_PATTERN})(?!\w)(?!-)"
-    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?(?=[?.!\n]|$)",
+    rf"(?:[ \t]+(?:of[ \t]+)?({_ING_TOKEN}))?(?=[?.!\n]|$|[ \t]+(?:and|or)[ \t]+how\b)",
     re.IGNORECASE,
 )
 
@@ -645,12 +650,30 @@ def _extract_temp_pairs(m: re.Match[str], user_text: str) -> list[tuple[str, str
     return [(m.group("n1"), u1_tok or src2), *(([(second, src2)]) if second else [])]
 
 
+def _merge_spans(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    if not spans:
+        return [], []
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [s for s, _ in merged], [e for _, e in merged]
+
+
+def _overlaps_merged(start: int, end: int, starts: list[int], ends: list[int]) -> bool:
+    idx = bisect.bisect_left(ends, start + 1)
+    return idx < len(starts) and starts[idx] < end
+
+
 def _collect_temp_conversion_lines(user_text: str, used_spans: list[tuple[int, int]], seen: set[str], limit: int) -> list[str]:
     out: list[str] = []
+    starts, ends = _merge_spans(used_spans)
     for m in _TEMP_RANGE_OR_SINGLE_RE.finditer(user_text):
         if len(out) >= limit:
             break
-        if any(m.start() < end and m.end() > start for start, end in used_spans):
+        if starts and _overlaps_merged(m.start(), m.end(), starts, ends):
             continue
         for raw_num, src in _extract_temp_pairs(m, user_text):
             line = _format_single_temp(raw_num, src)

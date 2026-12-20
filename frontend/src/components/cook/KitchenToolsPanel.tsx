@@ -128,7 +128,7 @@ function RecipeScalerTab({
         })}
       </ul>
 
-      {onDraftScaled && Math.abs(factor - 1) >= 0.01 && (
+      {onDraftScaled && Math.abs(factor - 1) >= 0.015 && (
         <div className="flex justify-end">
           <Button
             variant="softTerracotta"
