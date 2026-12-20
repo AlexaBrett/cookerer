@@ -5,7 +5,7 @@ import re
 from pydantic import ValidationError
 
 from app.models import Note, Recipe, RecipeVersion
-from app.schemas import ChatContextSummary, RecipeData, RecipeDiff, StepItem, get_bowl_letter_map
+from app.schemas import ActiveTimerContext, ChatContextSummary, CookModeContext, RecipeData, RecipeDiff, StepItem, get_bowl_letter_map
 from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
@@ -73,6 +73,53 @@ def build_chat_draft_action_instructions(*, in_update_mode: bool) -> str:
         "  [[SAVE_NOTE: <concise, actionable cook note text>]]\n"
         "- Omit all tags for pure Q&A or general cooking tips that need no button."
     )
+
+
+_COOK_MODE_LABELS: dict[str, str] = {
+    "prepare_first": "Prepare First (lettered prep bowls)",
+    "prep_as_you_go": "Prep as You Go",
+    "cookbook_prose": "Cookbook Prose",
+}
+
+
+def _format_timer_mmss(total_seconds: int) -> str:
+    clamped = max(0, total_seconds)
+    return f"{clamped // 60:02d}:{clamped % 60:02d}"
+
+
+def _format_active_timers(active_timers: list[ActiveTimerContext]) -> str:
+    if not active_timers:
+        return "- Active timers: none running"
+    bits = [
+        f"{' '.join(t.label.split())} ({t.status}, {_format_timer_mmss(t.remaining_seconds)} left of {_format_timer_mmss(t.total_seconds)})"
+        for t in active_timers
+    ]
+    return f"- Active timers: {'; '.join(bits)}"
+
+
+def format_cook_context_block(cook_context: CookModeContext | None) -> str:
+    """Format live Cook Mode state (stage, progress, current step, active timers) for the LLM."""
+    if cook_context is None:
+        return ""
+    stage_label = "Prepare stage" if cook_context.stage == "prep" else "Cooking steps stage"
+    lines = [
+        "\n\n## Live Kitchen State (Right Now)",
+        f"- Active view: {stage_label} · {_COOK_MODE_LABELS.get(cook_context.mode, cook_context.mode)}",
+    ]
+    if cook_context.total_prep_count > 0:
+        lines.append(f"- Prep checklist progress: {cook_context.done_prep_count}/{cook_context.total_prep_count} items checked")
+    if cook_context.total_steps_count > 0:
+        lines.append(f"- Cooking steps completed: {cook_context.done_steps_count}/{cook_context.total_steps_count}")
+    if cook_context.stage == "cook":
+        if cook_context.current_step_number is not None:
+            clean_step = " ".join(cook_context.current_step_text.split()) if cook_context.current_step_text else ""
+            step_line = f"- Current step (Step {cook_context.current_step_number}): {clean_step}" if clean_step else f"- Current step: Step {cook_context.current_step_number}"
+            lines.append(step_line)
+        elif cook_context.total_steps_count > 0 and cook_context.done_steps_count >= cook_context.total_steps_count:
+            lines.append("- Current step: All cooking steps are checked off.")
+    lines.append(_format_active_timers(cook_context.active_timers))
+    lines.append("Tailor your answer to where the user is right now in the kitchen.")
+    return "\n".join(lines)
 
 
 def _format_step_lines(steps: list[StepItem]) -> list[str]:
