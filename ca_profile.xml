@@ -5,4 +5,6 @@
   </Profile>
   <Icon>https://raw.githubusercontent.com/AlexaBrett/cookerer/main/frontend/public/icon-512.png</Icon>
   <WebPage>https://github.com/AlexaBrett/cookerer</WebPage>
+  <DonateLink>https://buymeacoffee.com/alexab</DonateLink>
+  <DonateText>If you enjoy Cookerer, consider buying me a coffee!</DonateText>
 </CommunityApplications>

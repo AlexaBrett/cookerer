@@ -14,6 +14,8 @@
   <WebUI>http://[IP]:[PORT:8000]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/AlexaBrett/cookerer/main/unraid/cookerer.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/AlexaBrett/cookerer/main/frontend/public/icon-512.png</Icon>
+  <DonateText>If you enjoy Cookerer, consider buying me a coffee!</DonateText>
+  <DonateLink>https://buymeacoffee.com/alexab</DonateLink>
   <ExtraParams>--add-host=host.docker.internal:host-gateway</ExtraParams>
   <PostArgs/>
   <Requires>An AI backend (local Ollama / LM Studio / vLLM / llama.cpp, or a Gemini / Claude / OpenAI-compatible API key) — configure it directly in Cookerer's Settings page once the container is running.</Requires>
