@@ -44,6 +44,7 @@ const uploadRawImage = <T>(path: string, file: File, signal?: AbortSignal) =>
 
 interface StreamChatCallbacks {
   onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
+  onStatus?: (status: string | null) => void;
   onToken: (token: string) => void;
   onDone?: (assistantMessage: ChatMessageOut) => void;
   onError?: (error: string) => void;
@@ -58,6 +59,7 @@ function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: 
   try {
     const evt = JSON.parse(jsonStr);
     if (evt.type === 'start') callbacks.onStart?.(evt.user_message, evt.context_summary);
+    else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
     else if (evt.type === 'token') callbacks.onToken(evt.token);
     else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message); return true; }
     else if (evt.type === 'error') { callbacks.onError?.(evt.error); return true; }

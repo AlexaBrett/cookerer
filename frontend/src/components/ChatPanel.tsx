@@ -11,6 +11,7 @@ interface ChatPanelProps {
   messages: ChatMessageOut[];
   contextSummary: ChatContextSummary | null;
   streamingText: string;
+  streamingStatus?: string | null;
   isStreaming: boolean;
   error: string | null;
   onSend: (message: string) => Promise<void>;
@@ -358,9 +359,9 @@ function resolvePendingStreamLabel(
 }
 
 function StreamingBubble({
-  streamingText, enabled,
+  streamingText, streamingStatus, enabled,
 }: {
-  streamingText: string; enabled: { draft: boolean; timer: boolean; note: boolean };
+  streamingText: string; streamingStatus?: string | null; enabled: { draft: boolean; timer: boolean; note: boolean };
 }) {
   const parsed = parseChatMessage(streamingText, true);
   const pendingLabel = resolvePendingStreamLabel(parsed, enabled);
@@ -371,7 +372,7 @@ function StreamingBubble({
         <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
       </span>
       <div className="max-w-[85%] rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
-        {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">Thinking...</span>}
+        {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">{streamingStatus || 'Thinking...'}</span>}
         {pendingLabel && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-[11px] font-medium text-terracotta-dark">
             <Sparkles className="h-3 w-3 animate-pulse text-terracotta" aria-hidden="true" />
@@ -427,7 +428,7 @@ function ChatHeaderBar({
 }
 
 export function ChatPanel({
-  messages, contextSummary, streamingText, isStreaming, error, onSend, onClear, onDraftFromChat,
+  messages, contextSummary, streamingText, streamingStatus, isStreaming, error, onSend, onClear, onDraftFromChat,
   onStartTimer, onSaveNote, savedNoteContents, activeVersionNumber,
   showHeaderDraftButton = true, draftButtonLabel = 'Draft next version',
   draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
@@ -454,7 +455,7 @@ export function ChatPanel({
   useEffect(() => {
     const el = listRef.current;
     if (el && pinnedToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, streamingText, statusBanner]);
+  }, [messages.length, streamingText, streamingStatus, statusBanner]);
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -506,6 +507,7 @@ export function ChatPanel({
             {isStreaming && (
               <StreamingBubble
                 streamingText={streamingText}
+                streamingStatus={streamingStatus}
                 enabled={{ draft: Boolean(onDraftFromChat), timer: Boolean(onStartTimer), note: Boolean(onSaveNote) }}
               />
             )}

@@ -554,6 +554,7 @@ export function RecipeUpdatePage() {
           messages={chat.messages}
           contextSummary={contextSummary}
           streamingText={chat.streamingText}
+          streamingStatus={chat.streamingStatus}
           isStreaming={chat.isStreaming}
           chatError={chat.error}
           notes={detail.notes}

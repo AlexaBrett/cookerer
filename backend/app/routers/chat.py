@@ -11,12 +11,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 import app.db as db_module
-from app.config import LLMConfig, get_effective_llm_config
+from app.config import LLMConfig, get_effective_llm_config, settings
 from app.db import get_db
 from app.models import ChatMessage, Recipe, utcnow
 from app.routers.recipes import load_recipe_and_version
 from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, UpdateChatRequest, ensure_item_ids
-from app.services import llm_client
+from app.services import chat_url_context, llm_client
 from app.services.context_builder import (
     build_chat_draft_action_instructions,
     build_recipe_system_prompt,
@@ -105,7 +105,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool):
             ))
             messages = [{"role": "system", "content": system_prompt}, *({"role": m.role, "content": m.content} for m in recent)]
 
-        return llm_cfg, model, recipe.id, active_ver.id, messages, user_out, summary.model_dump()
+        return llm_cfg, model, recipe.id, active_ver.id, messages, user_out, summary.model_dump(), user_text
 
 
 def _persist_assistant_turn(recipe_id: str, version_id: str, content: str, model: str) -> dict:
@@ -133,9 +133,32 @@ def _stream_chat_response(
     user_msg_out: dict,
     summary_dict: dict,
     finalize_reply: Callable[[str], Awaitable[dict]],
+    *,
+    user_text: str = "",
 ) -> StreamingResponse:
     async def event_stream():
         yield _sse({"type": "start", "user_message": user_msg_out, "context_summary": summary_dict})
+        detected_urls, total_urls = chat_url_context.extract_urls_with_total(user_text)
+        if detected_urls:
+            status_msg = (
+                f"Reading {len(detected_urls)} linked recipes..."
+                if len(detected_urls) > 1
+                else "Reading linked recipe..."
+            )
+            yield _sse({"type": "status", "status": status_msg})
+            try:
+                url_block = await chat_url_context.fetch_referenced_urls_context(
+                    detected_urls,
+                    total_urls_found=total_urls,
+                    cookies_path=settings.ytdlp_cookies_path,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                url_block = ""
+            if url_block and chat_messages and chat_messages[0].get("role") == "system":
+                chat_messages[0]["content"] += url_block
+            yield _sse({"type": "status", "status": ""})
         collected: list[str] = []
         try:
             async for token in llm_client.chat_stream(config=llm_cfg, messages=chat_messages):
@@ -184,23 +207,24 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 
 @router.post("")
 async def send_chat_message(recipe_id: str, payload: ChatRequest):
-    llm_cfg, model, rid, vid, messages, user_out, summary = await asyncio.to_thread(
+    llm_cfg, model, rid, vid, messages, user_out, summary, user_text = await asyncio.to_thread(
         _prepare_turn, recipe_id, payload, isolated=False
     )
     return _stream_chat_response(
         llm_cfg, messages, user_out, summary,
         lambda reply: asyncio.to_thread(_persist_assistant_turn, rid, vid, reply, model),
+        user_text=user_text,
     )
 
 
 @router.post("/update")
 async def send_update_chat_message(recipe_id: str, payload: UpdateChatRequest):
     """Stream an isolated Update Studio chat turn without reading/writing recipe cooking chat history."""
-    llm_cfg, model, rid, vid, messages, user_out, summary = await asyncio.to_thread(
+    llm_cfg, model, rid, vid, messages, user_out, summary, user_text = await asyncio.to_thread(
         _prepare_turn, recipe_id, payload, isolated=True
     )
 
     async def _ephemeral_reply(reply: str) -> dict:
         return _ephemeral_chat_out(rid, vid, "assistant", reply, model)
 
-    return _stream_chat_response(llm_cfg, messages, user_out, summary, _ephemeral_reply)
+    return _stream_chat_response(llm_cfg, messages, user_out, summary, _ephemeral_reply, user_text=user_text)
