@@ -43,7 +43,7 @@ Works with local LLMs (**Ollama**, **LM Studio**, **vLLM**, **llama.cpp**) and c
 
 ## Deploying on Unraid
 
-Every push to `main` runs the test suite, build, and complexity checks and publishes a fresh `linux/amd64` image to GitHub Container Registry:
+Pre-built `linux/amd64` images are published to GitHub Container Registry on every stable release cut (`vX.Y.Z`; see [Release Cuts & Image Tags](#release-cuts--image-tags-latest-vs-edge)):
 
 ```text
 ghcr.io/alexabrett/cookerer:latest
@@ -101,6 +101,13 @@ All AI providers, API keys, models, and Whisper settings are configured inside *
 
 * **Unraid Docker UI / Template:** Click **Check for Updates** → **apply update**, or use the **CA Auto Update Applications** plugin.
 * **Docker Compose:** Run `docker compose pull && docker compose up -d` (or click **Update Stack** in Compose Manager).
+
+### Release Cuts & Image Tags (`:latest` vs `:edge`)
+
+Merging PRs to `main` runs CI tests only and does **not** automatically publish a new Docker image. Images are published to `ghcr.io/alexabrett/cookerer` only on explicit release cuts (each publish also pushes an immutable `:sha-<short>` tag):
+
+* **Stable release (`:latest` + `:X.Y.Z` + `:X.Y`):** **Publish** a GitHub Release (or push a SemVer tag) like `v0.2.0` (saving a Draft does not create a tag). Unraid's `:latest` template updates only when a stable release is cut. You can also run **Actions → Build and Publish Docker Image → Run workflow** with `channel: latest` on `main` to rebuild `:latest` without a new tag.
+* **Pre-release (`:edge` + `:X.Y.Z-rc.1`):** **Publish** a GitHub Pre-release (or push a pre-release tag) with a hyphenated SemVer suffix like `v0.2.0-rc.1` or `v0.2.0-beta.1`, or run **Actions → Build and Publish Docker Image → Run workflow** with `channel: edge` (works on `main` or any branch). Point a test container at `ghcr.io/alexabrett/cookerer:edge` to test changes without affecting `:latest`. *(Channel routing is determined by the SemVer tag format `vX.Y.Z` vs `vX.Y.Z-<pre>`, not GitHub's pre-release checkbox.)*
 
 ### Installing as a Phone / iPad App (PWA) & Tailscale HTTPS
 
