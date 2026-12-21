@@ -53,12 +53,21 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
   );
 });
 
+const EMPTY_STATE_SIZE_CLS = {
+  sm: 'px-3.5 py-2.5 text-xs',
+  md: 'px-4 py-3 text-xs',
+  spacious: 'px-4 py-6 text-center text-xs',
+  lg: 'p-4 text-sm',
+} as const;
+
 export function EmptyState({
   tone = 'neutral',
+  size = 'md',
   className = '',
   children,
 }: {
   tone?: 'neutral' | 'sage';
+  size?: keyof typeof EMPTY_STATE_SIZE_CLS;
   className?: string;
   children: ReactNode;
 }) {
@@ -67,7 +76,7 @@ export function EmptyState({
       ? 'border-sage/30 bg-sage-soft/40 text-sage-dark'
       : 'border-border-warm bg-white text-ink-muted';
   return (
-    <p className={`rounded-xl border border-dashed px-4 py-3 text-xs ${toneCls} ${className}`.trim()}>
+    <p className={`rounded-xl border border-dashed ${EMPTY_STATE_SIZE_CLS[size]} ${toneCls} ${className}`.trim()}>
       {children}
     </p>
   );

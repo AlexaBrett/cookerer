@@ -198,6 +198,7 @@ export function KitchenToolsPanel({
           <Scale className="h-4 w-4 text-sage" aria-hidden="true" />
           <SegmentedTabs
             size="sm"
+            ariaLabel="Kitchen tool"
             value={tab}
             onChange={setTab}
             items={[

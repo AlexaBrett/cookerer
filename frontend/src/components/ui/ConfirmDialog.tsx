@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
+import { useLatestRef } from '../../hooks/useLatestRef';
 import { Button } from './Button';
 
 export interface ConfirmOptions {
@@ -23,25 +24,23 @@ const ConfirmContext = createContext<ConfirmContextValue | null>(null);
 
 export function useConfirm(): ConfirmFn {
   const ctx = useContext(ConfirmContext);
-  const ownerRef = useRef<symbol | null>(null);
-  if (ownerRef.current === null) ownerRef.current = Symbol('confirm-owner');
+  const ctxRef = useLatestRef(ctx);
+  const [owner] = useState(() => Symbol('confirm-owner'));
 
-  useEffect(() => {
-    const owner = ownerRef.current!;
-    return () => { ctx?.cancelForOwner(owner); };
-  }, [ctx]);
+  useEffect(() => () => { ctxRef.current?.cancelForOwner(owner); }, [owner, ctxRef]);
 
   return useCallback<ConfirmFn>(
     (opts) => {
-      if (ctx) return ctx.openConfirm(opts, ownerRef.current!);
+      if (ctxRef.current) return ctxRef.current.openConfirm(opts, owner);
       const msg = typeof opts === 'string' ? opts : opts.message;
       return Promise.resolve(window.confirm(msg));
     },
-    [ctx]
+    [owner, ctxRef]
   );
 }
 
 interface PendingConfirm extends ConfirmOptions {
+  id: number;
   owner: symbol;
   resolve: (value: boolean) => void;
 }
@@ -98,6 +97,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const pendingRef = useRef<PendingConfirm | null>(null);
+  const nextIdRef = useRef(0);
   const prevLocationKeyRef = useRef(location.key);
 
   const settle = useCallback((result: boolean) => {
@@ -124,7 +124,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     if (pendingRef.current) pendingRef.current.resolve(false);
     const opts: ConfirmOptions = typeof raw === 'string' ? { message: raw } : raw;
     return new Promise<boolean>((resolve) => {
-      const next: PendingConfirm = { ...opts, owner, resolve };
+      const next: PendingConfirm = { ...opts, id: ++nextIdRef.current, owner, resolve };
       pendingRef.current = next;
       setPending(next);
     });
@@ -134,10 +134,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     if (pendingRef.current?.owner === owner) settle(false);
   }, [settle]);
 
+  const contextValue = useMemo(() => ({ openConfirm, cancelForOwner }), [openConfirm, cancelForOwner]);
+
   return (
-    <ConfirmContext.Provider value={{ openConfirm, cancelForOwner }}>
+    <ConfirmContext.Provider value={contextValue}>
       {children}
-      {pending && <ConfirmModal pending={pending} onDecision={settle} />}
+      {pending && <ConfirmModal key={pending.id} pending={pending} onDecision={settle} />}
     </ConfirmContext.Provider>
   );
 }

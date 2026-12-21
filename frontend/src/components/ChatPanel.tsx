@@ -349,7 +349,7 @@ export function ChatPanel({
       />
       <div className="sr-only" aria-live="polite" aria-atomic="true">{latestAssistantAnnouncement}</div>
 
-      <div ref={listRef} onScroll={handleScroll} role="log" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
+      <div ref={listRef} onScroll={handleScroll} role="log" aria-live="off" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && !isStreaming && !statusBanner ? (
           <div className="space-y-3 py-4">
             <p className="text-center text-xs text-ink-muted">{emptyStateText}</p>

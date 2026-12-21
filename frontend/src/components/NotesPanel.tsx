@@ -109,7 +109,7 @@ export function NotesPanel({
 
       <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         {visibleNotes.length === 0 ? (
-          <EmptyState className="py-6 text-center">
+          <EmptyState size="spacious">
             No cook notes yet. Add notes after cooking so both you and your AI chef remember what to adjust next time.
           </EmptyState>
         ) : (

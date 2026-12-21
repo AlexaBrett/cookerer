@@ -17,7 +17,7 @@ export const INPUT_WHITE_CLS = `${INPUT_WHITE_BASE_CLS} px-3 py-2 text-sm`;
 export const LABEL_CLS = 'mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted';
 
 type ControlSurface = 'cream' | 'white';
-type ControlSize = 'sm' | 'md' | 'lg';
+type ControlSize = 'sm' | 'md' | 'lg' | 'title';
 
 interface SharedControlProps {
   surface?: ControlSurface;
@@ -34,6 +34,7 @@ const CONTROL_SIZE_CLS: Record<ControlSize, string> = {
   sm: 'rounded-lg px-2.5 py-1.5 text-xs',
   md: 'rounded-xl px-3 py-2 text-sm',
   lg: 'rounded-xl px-3.5 py-3 text-sm',
+  title: 'rounded-xl px-3.5 py-2.5 text-base font-medium',
 };
 
 function controlClasses(surface: ControlSurface, size: ControlSize, fullWidth: boolean, className: string): string {

@@ -231,7 +231,7 @@ export function RecipeEditor({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Title" htmlFor="editor-title" className="sm:col-span-2">
-          <Input id="editor-title" surface="white" controlSize="lg" type="text" placeholder="Spicy Chili Garlic Noodles" className="text-base font-medium" required {...register('title')} />
+          <Input id="editor-title" surface="white" controlSize="title" type="text" placeholder="Spicy Chili Garlic Noodles" required {...register('title')} />
         </Field>
         <Field label="Short Description" htmlFor="editor-description" className="sm:col-span-2">
           <Textarea id="editor-description" surface="white" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." {...register('description')} />

@@ -143,7 +143,7 @@ function PrepAsYouGoBanners({
   return (
     <>
       {data.prep_tasks.length === 0 && (
-        <EmptyState tone="sage" className="px-3.5 py-2.5">
+        <EmptyState tone="sage" size="sm">
           Click <strong>Generate Cookbook Mode</strong> to create flowing cookbook prose verified against your Prep Bowls.
         </EmptyState>
       )}

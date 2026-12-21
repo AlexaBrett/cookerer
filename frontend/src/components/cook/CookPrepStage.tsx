@@ -63,7 +63,7 @@ export function CookPrepStage({
             </div>
           </div>
           {effectivePrepTasks.length === 0 ? (
-            <EmptyState className="p-4 text-sm">
+            <EmptyState size="lg">
               No separate prep tasks listed. Check off your ingredients on the right, or click <strong>Generate with AI</strong> to build a color-coded prep bowl checklist.
             </EmptyState>
           ) : (

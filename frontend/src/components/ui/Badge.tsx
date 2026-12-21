@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import type { BowlColorTheme } from '../../utils/prepBowls';
 
-export type BadgeTone = 'neutral' | 'terracotta' | 'sage' | 'amber' | 'rose' | 'emerald';
+export type BadgeTone = 'neutral' | 'terracotta' | 'overlay' | 'sage' | 'amber' | 'rose' | 'emerald';
 export type BadgeSize = 'sm' | 'md';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'border-border-warm bg-cream text-ink-muted',
   terracotta: 'border-terracotta/30 bg-terracotta-soft text-terracotta',
+  overlay: 'border-white/60 bg-cream/90 text-terracotta shadow-xs backdrop-blur-xs',
   sage: 'border-sage/25 bg-sage-soft text-sage-dark',
   amber: 'border-amber-300 bg-amber-50 text-amber-900',
   rose: 'border-rose-200 bg-rose-50 text-rose-800',
