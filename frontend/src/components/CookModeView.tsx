@@ -316,6 +316,7 @@ export function CookModeView({
     dialogRef.current?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && !e.repeat) {
         if (activePanelRef.current) setActivePanel(null);
         else requestClose();

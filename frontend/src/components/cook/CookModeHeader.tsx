@@ -77,7 +77,7 @@ function HeaderScaleBadge({
       aria-label={`Adjust recipe scale (currently ${label}${scaledServingsLabel ? `, ${scaledServingsLabel}` : ''})`}
       onClick={onOpenTools}
       title="Adjust or reset live recipe scale"
-      className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta/15"
+      className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta-tint"
     >
       {label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}
     </button>
@@ -156,7 +156,12 @@ export function CookModeHeader({
           ref={kitchenToolsToggleBtnRef}
           variant={resolveToolsButtonVariant(showKitchenTools, scaled)} size="sm" className="h-9"
           title="Scale & Convert"
-          aria-expanded={showKitchenTools} aria-label={showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert'}
+          aria-expanded={showKitchenTools}
+          aria-label={
+            scaled
+              ? `Scaled ${formatScaleFactor(scaleFactor)} — ${showKitchenTools ? 'hide' : 'open'} Scale & Convert`
+              : (showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert')
+          }
           onClick={onToggleKitchenTools}
           icon={<Scale className="h-4 w-4" aria-hidden="true" />}
         >

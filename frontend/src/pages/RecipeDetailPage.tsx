@@ -257,6 +257,17 @@ function useScaledRecipeDerived(
   return { scaledData, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups };
 }
 
+function useRecipeScale(recipeId: string | undefined) {
+  const [scaleState, setScaleState] = useState<{ recipeId: string | undefined; factor: number }>({ recipeId, factor: 1 });
+  const scaleFactor = scaleState.recipeId === recipeId ? scaleState.factor : 1;
+  const setScaleFactor = useCallback(
+    (factor: number) => setScaleState({ recipeId, factor: clampScaleFactor(factor) }),
+    [recipeId]
+  );
+  const resetScale = useCallback(() => setScaleState({ recipeId, factor: 1 }), [recipeId]);
+  return { scaleFactor, setScaleFactor, resetScale };
+}
+
 export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -277,9 +288,7 @@ export function RecipeDetailPage() {
   const [showRawSource, setShowRawSource] = useState(false);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [compareState, setCompareState] = useState<{ recipeId: string | undefined; fromId: string; toId: string } | null>(null);
-  const [scaleFactor, setRawScaleFactor] = useState(1);
-  const setScaleFactor = useCallback((factor: number) => setRawScaleFactor(clampScaleFactor(factor)), []);
-  const resetScale = useCallback(() => setRawScaleFactor(1), []);
+  const { scaleFactor, setScaleFactor, resetScale } = useRecipeScale(id);
   const [pendingTimer, setPendingTimer] = useState<PendingKitchenTimer | null>(null);
   const pendingTimerSeqRef = useRef(0);
   const comparePair = compareState?.recipeId === id ? compareState : null;
@@ -326,7 +335,7 @@ export function RecipeDetailPage() {
       chat.reset();
       actions.abortThumbnail();
       setVersionState({ recipeId: id, versionId: nav.versionId });
-      setRawScaleFactor(1);
+      resetScale();
       setActionError(null);
       setCompareState(null);
       setPendingTimer(null);

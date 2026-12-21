@@ -159,7 +159,7 @@ export function parseKitchenNumber(raw: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
-function formatFixedDecimal(val: number, decimals: number): string {
+export function formatFixedDecimal(val: number, decimals: number): string {
   const neg = val < 0;
   const [coeff, expStr] = String(Math.abs(val)).toLowerCase().split('e');
   const exp = expStr ? Number(expStr) : 0;

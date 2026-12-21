@@ -1,5 +1,5 @@
 import type { IngredientItem, PrepTaskItem, RecipeData } from '../types/recipe';
-import { formatKitchenNumber, parseKitchenNumber, scaleAmountText } from './kitchenMath.ts';
+import { formatFixedDecimal, formatKitchenNumber, parseKitchenNumber, scaleAmountText } from './kitchenMath.ts';
 
 export const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
 export const MIN_SCALE_FACTOR = 0.1;
@@ -8,7 +8,7 @@ const SCALE_EPS = 1e-4;
 const STEP_EPS = 1e-6;
 
 const BASE_NUM_TOKEN =
-  '(?:\\d+[ \\t]+\\d+/\\d+|\\d+-\\d+/\\d+|\\d+/\\d+|\\d+[ \\t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
+  '(?:\\d+[ \\t]+\\d+/\\d+|\\d+-\\d+/\\d+|\\d+/\\d+|\\d+[ \\t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?|\\.\\d+)';
 
 const RANGE_PARSE_RE = new RegExp(
   `^(${BASE_NUM_TOKEN})(?:\\s*[-–—]\\s*|\\s+to\\s+)(${BASE_NUM_TOKEN})$`,
@@ -29,7 +29,7 @@ const INLINE_MEASUREMENT_RE = new RegExp(
 );
 
 const FOLLOW_DUAL_UNIT_RE = new RegExp(
-  `^([ \\t]*[-–—][ \\t]*)(${BASE_NUM_TOKEN})([ \\t]*)(${INLINE_UNIT_PATTERN})\\.?(?!\\w)(?![-–—][a-zA-Z])`,
+  `^([ \\t]*(?:[-–—]|to)[ \\t]*)(${BASE_NUM_TOKEN})([ \\t]*)(${INLINE_UNIT_PATTERN})\\.?(?!\\w)(?![-–—][a-zA-Z])`,
   'i'
 );
 
@@ -40,22 +40,25 @@ const FOLLOW_SLASH_UNIT_RE = new RegExp(
 
 const EXPLICIT_CULINARY_UNIT_RE = new RegExp(`^(?:${INLINE_UNIT_PATTERN})\\.?$`, 'i');
 const SKIP_RATE_PREFIX_RE = /\b(?:per|every)\s+$/i;
-const PROSE_LABEL_PREFIX_RE = /\b(?:step|part|bowl|stage)\s+$/i;
+const PROSE_LABEL_PREFIX_RE = /\b(?:step|part|bowl|stage|batch|tray|pan|tin)\s+$/i;
 const SKIP_PER_ITEM_SUFFIX_RE = /^\s*(?:at\s+a\s+time|each|apart)\b/i;
 const SKIP_PER_WORD_SUFFIX_RE =
-  /^\s+(?:[a-z][a-z'-]*\s+){0,4}per\s+(?:\d|(?:servings?|portions?|person|people|guests?|loaves?|loaf|batch(?:es)?|cakes?|pans?|tins?|sheets?|pies?|trays?|kg|g|lbs?|oz|l|ml|cups?|litres?|liters?)\b)/i;
+  /^\s+(?:[a-z][a-z'-]*\s+){0,4}(?:per|(?:for\s+)?every)\s+(?:[\d¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|(?:servings?|portions?|person|people|guests?|loaves?|loaf|batch(?:es)?|cakes?|pans?|tins?|sheets?|pies?|trays?|milligrams?|kilograms?|kilos?|grams?|kg|gr|g|pounds?|lbs?|ounces?|oz|millilitres?|milliliters?|litres?|liters?|l|ml|tablespoons?|tbsps?|teaspoons?|tsps?|cups?|pints?|pts?|quarts?|qts?)\b)/i;
 const SKIP_SLASH_RATE_RE = /^[ \t]*\/[ \t]*[a-z]/i;
 const SKIP_CONTAINER_SUFFIX_RE =
   /^\s+(?:(?:loaf|cake|springform|bundt|muffin|pie|tart|roasting|baking)\s+)?(?:tin|pan|dish|pot|jug|jar|bowl|tray|mold|mould|casserole|skillet|dutch\s+oven)\b/i;
 
 const SERVINGS_TOKEN_RE = new RegExp(
-  `(?<![\\w.,-])(?<!\\d/)((?:${BASE_NUM_TOKEN}|\\.\\d+))(?:([ \\t]*(?:[-–—]|to)[ \\t]*)((?:${BASE_NUM_TOKEN}|\\.\\d+)))?(?:([ \\t]+)(servings?|portions?)\\b)?`,
+  `(?<![\\w.,-])(?<!\\d/)(${BASE_NUM_TOKEN})(?:([ \\t]*(?:[-–—]|to)[ \\t]*)(${BASE_NUM_TOKEN}))?(?!\\w)(?![.,]\\d)(?!%)(?:([ \\t]+)(servings?|portions?)\\b)?`,
   'gi'
 );
 const SERVINGS_SKIP_UNIT_RE =
-  /^(?:[ \t]*(?:mg|g|gr|kg|oz|lbs?|ml|litres?|liters?|cups?|tbsp|tsp|cm|mm|in(?:ch(?:es)?)?|°[cf]?|deg|min(?:utes?)?|hrs?|hours?)\b|[-–—][a-zA-Z])/i;
+  /^(?:[ \t]*(?:(?:milligrams?|kilograms?|kilos?|grams?|mg|g|gr|kg|ounces?|oz|pounds?|lbs?|millilitres?|milliliters?|ml|litres?|liters?|cups?|tablespoons?|tbsps?|teaspoons?|tsps?|pints?|quarts?|cm|mm|in(?:ch(?:es)?)?|deg(?:rees?)?|min(?:utes?)?|hrs?|hours?)\b|°(?:[cf]\b)?|["”″])|[-–—][a-zA-Z])/i;
 
-const MASS_UNIT_KEYS = new Set(['mg', 'milligram', 'milligrams', 'g', 'gr', 'gram', 'grams', 'kg', 'kilo', 'kilos', 'kilogram', 'kilograms', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'pound', 'pounds']);
+const MASS_UNIT_KEYS = new Set([
+  'mg', 'milligram', 'milligrams', 'g', 'gr', 'gram', 'grams', 'kg', 'kilo', 'kilos',
+  'kilogram', 'kilograms', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'pound', 'pounds',
+]);
 
 const SINGULAR_TO_PLURAL: Readonly<Record<string, string>> = {
   milligram: 'milligrams',
@@ -94,7 +97,7 @@ const PLURAL_TO_SINGULAR: Readonly<Record<string, string>> = Object.fromEntries(
 );
 
 export function isScaled(factor: number): boolean {
-  return Number.isFinite(factor) && factor > 0 && Math.abs(factor - 1) >= SCALE_EPS;
+  return Number.isFinite(factor) && factor > 0 && Math.abs(factor - 1) >= SCALE_EPS - 1e-12;
 }
 
 export function clampScaleFactor(factor: number): number {
@@ -106,8 +109,8 @@ export function formatScaleFactor(factor: number): string {
   if (!Number.isFinite(factor) || factor <= 0) return '1×';
   const base = formatKitchenNumber(factor, false);
   if (isScaled(factor) && base === '1') {
-    const exact = factor.toFixed(3).replace(/\.?0+$/, '');
-    return `${exact === '1' ? factor.toFixed(4).replace(/\.?0+$/, '') : exact}×`;
+    const fixed3 = formatFixedDecimal(factor, 3);
+    return `${fixed3 === '1' ? formatFixedDecimal(factor, 4) : fixed3}×`;
   }
   return `${base}×`;
 }
@@ -118,21 +121,27 @@ function matchCase(source: string, target: string): string {
   return target;
 }
 
-function parseNumberNoCommas(raw: string): number | null {
-  const cleaned = raw.trim().replace(/,/g, '');
-  if (/^\.\d+$/.test(cleaned)) return Number(`0${cleaned}`);
-  return parseKitchenNumber(cleaned);
+function stripThousandsCommas(raw: string): string {
+  return raw.replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?=\.\d+|(?![\d,]))/g, (m) => m.replace(/,/g, ''));
+}
+
+function normalizeNumericInput(raw: string): string {
+  return stripThousandsCommas(raw.trim()).replace(/(^|[\s\-–—]|to)\.(\d+)/gi, '$10.$2');
+}
+
+export function parseScaleNumberInput(raw: string): number | null {
+  return parseKitchenNumber(normalizeNumericInput(raw));
 }
 
 function parseUpperBound(rawAmount: string): number | null {
-  const s = rawAmount.trim();
-  if (/^\d+-\d+\/\d+$/.test(s)) return parseNumberNoCommas(s);
+  const s = normalizeNumericInput(rawAmount);
+  if (/^\d+-\d+\/\d+$/.test(s)) return parseKitchenNumber(s);
   const rm = s.match(RANGE_PARSE_RE);
   if (rm) {
-    const hi = parseNumberNoCommas(rm[2]);
+    const hi = parseKitchenNumber(rm[2]);
     return hi !== null && hi >= 0 ? hi : null;
   }
-  const single = parseNumberNoCommas(s);
+  const single = parseKitchenNumber(s);
   return single !== null && single >= 0 ? single : null;
 }
 
@@ -140,15 +149,18 @@ function inflectUnitForDisplayAmount(rawUnit: string, scaledDisplayAmount: strin
   const upper = parseUpperBound(scaledDisplayAmount);
   if (upper === null) return rawUnit;
   const lower = rawUnit.toLowerCase().replace(/\s+/g, ' ');
-  const wantPlural = upper > 1 + STEP_EPS;
+  // In English, 0 and > 1 are plural ("0 grams", "2 cups"); (0, 1] is singular ("1/2 cup", "1 cup").
+  const wantPlural = upper === 0 || upper > 1 + STEP_EPS;
   if (wantPlural && lower in SINGULAR_TO_PLURAL) return matchCase(rawUnit, SINGULAR_TO_PLURAL[lower]);
   if (!wantPlural && lower in PLURAL_TO_SINGULAR) return matchCase(rawUnit, PLURAL_TO_SINGULAR[lower]);
   return rawUnit;
 }
 
 function scaleCleanAmount(raw: string, factor: number, unit: string): string {
-  const normalized = raw.trim().replace(/,/g, '').replace(/^\.(?=\d)/, '0.');
-  return scaleAmountText(normalized, factor, unit);
+  const trimmed = raw.trim();
+  const normalized = normalizeNumericInput(trimmed);
+  const scaled = scaleAmountText(normalized, factor, unit);
+  return scaled === normalized ? trimmed : scaled;
 }
 
 function scaleRangeWithSep(loRaw: string, sep: string, hiRaw: string, factor: number, unit: string): string {
@@ -171,40 +183,48 @@ interface ServingsCandidate {
   start: number;
   end: number;
   inParens: boolean;
-  replacement: string;
+  numA: number;
+  numB: number | null;
+  sep: string;
+  wordSpace: string;
+  word: string;
 }
 
-function buildServingsReplacement(m: RegExpExecArray, factor: number): string | null {
-  const [, rawA, sep, rawB, wordSpace, word] = m;
-  const numA = parseNumberNoCommas(rawA);
-  if (numA === null || numA <= 0) return null;
-  let scaledAmt: string;
-  if (rawB) {
-    const numB = parseNumberNoCommas(rawB);
-    if (numB === null || numB < numA) return null;
-    scaledAmt = `${formatKitchenNumber(numA * factor, false)}${/to/i.test(sep) ? ' to ' : '–'}${formatKitchenNumber(numB * factor, false)}`;
-  } else {
-    scaledAmt = formatKitchenNumber(numA * factor, false);
-  }
-  return word ? `${scaledAmt}${wordSpace ?? ' '}${inflectUnitForDisplayAmount(word, scaledAmt)}` : scaledAmt;
-}
-
-export function scaleServingsText(servings: string, factor: number): string {
-  if (!servings.trim() || !isScaled(factor) || servings.length > 500) return servings;
+function findPrimaryServingsCandidate(servings: string): ServingsCandidate | null {
+  if (!servings.trim() || servings.length > 500) return null;
   SERVINGS_TOKEN_RE.lastIndex = 0;
   const candidates: ServingsCandidate[] = [];
   let m: RegExpExecArray | null;
   while ((m = SERVINGS_TOKEN_RE.exec(servings)) !== null) {
     const start = m.index;
     const end = start + m[0].length;
-    if (!m[5] && SERVINGS_SKIP_UNIT_RE.test(servings.slice(end, end + 24))) continue;
-    const replacement = buildServingsReplacement(m, factor);
-    if (!replacement) continue;
-    candidates.push({ start, end, inParens: isInsideParens(servings, start), replacement });
+    const [, rawA, sep = '', rawB, wordSpace = '', word = ''] = m;
+    if (!word && SERVINGS_SKIP_UNIT_RE.test(servings.slice(end, end + 24))) continue;
+    const numA = parseScaleNumberInput(rawA);
+    if (numA === null || numA <= 0) continue;
+    const numB = rawB ? parseScaleNumberInput(rawB) : null;
+    if (rawB && (numB === null || numB < numA)) continue;
+    candidates.push({ start, end, inParens: isInsideParens(servings, start), numA, numB, sep, wordSpace, word });
   }
-  const chosen = candidates.find((c) => !c.inParens) ?? candidates[0];
+  return candidates.find((c) => !c.inParens) ?? candidates[0] ?? null;
+}
+
+export function extractPrimaryServings(servings: string | undefined): number | null {
+  if (!servings) return null;
+  return findPrimaryServingsCandidate(servings)?.numA ?? null;
+}
+
+export function scaleServingsText(servings: string, factor: number): string {
+  if (!servings.trim() || !isScaled(factor)) return servings;
+  const chosen = findPrimaryServingsCandidate(servings);
   if (!chosen) return servings;
-  return servings.slice(0, chosen.start) + chosen.replacement + servings.slice(chosen.end);
+  const scaledAmt = chosen.numB !== null
+    ? `${formatKitchenNumber(chosen.numA * factor, false)}${/to/i.test(chosen.sep) ? ' to ' : '–'}${formatKitchenNumber(chosen.numB * factor, false)}`
+    : formatKitchenNumber(chosen.numA * factor, false);
+  const replacement = chosen.word
+    ? `${scaledAmt}${chosen.wordSpace || ' '}${inflectUnitForDisplayAmount(chosen.word, scaledAmt)}`
+    : scaledAmt;
+  return servings.slice(0, chosen.start) + replacement + servings.slice(chosen.end);
 }
 
 function escapeRegExp(text: string): string {
@@ -223,7 +243,7 @@ function isBlockedInlineUnit(rawUnit: string): boolean {
 function shouldSkipInlineContext(text: string, start: number, end: number): boolean {
   const prefix = text.slice(Math.max(0, start - 16), start);
   if (SKIP_RATE_PREFIX_RE.test(prefix)) return true;
-  const after = text.slice(end, end + 40);
+  const after = text.slice(end, end + 48);
   return (
     SKIP_PER_ITEM_SUFFIX_RE.test(after) ||
     SKIP_PER_WORD_SUFFIX_RE.test(after) ||
@@ -250,13 +270,12 @@ function tryPairedExtension(
   firstUnit: string,
   factor: number
 ): { end: number; suffix: string; blockBoth: boolean } | null {
-  const tail = text.slice(firstEnd);
+  const tail = text.slice(firstEnd, firstEnd + 80);
   const slash = FOLLOW_SLASH_UNIT_RE.exec(tail);
   if (slash) {
     const [full, sep, amt2, sp2, unit2] = slash;
-    if (isBlockedInlineUnit(unit2)) return null;
     const end = firstEnd + full.length;
-    if (unitDimension(firstUnit) !== unitDimension(unit2)) {
+    if (isBlockedInlineUnit(unit2) || unitDimension(firstUnit) !== unitDimension(unit2)) {
       return { end, suffix: '', blockBoth: true };
     }
     const dot2 = full.endsWith('.') ? '.' : '';
@@ -273,40 +292,53 @@ function tryPairedExtension(
   return null;
 }
 
-function collectMeasurementReplacements(text: string, factor: number): { replacements: SpanReplacement[]; blocked: Array<{ start: number; end: number }> } {
+function shouldDropRangeLeft(prefix: string, rawA: string, rawB: string): boolean {
+  if (PROSE_LABEL_PREFIX_RE.test(prefix)) return true;
+  const numA = parseScaleNumberInput(rawA);
+  const numB = parseScaleNumberInput(rawB);
+  return numA !== null && numB !== null && numB < numA;
+}
+
+function resolveMatchBounds(text: string, m: RegExpExecArray) {
+  const [full, rawA, sep, rawB, space, rawUnit] = m;
+  const prefix = text.slice(Math.max(0, m.index - 16), m.index);
+  const dropLeft = Boolean(rawB && shouldDropRangeLeft(prefix, rawA, rawB));
+  return {
+    start: dropLeft ? m.index + rawA.length + sep.length : m.index,
+    end: m.index + full.length,
+    leftAmt: dropLeft ? rawB : rawA,
+    rightAmt: dropLeft ? undefined : rawB,
+    sep: sep ?? '',
+    space,
+    rawUnit,
+    dot: full.endsWith('.') ? '.' : '',
+  };
+}
+
+function collectMeasurementReplacements(
+  text: string,
+  factor: number
+): { replacements: SpanReplacement[]; blocked: Array<{ start: number; end: number }> } {
   const replacements: SpanReplacement[] = [];
   const blocked: Array<{ start: number; end: number }> = [];
   INLINE_MEASUREMENT_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = INLINE_MEASUREMENT_RE.exec(text)) !== null) {
-    const [full, rawA, sep, rawB, space, rawUnit] = m;
-    if (isBlockedInlineUnit(rawUnit)) continue;
-    const start = m.index;
-    const end = start + full.length;
-    const dot = full.endsWith('.') ? '.' : '';
-    const prefix = text.slice(Math.max(0, start - 16), start);
-
-    // Prevent "Bowl 1 — 200 g" or "Add bowl 1 to 200 ml" from scaling the label number.
-    if (rawB && PROSE_LABEL_PREFIX_RE.test(prefix)) {
-      if (shouldSkipInlineContext(text, start, end)) continue;
-      const rightStart = start + rawA.length + sep.length;
-      replacements.push({ start: rightStart, end, value: formatScaledUnitPair(rawB, space, rawUnit, dot, factor) });
-      continue;
-    }
-
-    const pair = !rawB ? tryPairedExtension(text, end, rawUnit, factor) : null;
-    const finalEnd = pair ? pair.end : end;
+    if (isBlockedInlineUnit(m[5])) continue;
+    const b = resolveMatchBounds(text, m);
+    const pair = !b.rightAmt ? tryPairedExtension(text, b.end, b.rawUnit, factor) : null;
+    const finalEnd = pair ? pair.end : b.end;
     if (pair) INLINE_MEASUREMENT_RE.lastIndex = finalEnd;
-    if (pair?.blockBoth || shouldSkipInlineContext(text, start, finalEnd)) {
-      blocked.push({ start, end: finalEnd });
+    if (pair?.blockBoth || shouldSkipInlineContext(text, b.start, finalEnd)) {
+      blocked.push({ start: b.start, end: finalEnd });
       continue;
     }
-
-    const scaledAmt = rawB ? scaleRangeWithSep(rawA, sep, rawB, factor, rawUnit) : scaleCleanAmount(rawA, factor, rawUnit);
-    const nextUnit = inflectUnitForDisplayAmount(rawUnit, scaledAmt);
-    const value = `${scaledAmt}${space}${nextUnit}${dot}${pair ? pair.suffix : ''}`;
-    if (value !== text.slice(start, finalEnd)) {
-      replacements.push({ start, end: finalEnd, value });
+    const scaledAmt = b.rightAmt
+      ? scaleRangeWithSep(b.leftAmt, b.sep, b.rightAmt, factor, b.rawUnit)
+      : scaleCleanAmount(b.leftAmt, factor, b.rawUnit);
+    const value = `${scaledAmt}${b.space}${inflectUnitForDisplayAmount(b.rawUnit, scaledAmt)}${b.dot}${pair ? pair.suffix : ''}`;
+    if (value !== text.slice(b.start, finalEnd)) {
+      replacements.push({ start: b.start, end: finalEnd, value });
     }
   }
   return { replacements, blocked };

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowLeftRight, Scale, X } from 'lucide-react';
 import type { IngredientItem } from '../../types/recipe';
 import {
@@ -11,7 +11,7 @@ import {
   parseKitchenNumber,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
-import { isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { clampScaleFactor, isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
 import { RecipeScaleControls } from '../recipe/RecipeScaleControls';
 import { Button, Card, INPUT_CLS, SegmentedTabs } from '../ui';
 
@@ -34,7 +34,10 @@ function RecipeScalerTab({
   onDraftScaled?: (instruction: string) => void;
 }) {
   const scaled = isScaled(scaleFactor);
-  const displayIngredients = scaled ? ingredients.map((ing) => scaleIngredientItem(ing, scaleFactor)) : ingredients;
+  const displayIngredients = useMemo(
+    () => (scaled ? ingredients.map((ing) => scaleIngredientItem(ing, scaleFactor)) : ingredients),
+    [ingredients, scaled, scaleFactor]
+  );
 
   return (
     <div className="space-y-3">
@@ -186,7 +189,7 @@ export function KitchenToolsPanel({
   const [localScale, setLocalScale] = useState(1);
   const isControlled = onScaleChange !== undefined;
   const effectiveScale = isControlled ? (scaleFactor ?? 1) : localScale;
-  const handleScaleChange = isControlled ? onScaleChange : setLocalScale;
+  const handleScaleChange = isControlled ? onScaleChange : (f: number) => setLocalScale(clampScaleFactor(f));
 
   return (
     <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">

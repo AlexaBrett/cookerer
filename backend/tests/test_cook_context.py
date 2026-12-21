@@ -7,11 +7,14 @@ from sqlalchemy.orm import sessionmaker
 
 import app.db as db_module
 from app.main import create_app
-from app.schemas import ActiveTimerContext, ChatRequest, CookModeContext
+from app.schemas import ActiveTimerContext, ChatRequest, CookModeContext, RecipeData
 from app.services import ollama_client
 from app.services.context_builder import format_cook_context_block
-from app.services.kitchen_math import format_live_scale_context
-from app.schemas import RecipeData
+from app.services.kitchen_math import (
+    _scale_inline_note_measurements,
+    _scale_servings_label,
+    format_live_scale_context,
+)
 
 
 @pytest.fixture()
@@ -207,7 +210,9 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
         title="Scalable Risotto",
         servings="4 servings",
         ingredients=[
-            {"amount": "300", "unit": "g", "item": "risotto rice"},
+            {"amount": "1,000", "unit": "g", "item": "risotto rice"},
+            {"amount": ".5", "unit": "cup", "item": "wine"},
+            {"amount": "1,5", "unit": "L", "item": "broth"},
             {"amount": "1 1/2", "unit": "cup", "item": "stock", "notes": "about 350ml, plus 2 tbsp extra"},
             {"amount": "2", "unit": "cans", "item": "chickpeas", "notes": "400g each"},
         ],
@@ -221,11 +226,36 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     doubled = format_live_scale_context(recipe_data, 2.0)
     assert "Active Live Scale" in doubled
     assert "**2×** (8 servings, scaled from 4 servings)" in doubled
-    assert "- 600 g risotto rice" in doubled
+    assert "- 2000 g risotto rice" in doubled
+    assert "- 1 cup wine" in doubled
+    assert "- 1,5 L broth" in doubled
     assert "- 3 cup stock — about 700ml, plus 4 tbsp extra" in doubled
     assert "- 4 cans chickpeas — 400g each" in doubled
 
-    # Range servings, non-serving yields, near-1 factor, and empty ingredients
+    # Inline note scaling parity: dual-units, ratios, hyphen/to ranges, prose labels, every/container guards
+    assert _scale_inline_note_measurements("200g/7oz flour", 2.0) == "400g/14oz flour"
+    assert _scale_inline_note_measurements("200g/7oz each", 2.0) == "200g/7oz each"
+    assert _scale_inline_note_measurements("1 cup/240ml per serving", 2.0) == "1 cup/240ml per serving"
+    assert _scale_inline_note_measurements("50g/100ml brine and 50g / 1 l water", 2.0) == "50g/100ml brine and 50g / 1 l water"
+    assert _scale_inline_note_measurements("about 200g-300g", 2.0) == "about 400g-600g"
+    assert _scale_inline_note_measurements("100g-150g each and 100g to 150g per serving", 2.0) == "100g-150g each and 100g to 150g per serving"
+    assert _scale_inline_note_measurements("Bowl 1 — 200 g", 2.0) == "Bowl 1 — 400 g"
+    assert _scale_inline_note_measurements("Use 1 tsp salt for every 500 g flour in a 2 lb loaf tin", 2.0) == "Use 1 tsp salt for every 500 g flour in a 2 lb loaf tin"
+
+    # Servings label parity: ranges, case, non-yield prefixes, time units, ordinals/percents, length guard
+    assert _scale_servings_label("4-6 servings", 2.0) == "8–12 servings"
+    assert _scale_servings_label("1-2 servings", 0.505) == "0.51–1 serving"
+    assert _scale_servings_label("4 Servings", 2.0) == "8 Servings"
+    assert _scale_servings_label("9-inch pie (8 servings)", 2.0) == "9-inch pie (16 servings)"
+    assert _scale_servings_label("30 minutes prep, 4 servings", 2.0) == "30 minutes prep, 8 servings"
+    assert _scale_servings_label("2 hours chill (6 servings)", 2.0) == "2 hours chill (12 servings)"
+    assert _scale_servings_label("2nd batch (4 servings)", 2.0) == "2nd batch (8 servings)"
+    assert _scale_servings_label("100% whole wheat (4 servings)", 2.0) == "100% whole wheat (8 servings)"
+    assert _scale_servings_label("1,5 servings", 2.0) == "1,5 servings"
+    long_servings = "1" * 600
+    assert _scale_servings_label(long_servings, 2.0) == long_servings
+
+    # Range servings, non-serving yields, near-1 factors, and empty ingredients
     range_recipe = RecipeData(title="Stew", servings="4-6 servings", ingredients=[], steps=[])
     range_ctx = format_live_scale_context(range_recipe, 2.0)
     assert "**2×** (8–12 servings, scaled from 4-6 servings)" in range_ctx
@@ -234,11 +264,13 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     cookie_recipe = RecipeData(title="Cookies", servings="Makes 12 cookies", ingredients=[], steps=[])
     cookie_ctx = format_live_scale_context(cookie_recipe, 1.5)
     assert "**1.5×** (Makes 18 cookies, scaled from Makes 12 cookies)" in cookie_ctx
+    assert "**1.01×**" in format_live_scale_context(cookie_recipe, 1.01)
+    assert "**0.9995×**" in format_live_scale_context(cookie_recipe, 0.9995)
 
-    near_one_ctx = format_live_scale_context(cookie_recipe, 1.01)
-    assert "**1.01×**" in near_one_ctx
-
-    for bad_scale in (True, False, 0, -1, 0.01, 20.1, float("nan"), float("inf"), float("-inf")):
+    # ChatRequest boundary & rejection validation
+    assert ChatRequest(message="Hi", scale_factor=0.1).scale_factor == 0.1
+    assert ChatRequest(message="Hi", scale_factor=20.0).scale_factor == 20.0
+    for bad_scale in (True, False, 0, -1, 0.01, 20.1, 10**400, float("nan"), float("inf"), float("-inf")):
         with pytest.raises(ValidationError):
             ChatRequest(message="Hi", scale_factor=bad_scale)  # type: ignore[arg-type]
 
@@ -248,6 +280,13 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     ).json()
     recipe_id = created["id"]
     ver_id = created["active_version"]["id"]
+
+    # Invalid scale_factor returns HTTP 422 cleanly
+    r_bad = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={"message": "Hi", "version_id": ver_id, "scale_factor": 25},
+    )
+    assert r_bad.status_code == 422
 
     captured: list[str] = []
 
@@ -269,7 +308,7 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert r_scaled.status_code == 200
     assert "Active Live Scale" in captured[-1]
     assert "Live Kitchen State" in captured[-1]
-    assert "- 600 g risotto rice" in captured[-1]
+    assert "- 2000 g risotto rice" in captured[-1]
     assert "about 700ml" in captured[-1]
 
     r_unscaled = client.post(
@@ -289,4 +328,4 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     detail = client.get(f"/api/recipes/{recipe_id}").json()
     assert len(detail["versions"]) == 1
     assert detail["active_version"]["data"]["servings"] == "4 servings"
-    assert detail["active_version"]["data"]["ingredients"][0]["amount"] == "300"
+    assert detail["active_version"]["data"]["ingredients"][0]["amount"] == "1,000"

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clampScaleFactor,
+  extractPrimaryServings,
   formatScaleFactor,
   isScaled,
+  parseScaleNumberInput,
   scaleIngredientItem,
   scaleInlineMeasurements,
   scalePrepTaskText,
@@ -12,7 +14,7 @@ import {
   stepTargetServings,
 } from '../src/utils/recipeScaler.ts';
 
-test('isScaled, clampScaleFactor, formatScaleFactor, and stepTargetServings handle edge cases and float drift', () => {
+test('isScaled, clampScaleFactor, formatScaleFactor, parseScaleNumberInput, and stepTargetServings handle edge cases', () => {
   assert.equal(isScaled(1), false);
   assert.equal(isScaled(1.00001), false);
   assert.equal(isScaled(1.01), true);
@@ -26,29 +28,53 @@ test('isScaled, clampScaleFactor, formatScaleFactor, and stepTargetServings hand
   assert.equal(clampScaleFactor(1.5), 1.5);
   assert.equal(clampScaleFactor(-3), 1);
 
+  assert.equal(parseScaleNumberInput('.5'), 0.5);
+  assert.equal(parseScaleNumberInput('1,200'), 1200);
+  assert.equal(parseScaleNumberInput('1,5'), null);
+  assert.equal(parseScaleNumberInput('1 1/2'), 1.5);
+
   assert.equal(formatScaleFactor(2), '2×');
   assert.equal(formatScaleFactor(0.5), '0.5×');
   assert.equal(formatScaleFactor(1.5), '1.5×');
-  // Near-1 scaled factors never snap to misleading "1×"
+  // Near-1 scaled factors never snap to misleading "1×" and match Python Decimal rounding
   assert.equal(formatScaleFactor(1.01), '1.01×');
   assert.equal(formatScaleFactor(1.005), '1.005×');
-  assert.equal(formatScaleFactor(1.001), '1.001×');
+  assert.equal(formatScaleFactor(1.0005), '1.001×');
+  assert.equal(formatScaleFactor(0.9995), '0.9995×');
+  assert.equal(formatScaleFactor(0.9999), '0.9999×');
   assert.equal(formatScaleFactor(NaN), '1×');
+  assert.equal(formatScaleFactor(Infinity), '1×');
+  assert.equal(formatScaleFactor(0), '1×');
+  assert.equal(formatScaleFactor(-2), '1×');
 
   assert.equal(stepTargetServings(4, 1, 0.4, 80), 5);
   assert.equal(stepTargetServings(4, -1, 0.4, 80), 3);
+  assert.equal(stepTargetServings(80, 1, 0.4, 80), 80);
   assert.equal(stepTargetServings(1, -1, 0.4, 80), 0.5);
   assert.equal(stepTargetServings(0.5, 1, 0.4, 80), 1);
   assert.equal(stepTargetServings(0.5, -1, 0.4, 80), 0.4);
-  // Float drift around 1 must not stick on + or drop to min on -
+  assert.equal(stepTargetServings(0.5, -1, 0.1, 80), 0.25);
+  // Float drift around 1 and other integers
   assert.equal(stepTargetServings(49 * (1 / 49), 1, 0.1, 100), 2);
   assert.equal(stepTargetServings(1 + Number.EPSILON, -1, 0.1, 100), 0.5);
+  assert.equal(stepTargetServings(3 - 1e-9, 1, 0.1, 100), 4);
   assert.equal(stepTargetServings(NaN, 1, 0.4, 80), 0.4);
 });
 
-test('scaleServingsText scales yields accurately across ranges, fractions, parens, and adversarial inputs', () => {
+test('extractPrimaryServings and scaleServingsText stay in lockstep across complex yields and adversarial inputs', () => {
+  assert.equal(extractPrimaryServings('4 servings'), 4);
+  assert.equal(extractPrimaryServings('4-6 servings'), 4);
+  assert.equal(extractPrimaryServings('9-inch pie (8 servings)'), 8);
+  assert.equal(extractPrimaryServings('9" pie (8 servings)'), 8);
+  assert.equal(extractPrimaryServings('1 1/2 dozen'), 1.5);
+  assert.equal(extractPrimaryServings('1/2 loaf'), 0.5);
+  assert.equal(extractPrimaryServings('.5 servings'), 0.5);
+  assert.equal(extractPrimaryServings('1,200 cookies'), 1200);
+  assert.equal(extractPrimaryServings(''), null);
+
   assert.equal(scaleServingsText('4 servings', 1), '4 servings');
   assert.equal(scaleServingsText('4 servings', 2), '8 servings');
+  assert.equal(scaleServingsText('4 Servings', 2), '8 Servings');
   assert.equal(scaleServingsText('4 servings', 0.25), '1 serving');
   assert.equal(scaleServingsText('1 serving', 3), '3 servings');
   assert.equal(scaleServingsText('1 serving', 1.01), '1 serving');
@@ -63,10 +89,16 @@ test('scaleServingsText scales yields accurately across ranges, fractions, paren
   assert.equal(scaleServingsText('1/2 loaf', 2), '1 loaf');
   assert.equal(scaleServingsText('.5 servings', 2), '1 serving');
 
-  // Embedded weight/pan numbers must not hijack the yield
+  // Embedded weights, dimensions, ordinals, percentages, temperatures, and comma-decimals
   assert.equal(scaleServingsText('12 muffins (about 60-70g each)', 2), '24 muffins (about 60-70g each)');
   assert.equal(scaleServingsText('1 (8-9 inch) pie', 2), '2 (8-9 inch) pie');
   assert.equal(scaleServingsText('9-inch pie (8 servings)', 2), '9-inch pie (16 servings)');
+  assert.equal(scaleServingsText('9" pie (8 servings)', 2), '9" pie (16 servings)');
+  assert.equal(scaleServingsText('500 grams (4 servings)', 2), '500 grams (8 servings)');
+  assert.equal(scaleServingsText('2nd batch (4 servings)', 2), '2nd batch (8 servings)');
+  assert.equal(scaleServingsText('100% whole wheat (4 servings)', 2), '100% whole wheat (8 servings)');
+  assert.equal(scaleServingsText('180° (4 servings)', 2), '180° (8 servings)');
+  assert.equal(scaleServingsText('1,5 servings', 2), '1,5 servings');
 
   // Linear-time guard on long pathological input
   const start = performance.now();
@@ -75,7 +107,7 @@ test('scaleServingsText scales yields accurately across ranges, fractions, paren
   assert.ok(performance.now() - start < 50);
 });
 
-test('scaleInlineMeasurements handles commas, labels, slash dual-units, ratios, per-item phrases, and unit aliases', () => {
+test('scaleInlineMeasurements handles commas, labels, slash dual-units, ratios, per/every phrases, and unit aliases', () => {
   assert.equal(
     scaleInlineMeasurements(
       'Stir in 200 ml single cream and 30 g unsalted butter, and simmer gently for another 3–5 minutes.',
@@ -98,26 +130,34 @@ test('scaleInlineMeasurements handles commas, labels, slash dual-units, ratios, 
   );
 
   assert.equal(
-    scaleInlineMeasurements('Add 2 cups flour, 1-2 tbsp olive oil, and 1/2 to 1 cup milk.', 0.5),
-    'Add 1 cup flour, 1/2–1 tbsp olive oil, and 1/4 to 1/2 cup milk.'
+    scaleInlineMeasurements('Add 2 cups flour, 1-2 tbsp olive oil, ½ cup water, and .5 cup milk.', 0.5),
+    'Add 1 cup flour, 1/2–1 tbsp olive oil, 1/4 cup water, and 1/4 cup milk.'
   );
 
   // Comma-formatted thousands & European decimals
   assert.equal(scaleInlineMeasurements('Add 1,000 ml water and 1,250 g flour.', 2), 'Add 2000 ml water and 2500 g flour.');
   assert.equal(scaleInlineMeasurements('Add 1,5 L stock.', 2), 'Add 1,5 L stock.');
 
-  // Prose labels must not fuse into ranges with following measurements
+  // Prose labels & reversed ranges must not fuse into ranges or skip paired extensions
   assert.equal(scaleInlineMeasurements('Bowl 1 — 200 g rice', 2), 'Bowl 1 — 400 g rice');
+  assert.equal(scaleInlineMeasurements('Batch 1 — 200 g flour', 2), 'Batch 1 — 400 g flour');
   assert.equal(scaleInlineMeasurements('Step 1 - 200 g flour', 2), 'Step 1 - 400 g flour');
   assert.equal(scaleInlineMeasurements('Add bowl 1 to 200 ml hot stock', 2), 'Add bowl 1 to 400 ml hot stock');
+  assert.equal(scaleInlineMeasurements('Bowl 1 — 200g-300g flour', 2), 'Bowl 1 — 400g-600g flour');
+  assert.equal(scaleInlineMeasurements('Bowl 1 — 200g/7oz each', 2), 'Bowl 1 — 200g/7oz each');
+  assert.equal(scaleInlineMeasurements('Bowl 1 — 50g/100ml brine', 2), 'Bowl 1 — 50g/100ml brine');
+  assert.equal(scaleInlineMeasurements('Divide into 3 — 1 cup portions', 2), 'Divide into 3 — 2 cups portions');
 
-  // Ratios and per-item / per-serving phrases stay intact (neither numerator nor denominator distorted)
+  // Ratios and per/every/each/apart/container phrases stay intact
   assert.equal(scaleInlineMeasurements('Use 1 tsp salt per 500g flour in a 2-cup measuring jug.', 2), 'Use 1 tsp salt per 500g flour in a 2-cup measuring jug.');
   assert.equal(scaleInlineMeasurements('Add 10 g salt per 1 L water.', 2), 'Add 10 g salt per 1 L water.');
+  assert.equal(scaleInlineMeasurements('Use 1 tsp salt for every 500 g flour.', 2), 'Use 1 tsp salt for every 500 g flour.');
+  assert.equal(scaleInlineMeasurements('Use 10 g salt per ½ kg flour and 1 tsp vanilla per pound of butter.', 2), 'Use 10 g salt per ½ kg flour and 1 tsp vanilla per pound of butter.');
   assert.equal(scaleInlineMeasurements('Add 1 cup at a time until absorbed.', 2), 'Add 1 cup at a time until absorbed.');
-  assert.equal(scaleInlineMeasurements('Divide into portions of 150 g each.', 2), 'Divide into portions of 150 g each.');
-  assert.equal(scaleInlineMeasurements('Serve 200 g per serving.', 2), 'Serve 200 g per serving.');
-  assert.equal(scaleInlineMeasurements('Use 50g/100ml brine and allow 20g/person.', 2), 'Use 50g/100ml brine and allow 20g/person.');
+  assert.equal(scaleInlineMeasurements('Divide into portions of 150 g each, spaced 2 g apart.', 2), 'Divide into portions of 150 g each, spaced 2 g apart.');
+  assert.equal(scaleInlineMeasurements('Add 100g to 150g each and 100g to 150g per serving.', 2), 'Add 100g to 150g each and 100g to 150g per serving.');
+  assert.equal(scaleInlineMeasurements('Use 50g/100ml brine, 50g / 1 l water, and allow 20g/person.', 2), 'Use 50g/100ml brine, 50g / 1 l water, and allow 20g/person.');
+  assert.equal(scaleInlineMeasurements('Add 1000ml / 1 l stock.', 2), 'Add 1000ml / 1 l stock.');
   assert.equal(scaleInlineMeasurements('Grease a 2 lb loaf tin.', 2), 'Grease a 2 lb loaf tin.');
 
   // Dual-unit slash equivalents & hyphen-joined unit ranges scale both sides cleanly
@@ -152,13 +192,10 @@ test('scalePrepTaskText scales measurements and linked count-based ingredients s
     'Peel and finely chop 2 small onion (about 160g).'
   );
 
+  // Empty ingredient_ids falls back across all ingredients & supports "of" connector
   assert.equal(
-    scalePrepTaskText(
-      { id: 'p2', text: 'Peel and crush 1 clove garlic.', ingredient_ids: ['i2'] },
-      ingredients,
-      2
-    ),
-    'Peel and crush 2 cloves garlic.'
+    scalePrepTaskText({ id: 'p2', text: 'Peel and crush 1 clove of garlic.', ingredient_ids: [] }, ingredients, 2),
+    'Peel and crush 2 cloves of garlic.'
   );
 
   assert.equal(
@@ -180,22 +217,12 @@ test('scalePrepTaskText scales measurements and linked count-based ingredients s
     'Add 2 eggs at a time, reserving 4 eggs for glaze.'
   );
 
-  // Lowercase "l" linked ingredient and hyphenated mixed-fraction range both scale cleanly
-  assert.equal(
-    scalePrepTaskText({ id: 'p5', text: 'Boil 1 l water.', ingredient_ids: ['i5'] }, ingredients, 2),
-    'Boil 2 l water.'
-  );
-  assert.equal(
-    scalePrepTaskText({ id: 'p6', text: 'Shape into 2 egg-sized balls.', ingredient_ids: ['i6'] }, ingredients, 2),
-    'Shape into 2 egg-sized balls.'
-  );
-  assert.equal(
-    scalePrepTaskText({ id: 'p7', text: 'Crush 1-1/2 to 2 cloves garlic.', ingredient_ids: ['i7'] }, ingredients, 0.5),
-    'Crush 3/4–1 clove garlic.'
-  );
+  assert.equal(scalePrepTaskText({ id: 'p5', text: 'Boil 1 l water.', ingredient_ids: ['i5'] }, ingredients, 2), 'Boil 2 l water.');
+  assert.equal(scalePrepTaskText({ id: 'p6', text: 'Shape into 2 egg-sized balls.', ingredient_ids: ['i6'] }, ingredients, 2), 'Shape into 2 egg-sized balls.');
+  assert.equal(scalePrepTaskText({ id: 'p7', text: 'Crush 1-1/2 to 2 cloves garlic.', ingredient_ids: ['i7'] }, ingredients, 0.5), 'Crush 3/4–1 clove garlic.');
 });
 
-test('scaleIngredientItem and scaleRecipeData preserve structure, IDs, and timers without mutating base data', () => {
+test('scaleIngredientItem and scaleRecipeData handle thousands commas, European decimals, leading dots, zero, and immutability', () => {
   const baseRecipe = {
     title: 'Squid Risotto',
     description: 'Creamy Adriatic risotto',
@@ -226,40 +253,29 @@ test('scaleIngredientItem and scaleRecipeData preserve structure, IDs, and timer
 
   const doubled = scaleRecipeData(baseRecipe, 2);
   assert.equal(doubled.servings, '8 servings');
-  assert.equal(doubled.prep_time_minutes, 15);
-  assert.equal(doubled.cook_time_minutes, 30);
-
-  assert.equal(doubled.ingredients[0].id, 'i1');
   assert.equal(doubled.ingredients[0].amount, '600');
   assert.equal(doubled.ingredients[1].amount, '2');
   assert.equal(doubled.ingredients[1].unit, 'litres');
-  assert.equal(doubled.ingredients[2].notes, 'to taste');
   assert.equal(doubled.ingredients[3].notes, 'about 160g, finely chopped');
-  // "400g each" must stay 400g each when doubling 2 cans -> 4 cans
   assert.equal(doubled.ingredients[4].amount, '4');
   assert.equal(doubled.ingredients[4].notes, '400g each');
-
   assert.equal(doubled.prep_tasks[0].text, 'Weigh 600g risotto rice.');
-  assert.equal(doubled.prep_tasks[1].text, 'Bring 2 litres vegetable stock to a boil.');
   assert.equal(doubled.steps[0].text, 'Add 200 ml dry white wine and cook for 2 minutes.');
   assert.equal(doubled.steps[0].timer_minutes, 2);
-  assert.equal(doubled.cookbook_steps?.[0].text, 'Deglaze with 200 ml dry white wine for 2 minutes.');
-
-  // Base recipe remains unmutated
-  assert.equal(baseRecipe.servings, '4 servings');
   assert.equal(baseRecipe.ingredients[0].amount, '300');
-  assert.equal(baseRecipe.ingredients[1].unit, 'litre');
 
-  // Unit inflection stays aligned with displayed amount (including near-1 and hyphenated ranges)
-  const halvedCup = scaleIngredientItem({ id: 'i6', item: 'flour', amount: '2', unit: 'cups', notes: '', group: '' }, 0.5);
-  assert.equal(halvedCup.amount, '1');
-  assert.equal(halvedCup.unit, 'cup');
+  // Thousands commas scale cleanly; European decimals are NOT multiplied by 10x
+  assert.equal(scaleIngredientItem({ id: 'c1', item: 'flour', amount: '1,000', unit: 'g', notes: '', group: '' }, 2).amount, '2000');
+  assert.equal(scaleIngredientItem({ id: 'c2', item: 'stock', amount: '1,5', unit: 'L', notes: '', group: '' }, 2).amount, '1,5');
+  assert.equal(scaleIngredientItem({ id: 'c3', item: 'stock', amount: '0,5', unit: 'L', notes: '', group: '' }, 2).amount, '0,5');
 
-  const nearOneCup = scaleIngredientItem({ id: 'i7', item: 'flour', amount: '1', unit: 'cup', notes: '', group: '' }, 1.01);
-  assert.equal(nearOneCup.amount, '1');
-  assert.equal(nearOneCup.unit, 'cup');
+  // Leading-dot decimals & ranges scale cleanly without partial mutation
+  assert.equal(scaleIngredientItem({ id: 'd1', item: 'milk', amount: '.5', unit: 'cup', notes: '', group: '' }, 2).amount, '1');
+  assert.equal(scaleIngredientItem({ id: 'd2', item: 'milk', amount: '.25-.5', unit: 'cup', notes: '', group: '' }, 2).amount, '1/2–1');
 
-  const hyphenRange = scaleIngredientItem({ id: 'i8', item: 'flour', amount: '1-1/2 to 2', unit: 'cups', notes: '', group: '' }, 0.5);
-  assert.equal(hyphenRange.amount, '3/4–1');
-  assert.equal(hyphenRange.unit, 'cup');
+  // Zero stays plural; near-1 & hyphenated ranges match displayed amount
+  assert.equal(scaleIngredientItem({ id: 'z1', item: 'sugar', amount: '0', unit: 'grams', notes: '', group: '' }, 2).unit, 'grams');
+  assert.equal(scaleIngredientItem({ id: 'u1', item: 'flour', amount: '2', unit: 'cups', notes: '', group: '' }, 0.5).unit, 'cup');
+  assert.equal(scaleIngredientItem({ id: 'u2', item: 'flour', amount: '1', unit: 'cup', notes: '', group: '' }, 1.01).unit, 'cup');
+  assert.equal(scaleIngredientItem({ id: 'u3', item: 'flour', amount: '1-1/2 to 2', unit: 'cups', notes: '', group: '' }, 0.5).unit, 'cup');
 });

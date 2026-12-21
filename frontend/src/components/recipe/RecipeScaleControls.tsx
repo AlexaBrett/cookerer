@@ -1,11 +1,13 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { Minus, Plus, RotateCcw, Sparkles } from 'lucide-react';
-import { formatKitchenNumber, parseBaseServings, parseKitchenNumber } from '../../utils/kitchenMath';
+import { formatKitchenNumber } from '../../utils/kitchenMath';
 import {
+  extractPrimaryServings,
   formatScaleFactor,
   isScaled,
   MAX_SCALE_FACTOR,
   MIN_SCALE_FACTOR,
+  parseScaleNumberInput,
   SCALE_PRESETS,
   stepTargetServings,
 } from '../../utils/recipeScaler';
@@ -21,22 +23,85 @@ interface RecipeScaleControlsProps {
 
 const PRESET_EPS = 1e-4;
 
-export function buildDraftScaleInstruction(factor: number, baseServings: number | null): string {
+function buildDraftScaleInstruction(factor: number, baseServings: number | null): string {
   const factorLabel = formatScaleFactor(factor);
   return baseServings
     ? `Scale this recipe to ${formatKitchenNumber(baseServings * factor, false)} servings (${factorLabel}) and adjust ingredient quantities & servings accordingly.`
     : `Scale this recipe by ${factorLabel} and adjust ingredient quantities accordingly.`;
 }
 
-function isPartialNumberDraft(raw: string): boolean {
+function isPartialNumberDraft(raw: string, parsed: number | null, min: number, max: number): boolean {
   const s = raw.trim();
-  return s === '' || /^(?:\d+\.?|\d+\s+\d*\/?|\d+\/|\.\d*)$/.test(s);
+  if (s === '' || s === '.' || s === '0' || s === '0.') return true;
+  if (parsed !== null) {
+    if (parsed > max + 1e-9) return false;
+    return parsed > 0 && parsed < min && !s.includes('.') && !s.includes('/') && parsed * 10 <= max;
+  }
+  return /^(?:\d+\.|\d+\s+\d*\/?|\d+\/)$/.test(s);
+}
+
+function useScaleDraftInput({
+  formattedValue, min, max, resetKey, onCommitValue, onInvalidChange,
+}: {
+  formattedValue: string; min: number; max: number; resetKey: string | number;
+  onCommitValue: (value: number) => void; onInvalidChange: (invalid: boolean) => void;
+}) {
+  const [raw, setRaw] = useState(formattedValue);
+  const [editing, setEditing] = useState(false);
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    setEditing(false);
+    setRaw(formattedValue);
+    setInvalid(false);
+    onInvalidChange(false);
+  }, [resetKey, onInvalidChange]);
+
+  useEffect(() => {
+    if (!editing) {
+      setRaw(formattedValue);
+      setInvalid(false);
+      onInvalidChange(false);
+    }
+  }, [formattedValue, editing, onInvalidChange]);
+
+  const handleChange = (next: string) => {
+    setRaw(next);
+    const parsed = parseScaleNumberInput(next);
+    if (parsed !== null && parsed >= min - 1e-9 && parsed <= max + 1e-9) {
+      onCommitValue(parsed);
+      setInvalid(false);
+      onInvalidChange(false);
+      return;
+    }
+    const isErr = !isPartialNumberDraft(next, parsed, min, max);
+    setInvalid(isErr);
+    onInvalidChange(isErr);
+  };
+
+  const reconcile = (overrideText?: string) => {
+    setEditing(false);
+    setRaw(overrideText ?? formattedValue);
+    setInvalid(false);
+    onInvalidChange(false);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      reconcile();
+      e.currentTarget.blur();
+    }
+  };
+
+  return { raw, invalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
 }
 
 function ServingsStepper({
-  baseServings, scaleFactor, syncSeq, onScaleChange, onInvalidChange,
+  baseServings, scaleFactor, onScaleChange, onInvalidChange,
 }: {
-  baseServings: number; scaleFactor: number; syncSeq: number;
+  baseServings: number; scaleFactor: number;
   onScaleChange: (factor: number) => void; onInvalidChange: (invalid: boolean) => void;
 }) {
   const errorId = useId();
@@ -45,52 +110,19 @@ function ServingsStepper({
   const current = baseServings * scaleFactor;
   const formattedCurrent = formatKitchenNumber(current, false);
 
-  const [raw, setRaw] = useState(formattedCurrent);
-  const [editing, setEditing] = useState(false);
-  const [invalid, setInvalid] = useState(false);
-
-  useEffect(() => {
-    if (!editing) {
-      setRaw(formattedCurrent);
-      setInvalid(false);
-      onInvalidChange(false);
-    }
-  }, [formattedCurrent, editing, onInvalidChange]);
-
-  useEffect(() => {
-    setRaw(formattedCurrent);
-    setInvalid(false);
-    onInvalidChange(false);
-  }, [syncSeq, baseServings, onInvalidChange]);
-
-  const handleChange = (next: string) => {
-    setRaw(next);
-    const parsed = parseKitchenNumber(next);
-    if (parsed !== null && parsed >= minServings - 1e-9 && parsed <= maxServings + 1e-9) {
-      onScaleChange(parsed / baseServings);
-      setInvalid(false);
-      onInvalidChange(false);
-      return;
-    }
-    const isErr = !isPartialNumberDraft(next);
-    setInvalid(isErr);
-    onInvalidChange(isErr);
-  };
-
-  const reconcile = () => {
-    setEditing(false);
-    setRaw(formattedCurrent);
-    setInvalid(false);
-    onInvalidChange(false);
-  };
+  const draft = useScaleDraftInput({
+    formattedValue: formattedCurrent,
+    min: minServings,
+    max: maxServings,
+    resetKey: baseServings,
+    onCommitValue: (servingsVal) => onScaleChange(servingsVal / baseServings),
+    onInvalidChange,
+  });
 
   const handleStep = (delta: 1 | -1) => {
     const nextServings = stepTargetServings(current, delta, minServings, maxServings);
-    const nextFactor = nextServings / baseServings;
-    onScaleChange(nextFactor);
-    setRaw(formatKitchenNumber(nextServings, false));
-    setInvalid(false);
-    onInvalidChange(false);
+    onScaleChange(nextServings / baseServings);
+    draft.reconcile(formatKitchenNumber(nextServings, false));
   };
 
   return (
@@ -109,15 +141,15 @@ function ServingsStepper({
         type="text"
         inputMode="decimal"
         aria-label="Target servings"
-        aria-invalid={invalid}
-        aria-describedby={invalid ? errorId : undefined}
-        value={raw}
-        onFocus={() => setEditing(true)}
-        onBlur={reconcile}
-        onKeyDown={(e) => { if (e.key === 'Escape') { reconcile(); e.currentTarget.blur(); } }}
-        onChange={(e) => handleChange(e.target.value)}
+        aria-invalid={draft.invalid}
+        aria-describedby={draft.invalid ? errorId : undefined}
+        value={draft.raw}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+        onKeyDown={draft.handleKeyDown}
+        onChange={(e) => draft.handleChange(e.target.value)}
         className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:bg-white focus:outline-none ${
-          invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
+          draft.invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
         }`}
       />
       <button
@@ -129,9 +161,9 @@ function ServingsStepper({
       >
         <Plus className="h-3 w-3" aria-hidden="true" />
       </button>
-      {invalid && (
+      {draft.invalid && (
         <span id={errorId} role="alert" className="ml-1 text-[11px] text-rose-700">
-          {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
+          Enter {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
         </span>
       )}
     </div>
@@ -139,51 +171,22 @@ function ServingsStepper({
 }
 
 function MultiplierInput({
-  scaleFactor, syncSeq, onScaleChange, onInvalidChange,
+  scaleFactor, onScaleChange, onInvalidChange,
 }: {
-  scaleFactor: number; syncSeq: number;
+  scaleFactor: number;
   onScaleChange: (factor: number) => void; onInvalidChange: (invalid: boolean) => void;
 }) {
   const errorId = useId();
   const formatted = formatScaleFactor(scaleFactor).replace(/×$/, '');
-  const [raw, setRaw] = useState(formatted);
-  const [editing, setEditing] = useState(false);
-  const [invalid, setInvalid] = useState(false);
 
-  useEffect(() => {
-    if (!editing) {
-      setRaw(formatted);
-      setInvalid(false);
-      onInvalidChange(false);
-    }
-  }, [formatted, editing, onInvalidChange]);
-
-  useEffect(() => {
-    setRaw(formatted);
-    setInvalid(false);
-    onInvalidChange(false);
-  }, [syncSeq, onInvalidChange]);
-
-  const handleChange = (next: string) => {
-    setRaw(next);
-    const parsed = parseKitchenNumber(next);
-    if (parsed !== null && parsed >= MIN_SCALE_FACTOR - 1e-9 && parsed <= MAX_SCALE_FACTOR + 1e-9) {
-      onScaleChange(parsed);
-      setInvalid(false);
-      onInvalidChange(false);
-      return;
-    }
-    const isErr = !isPartialNumberDraft(next);
-    setInvalid(isErr);
-    onInvalidChange(isErr);
-  };
-
-  const reconcile = () => {
-    setEditing(false);
-    setRaw(formatted);
-    setInvalid(false);
-    onInvalidChange(false);
-  };
+  const draft = useScaleDraftInput({
+    formattedValue: formatted,
+    min: MIN_SCALE_FACTOR,
+    max: MAX_SCALE_FACTOR,
+    resetKey: 'multiplier',
+    onCommitValue: onScaleChange,
+    onInvalidChange,
+  });
 
   return (
     <div className="flex items-center gap-1 text-xs text-ink-muted">
@@ -193,22 +196,22 @@ function MultiplierInput({
           type="text"
           inputMode="decimal"
           aria-label="Custom scale multiplier"
-          aria-invalid={invalid}
-          aria-describedby={invalid ? errorId : undefined}
-          value={raw}
-          onFocus={() => setEditing(true)}
-          onBlur={reconcile}
-          onKeyDown={(e) => { if (e.key === 'Escape') { reconcile(); e.currentTarget.blur(); } }}
-          onChange={(e) => handleChange(e.target.value)}
+          aria-invalid={draft.invalid}
+          aria-describedby={draft.invalid ? errorId : undefined}
+          value={draft.raw}
+          onFocus={draft.onFocus}
+          onBlur={draft.onBlur}
+          onKeyDown={draft.handleKeyDown}
+          onChange={(e) => draft.handleChange(e.target.value)}
           className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:bg-white focus:outline-none ${
-            invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
+            draft.invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
           }`}
         />
         <span className="font-mono font-semibold text-ink">×</span>
       </label>
-      {invalid && (
+      {draft.invalid && (
         <span id={errorId} role="alert" className="text-[11px] text-rose-700">
-          {MIN_SCALE_FACTOR}–{MAX_SCALE_FACTOR}×
+          Enter {MIN_SCALE_FACTOR}–{MAX_SCALE_FACTOR}×
         </span>
       )}
     </div>
@@ -218,15 +221,9 @@ function MultiplierInput({
 export function RecipeScaleControls({
   servings, scaleFactor, onScaleChange, onDraftScaled, compact = false,
 }: RecipeScaleControlsProps) {
-  const baseServings = parseBaseServings(servings);
+  const baseServings = extractPrimaryServings(servings);
   const [inputInvalid, setInputInvalid] = useState(false);
-  const [syncSeq, setSyncSeq] = useState(0);
   const scaled = isScaled(scaleFactor);
-
-  const selectPreset = (preset: number) => {
-    onScaleChange(preset);
-    setSyncSeq((n) => n + 1);
-  };
 
   return (
     <div className={`space-y-2 rounded-xl border px-3 py-2 transition ${
@@ -241,7 +238,7 @@ export function RecipeScaleControls({
                 key={preset}
                 type="button"
                 aria-pressed={active}
-                onClick={() => selectPreset(preset)}
+                onClick={() => onScaleChange(preset)}
                 className={`rounded-lg border px-2 py-1 font-mono text-xs font-semibold transition ${
                   active
                     ? (preset === 1 ? 'border-ink bg-ink text-white' : 'border-terracotta bg-terracotta text-white')
@@ -258,14 +255,12 @@ export function RecipeScaleControls({
           <ServingsStepper
             baseServings={baseServings}
             scaleFactor={scaleFactor}
-            syncSeq={syncSeq}
             onScaleChange={onScaleChange}
             onInvalidChange={setInputInvalid}
           />
         ) : (
           <MultiplierInput
             scaleFactor={scaleFactor}
-            syncSeq={syncSeq}
             onScaleChange={onScaleChange}
             onInvalidChange={setInputInvalid}
           />
@@ -282,7 +277,7 @@ export function RecipeScaleControls({
             <Button
               variant="secondary"
               size="xs"
-              onClick={() => selectPreset(1)}
+              onClick={() => onScaleChange(1)}
               icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
             >
               Reset 1×
