@@ -30,7 +30,10 @@ class ImageTooLargeError(ValueError):
 
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp|gif)$")
 _EXT_TO_MEDIA_TYPE = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
+_DIRECT_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 _MEMORY_FALLBACK_DIR: Path | None = None
+_LAST_PRUNE_MONOTONIC: float = 0.0
+_PRUNE_INTERVAL_SECONDS = 3600.0
 
 
 def get_images_dir(*, create: bool = True) -> Path:
@@ -193,6 +196,57 @@ async def read_limited_upload_bytes(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def maybe_prune_orphaned_images(
+    referenced_loader, *, force: bool = False, min_interval_seconds: float = _PRUNE_INTERVAL_SECONDS
+) -> int:
+    """Prune stale orphaned images at most once per interval (or immediately when force=True)."""
+    global _LAST_PRUNE_MONOTONIC
+    now = time.monotonic()
+    if not force and _LAST_PRUNE_MONOTONIC and (now - _LAST_PRUNE_MONOTONIC) < min_interval_seconds:
+        return 0
+    _LAST_PRUNE_MONOTONIC = now
+    try:
+        return prune_orphaned_images(referenced_loader())
+    except Exception:
+        return 0
+
+
+def _looks_like_direct_image_url(url: str) -> bool:
+    return (urlparse(url).path or "").lower().endswith(_DIRECT_IMAGE_EXTS)
+
+
+async def _fetch_thumbnail_from_web_or_image(
+    cleaned: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> str:
+    if _looks_like_direct_image_url(cleaned):
+        direct = await download_and_store_image(cleaned, referer=cleaned, transport=transport, raise_on_error=True)
+        if direct:
+            return direct
+
+    download_target: str | None = None
+    try:
+        download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
+    except ValueError as exc:
+        lower_err = str(exc).lower()
+        if "unsupported content type 'image/svg" in lower_err:
+            raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
+        if "unsupported content type 'image/" in lower_err or "unsupported content type 'application/octet-stream'" in lower_err:
+            download_target = cleaned
+        else:
+            raise
+
+    if download_target:
+        filename = await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)
+        if filename:
+            return filename
+        raise ValueError("Could not save recipe image.")
+
+    # Headerless / opaque CDN URLs can return raw image bytes without an HTML <img> tag
+    if fallback := await download_and_store_image(cleaned, referer=cleaned, transport=transport, raise_on_error=False):
+        return fallback
+    raise ValueError("No recipe image was found on that page.")
+
+
 async def fetch_and_store_thumbnail_from_url(
     target_url: str,
     *,
@@ -207,28 +261,12 @@ async def fetch_and_store_thumbnail_from_url(
         download_target = await social_extractor.extract_social_thumbnail_url(cleaned, cookies_path=cookies_path)
         if not download_target:
             raise ValueError("No thumbnail image was found for that video link.")
-    else:
-        try:
-            download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
-        except ValueError as exc:
-            lower_err = str(exc).lower()
-            path_lower = (urlparse(cleaned).path or "").lower()
-            if "unsupported content type 'image/svg" in lower_err:
-                raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
-            if "unsupported content type 'image/" in lower_err or (
-                "unsupported content type 'application/octet-stream'" in lower_err
-                and path_lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
-            ):
-                download_target = cleaned
-            else:
-                raise
-        if not download_target:
-            raise ValueError("No recipe image was found on that page.")
+        filename = await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)
+        if not filename:
+            raise ValueError("Could not save recipe image.")
+        return filename
 
-    filename = await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)
-    if not filename:
-        raise ValueError("Could not save recipe image.")
-    return filename
+    return await _fetch_thumbnail_from_web_or_image(cleaned, transport=transport)
 
 
 async def download_and_store_image(

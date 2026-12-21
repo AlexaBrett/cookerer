@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 
 from app.services import ollama_client, openai_compat_client
-from app.services.safe_http import err_detail, make_client_kwargs
+from app.services.safe_http import err_detail, make_client_kwargs, resolve_pinned_endpoint
 
 _AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
 
@@ -33,11 +33,18 @@ def validate_whisper_base_url(raw_url: str) -> str:
         raise ValueError(str(exc).replace("Base URL", "Whisper base URL")) from exc
 
 
-async def _ensure_whisper_host_safe(safe_url: str) -> None:
+async def _ensure_whisper_host_safe(
+    safe_url: str, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[str, dict[str, str], dict[str, dict]]:
     try:
-        await ollama_client._ensure_ollama_host_safe(safe_url)
-    except ollama_client.OllamaError as exc:
-        raise WhisperError(str(exc).replace("Ollama", "Whisper")) from exc
+        return await resolve_pinned_endpoint(
+            safe_url,
+            is_blocked_ip=ollama_client._is_blocked_ollama_ip,
+            service_label="Whisper",
+            transport=transport,
+        )
+    except ValueError as exc:
+        raise WhisperError(str(exc)) from exc
 
 
 def _endpoint_url(safe_url: str, suffix: str) -> str:
@@ -81,18 +88,18 @@ async def check_connection(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
-        if transport is None:
-            await _ensure_whisper_host_safe(safe_url)
+        pinned_url, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
     except (ValueError, WhisperError) as exc:
         return False, [], str(exc)
 
+    req_headers = {**host_headers, **headers}
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport), trust_env=False) as client:
-            resp = await client.get(_endpoint_url(safe_url, "models"), headers=headers)
+        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport)) as client:
+            resp = await client.get(_endpoint_url(pinned_url, "models"), headers=req_headers, extensions=extensions)
             if resp.is_success:
                 return True, _extract_models(resp), None
             if resp.status_code in (404, 405):
-                health_resp = await client.get(_health_url(safe_url), headers=headers)
+                health_resp = await client.get(_health_url(pinned_url), headers=req_headers, extensions=extensions)
                 if health_resp.is_success:
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
@@ -131,8 +138,7 @@ async def transcribe_audio(
         headers = _auth_headers(api_key)
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
-    if transport is None:
-        await _ensure_whisper_host_safe(safe_url)
+    pinned_url, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
     if not audio_path.is_file():
         raise WhisperError("Audio file for transcription was not found.")
     if not (audio_bytes := await asyncio.to_thread(audio_path.read_bytes)):
@@ -141,10 +147,11 @@ async def transcribe_audio(
     mime_type = mimetypes.guess_type(audio_path.name)[0] or "application/octet-stream"
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport), trust_env=False) as client:
+        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
             resp = await client.post(
-                _endpoint_url(safe_url, "audio/transcriptions"),
-                headers=headers,
+                _endpoint_url(pinned_url, "audio/transcriptions"),
+                headers={**host_headers, **headers},
+                extensions=extensions,
                 data={"model": model or "Systran/faster-whisper-small", "response_format": "json"},
                 files={"file": (audio_path.name, audio_bytes, mime_type)},
             )

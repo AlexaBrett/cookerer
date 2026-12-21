@@ -11,7 +11,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.services.ollama_client import _check_not_blocked_ip, _is_blocked_ollama_ip
-from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs
+from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs, resolve_pinned_endpoint
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -80,19 +80,13 @@ def validate_openai_base_url(raw_url: str) -> str:
     return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
 
-async def _ensure_host_safe(safe_url: str) -> None:
-    parsed = urlparse(safe_url)
-    hostname = parsed.hostname or ""
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+async def _ensure_host_safe(safe_url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
     try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, hostname, port, type=socket.SOCK_STREAM)
-    except UnicodeError as exc:
-        raise OpenAICompatError(f"Invalid hostname '{hostname}'.") from exc
-    except socket.gaierror:
-        return
-    for info in infos:
-        if _is_blocked_ollama_ip(info[4][0]):
-            raise OpenAICompatError("Endpoint host resolves to a blocked link-local, multicast, or unspecified address.")
+        return await resolve_pinned_endpoint(
+            safe_url, is_blocked_ip=_is_blocked_ollama_ip, service_label="Endpoint"
+        )
+    except ValueError as exc:
+        raise OpenAICompatError(str(exc)) from exc
 
 
 def _headers(safe_url: str, api_key: str, *, json_body: bool = True) -> dict[str, str]:
@@ -125,24 +119,32 @@ def _extract_error_message(raw_text: str) -> str:
 
 async def _prepare(
     base_url: str, api_key: str, timeout: httpx.Timeout, transport: httpx.AsyncBaseTransport | None
-) -> tuple[str, str, dict[str, Any]]:
+) -> tuple[str, str, str, dict[str, str], dict[str, Any], dict[str, Any]]:
     try:
         safe_url = validate_openai_base_url(base_url)
         clean_key = validate_api_key_format(api_key)
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
     if transport is None:
-        await _ensure_host_safe(safe_url)
-    return safe_url, clean_key, make_client_kwargs(timeout, transport, follow_redirects=False)
+        pinned_url, host_headers, extensions = await _ensure_host_safe(safe_url)
+    else:
+        pinned_url, host_headers, extensions = safe_url, {}, {}
+    return safe_url, pinned_url, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport, follow_redirects=False)
 
 
 async def list_models(
     base_url: str, api_key: str = "", *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[dict[str, Any]]:
-    safe_url, clean_key, client_kwargs = await _prepare(base_url, api_key, httpx.Timeout(12.0), transport)
+    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
+        base_url, api_key, httpx.Timeout(12.0), transport
+    )
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.get(f"{safe_url}/models", headers=_headers(safe_url, clean_key, json_body=False))
+            resp = await client.get(
+                f"{pinned_url}/models",
+                headers={**host_headers, **_headers(safe_url, clean_key, json_body=False)},
+                extensions=extensions,
+            )
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {_extract_error_message(resp.text)}")
             payload = resp.json()
@@ -230,12 +232,12 @@ async def chat_structured(
     model_id = (model or "").strip()
     if not model_id:
         raise OpenAICompatError("Model name is not configured.")
-    safe_url, clean_key, client_kwargs = await _prepare(
+    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
         base_url, api_key, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     schema = response_model.model_json_schema()
     prompt_messages = _with_schema_instruction(messages, schema)
-    hdrs = _headers(safe_url, clean_key)
+    hdrs = {**host_headers, **_headers(safe_url, clean_key)}
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": prompt_messages,
@@ -246,12 +248,14 @@ async def chat_structured(
 
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.post(f"{safe_url}/chat/completions", headers=hdrs, json=payload)
+            resp = await client.post(f"{pinned_url}/chat/completions", headers=hdrs, extensions=extensions, json=payload)
             if resp.status_code in (400, 422):
                 err_lower = resp.text.lower()
                 if any(k in err_lower for k in ("response_format", "json_object", "json mode", "structured output")):
                     payload.pop("response_format", None)
-                    resp = await client.post(f"{safe_url}/chat/completions", headers=hdrs, json=payload)
+                    resp = await client.post(
+                        f"{pinned_url}/chat/completions", headers=hdrs, extensions=extensions, json=payload
+                    )
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {_extract_error_message(resp.text)}")
             data = resp.json()
@@ -327,7 +331,7 @@ async def chat_stream(
     model_id = (model or "").strip()
     if not model_id:
         raise OpenAICompatError("Model name is not configured.")
-    safe_url, clean_key, client_kwargs = await _prepare(
+    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
         base_url, api_key, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     payload = {"model": model_id, "messages": messages, "stream": True, "temperature": temperature}
@@ -336,7 +340,11 @@ async def chat_stream(
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
             async with client.stream(
-                "POST", f"{safe_url}/chat/completions", headers=_headers(safe_url, clean_key), json=payload
+                "POST",
+                f"{pinned_url}/chat/completions",
+                headers={**host_headers, **_headers(safe_url, clean_key)},
+                extensions=extensions,
+                json=payload,
             ) as resp:
                 if resp.status_code >= 300:
                     raw_body = (await resp.aread()).decode("utf-8", errors="ignore")

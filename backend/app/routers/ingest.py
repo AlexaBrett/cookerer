@@ -191,17 +191,16 @@ async def _extract_url_source(
 async def _fetch_thumbnail_best_effort(
     candidate_image_url: str | None, source_url: str | None, source_type: str
 ) -> str | None:
-    img_url = candidate_image_url
-    if not img_url and source_url and source_type == "paste":
+    if candidate_image_url:
+        return await image_store.download_and_store_image(candidate_image_url, referer=source_url)
+    if source_url and source_type == "paste":
         try:
-            img_url = (
-                await social_extractor.extract_social_thumbnail_url(source_url, cookies_path=settings.ytdlp_cookies_path)
-                if social_extractor.is_social_video_url(source_url)
-                else await scraper.fetch_image_url_from_page(source_url)
+            return await image_store.fetch_and_store_thumbnail_from_url(
+                source_url, cookies_path=settings.ytdlp_cookies_path
             )
         except Exception:
-            img_url = None
-    return await image_store.download_and_store_image(img_url, referer=source_url) if img_url else None
+            return None
+    return None
 
 
 async def _cleanup_thumbnail_task(thumb_task: asyncio.Task[str | None] | None, returned_image: bool) -> None:

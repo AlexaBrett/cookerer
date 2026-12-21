@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
+from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
 import app.db as db_module
@@ -26,6 +29,7 @@ from app.schemas import (
 from app.services import image_store
 from app.services.diff_engine import compute_recipe_diff
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/recipes", tags=["recipes"])
 
 
@@ -101,22 +105,71 @@ def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = Non
     )
 
 
-@router.get("", response_model=list[RecipeListItemOut])
-def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
-    recipes = (
-        db.query(Recipe)
-        .options(selectinload(Recipe.versions), selectinload(Recipe.notes))
-        .order_by(Recipe.updated_at.desc())
+def _load_recipe_list_meta(db: Session, recipes: list[Recipe]):
+    """Load only counts, latest ratings, and active version rows (never historical blobs)."""
+    ver_meta = (
+        db.query(RecipeVersion.recipe_id, RecipeVersion.id, RecipeVersion.version_number)
+        .order_by(RecipeVersion.version_number.asc())
         .all()
     )
+    ver_counts: dict[str, int] = {}
+    ver_ids_by_recipe: dict[str, set[str]] = {}
+    latest_ver_id: dict[str, str] = {}
+    for rid, vid, _vnum in ver_meta:
+        ver_counts[rid] = ver_counts.get(rid, 0) + 1
+        ver_ids_by_recipe.setdefault(rid, set()).add(vid)
+        latest_ver_id[rid] = vid
+
+    active_ids = [
+        r.current_version_id if (r.current_version_id and r.current_version_id in ver_ids_by_recipe.get(r.id, set())) else latest_ver_id[r.id]
+        for r in recipes
+        if r.id in latest_ver_id
+    ]
+    active_by_id = (
+        {v.id: v for v in db.query(RecipeVersion).filter(RecipeVersion.id.in_(active_ids)).all()}
+        if active_ids
+        else {}
+    )
+    notes_counts = dict(db.query(Note.recipe_id, func.count(Note.id)).group_by(Note.recipe_id).all())
+    latest_ratings: dict[str, int] = {}
+    for rid, rating in (
+        db.query(Note.recipe_id, Note.rating)
+        .filter(Note.rating.is_not(None))
+        .order_by(Note.created_at.desc(), Note.id.desc())
+        .all()
+    ):
+        latest_ratings.setdefault(rid, rating)
+    return ver_counts, ver_ids_by_recipe, latest_ver_id, active_by_id, notes_counts, latest_ratings
+
+
+def _safe_recipe_data(recipe: Recipe, active: RecipeVersion) -> RecipeData:
+    try:
+        return RecipeData.model_validate(active.data_json)
+    except ValidationError:
+        logger.warning("Corrupt recipe data_json on recipe %s version %s; falling back to minimal metadata.", recipe.id, active.id)
+        return RecipeData(title=recipe.title or "Untitled Recipe", description=recipe.description or "")
+
+
+@router.get("", response_model=list[RecipeListItemOut])
+def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
+    recipes = db.query(Recipe).order_by(Recipe.updated_at.desc()).all()
+    if not recipes:
+        return []
+    ver_counts, ver_ids_by_recipe, latest_ver_id, active_by_id, notes_counts, latest_ratings = _load_recipe_list_meta(db, recipes)
     q_norm, tag_norm = q.strip().lower(), tag.strip().lower()
     results: list[RecipeListItemOut] = []
 
     for recipe in recipes:
-        if not (versions := sorted(recipe.versions, key=lambda v: v.version_number)):
+        if recipe.id not in latest_ver_id:
             continue
-        active = next((v for v in versions if v.id == recipe.current_version_id), versions[-1])
-        data = RecipeData.model_validate(active.data_json)
+        active_id = (
+            recipe.current_version_id
+            if (recipe.current_version_id and recipe.current_version_id in ver_ids_by_recipe.get(recipe.id, set()))
+            else latest_ver_id[recipe.id]
+        )
+        if not (active := active_by_id.get(active_id)):
+            continue
+        data = _safe_recipe_data(recipe, active)
         if tag_norm and tag_norm not in data.tags:
             continue
         if q_norm:
@@ -130,8 +183,8 @@ def list_recipes(q: str = "", tag: str = "", db: Session = Depends(get_db)):
                 id=recipe.id, title=recipe.title, description=recipe.description, source_type=recipe.source_type,
                 image_url=image_store.image_url_for(recipe.image_path),
                 current_version_id=active.id, current_version_number=active.version_number,
-                versions_count=len(versions), notes_count=len(recipe.notes),
-                latest_rating=next((n.rating for n in recipe.notes if n.rating is not None), None),
+                versions_count=ver_counts.get(recipe.id, 1), notes_count=notes_counts.get(recipe.id, 0),
+                latest_rating=latest_ratings.get(recipe.id),
                 tags=data.tags, prep_time_minutes=data.prep_time_minutes, cook_time_minutes=data.cook_time_minutes,
                 created_at=recipe.created_at, updated_at=recipe.updated_at,
             )

@@ -91,12 +91,13 @@ def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
     return min(int(timer_minutes * 0.75), timer_minutes - 2)
 
 
-def _clamp_positive_minutes(val: float) -> int | None:
+def _clamp_minutes(val: float, *, allow_zero: bool = False) -> int | None:
     rounded = int(round(val))
-    return min(1440, rounded) if rounded >= 1 else None
+    min_val = 0 if allow_zero else 1
+    return min(1440, rounded) if rounded >= min_val else None
 
 
-def _parse_minutes_string(raw: str) -> int | None:
+def _parse_minutes_string(raw: str, *, allow_zero: bool = False) -> int | None:
     stripped = raw.strip()
     if not stripped or stripped.startswith("-"):
         return None
@@ -104,20 +105,24 @@ def _parse_minutes_string(raw: str) -> int | None:
     mn = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b", stripped, re.IGNORECASE)
     if hr or mn:
         total = (float(hr.group(1)) * 60.0 if hr else 0.0) + (float(mn.group(1)) if mn else 0.0)
-        return _clamp_positive_minutes(total)
-    if m := re.search(r"\d+", stripped):
-        return _clamp_positive_minutes(int(m.group(0)))
+        return _clamp_minutes(total, allow_zero=allow_zero)
+    if m := re.search(r"\d+(?:\.\d+)?", stripped):
+        return _clamp_minutes(float(m.group(0)), allow_zero=allow_zero)
+    return None
+
+
+def _coerce_minutes(v: Any, *, allow_zero: bool = False) -> int | None:
+    if v is None or isinstance(v, (bool, list, dict)):
+        return None
+    if isinstance(v, (int, float)):
+        return _clamp_minutes(v, allow_zero=allow_zero) if math.isfinite(v) else None
+    if isinstance(v, str):
+        return _parse_minutes_string(v, allow_zero=allow_zero)
     return None
 
 
 def _coerce_estimated_minutes(v: Any) -> int | None:
-    if v is None or isinstance(v, (bool, list, dict)):
-        return None
-    if isinstance(v, (int, float)):
-        return _clamp_positive_minutes(v) if math.isfinite(v) else None
-    if isinstance(v, str):
-        return _parse_minutes_string(v)
-    return None
+    return _coerce_minutes(v, allow_zero=False)
 
 
 class PrepTaskItem(BaseModel):
@@ -181,7 +186,12 @@ class PrepTaskItem(BaseModel):
 class StepItem(BaseModel):
     id: TrimmedStr = ""
     text: TrimmedStr = Field(..., min_length=1)
-    timer_minutes: OptInt = Field(default=None, ge=0)
+    timer_minutes: OptInt = Field(default=None, ge=1)
+
+    @field_validator("timer_minutes", mode="before")
+    @classmethod
+    def _coerce_timer(cls, v: Any) -> int | None:
+        return _coerce_minutes(v, allow_zero=False)
 
 
 class RecipeData(BaseModel):
@@ -196,6 +206,11 @@ class RecipeData(BaseModel):
     steps: Annotated[list[StepItem], BeforeValidator(coerce_list)] = Field(default_factory=list)
     cookbook_steps: Annotated[list[StepItem], BeforeValidator(coerce_list)] = Field(default_factory=list)
     mode_sync_stale: ModeSyncStale = ""
+
+    @field_validator("prep_time_minutes", "cook_time_minutes", mode="before")
+    @classmethod
+    def _coerce_recipe_times(cls, v: Any) -> int | None:
+        return _coerce_minutes(v, allow_zero=True)
 
     @field_validator("mode_sync_stale", mode="before")
     @classmethod

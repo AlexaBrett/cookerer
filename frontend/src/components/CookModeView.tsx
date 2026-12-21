@@ -56,6 +56,7 @@ interface CookModeViewProps {
   data: RecipeData;
   scaleFactor?: number;
   onScaleChange?: (factor: number) => void;
+  onDraftScaled?: (instruction: string) => void;
   stage: CookStage;
   onStageChange: (nextStage: CookStage) => void;
   miseEnPlaceEnabled: boolean;
@@ -104,11 +105,45 @@ function trapTabKey(e: KeyboardEvent, dialog: HTMLElement) {
   }
 }
 
-function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean): string | null {
-  if (hasRunningTimer && prepUnsaved) return 'You have an active cooking timer and unsaved prep changes. Leave Cook Mode to open the Update screen?';
-  if (hasRunningTimer) return 'You have an active cooking timer running. Leave Cook Mode to open the Update screen?';
-  if (prepUnsaved) return 'You have unsaved prep changes in Cook Mode. Leave Cook Mode to open the Update screen?';
+function wrapLeaveCookAction<A extends unknown[]>(
+  fn: ((...args: A) => void) | undefined,
+  confirmLeave: (cb: () => void) => void
+): ((...args: A) => void) | undefined {
+  if (!fn) return undefined;
+  return (...args: A) => confirmLeave(() => fn(...args));
+}
+
+function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean, actionText = 'open the Update screen'): string | null {
+  if (hasRunningTimer && prepUnsaved) return `You have an active cooking timer and unsaved prep changes. Leave Cook Mode to ${actionText}?`;
+  if (hasRunningTimer) return `You have an active cooking timer running. Leave Cook Mode to ${actionText}?`;
+  if (prepUnsaved) return `You have unsaved prep changes in Cook Mode. Leave Cook Mode to ${actionText}?`;
   return null;
+}
+
+function collectHiddenActiveStepTimers(
+  localSteps: StepItem[],
+  localCookbookSteps: StepItem[],
+  visibleStepIds: ReadonlySet<string>,
+  timers: Record<string, { remainingSec: number; endsAt: number | null; finished: boolean; ringing: boolean }>
+): Array<{ id: string; label: string; minutes: number }> {
+  const seen = new Set<string>();
+  const hidden: Array<{ id: string; label: string; minutes: number }> = [];
+  const inspect = (list: StepItem[], prefix: string) => {
+    list.forEach((step, idx) => {
+      const minutes = step.timer_minutes ?? 0;
+      if (minutes <= 0 || visibleStepIds.has(step.id) || seen.has(step.id)) return;
+      const state = timers[step.id];
+      if (!state) return;
+      const defaultSec = Math.max(1, Math.round(minutes * 60));
+      const active = state.endsAt !== null || state.finished || state.ringing || state.remainingSec !== defaultSec;
+      if (!active) return;
+      seen.add(step.id);
+      hidden.push({ id: step.id, label: `${prefix} ${idx + 1}`, minutes });
+    });
+  };
+  inspect(localSteps, 'Step');
+  inspect(localCookbookSteps, 'Cookbook Step');
+  return hidden;
 }
 
 function CookChatDrawer({
@@ -252,7 +287,7 @@ function appendScaleStatus(baseNote: string, scaled: boolean, scaleFactor: numbe
 }
 
 export function CookModeView({
-  recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
+  recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
@@ -305,7 +340,8 @@ export function CookModeView({
   onCloseRef.current = onClose;
 
   const requestClose = () => {
-    if (hasRunningTimerRef.current && !window.confirm('You have an active cooking timer running. Exit Cook Mode?')) return;
+    const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'exit Cook Mode');
+    if (msg && !window.confirm(msg)) return;
     onCloseRef.current();
   };
 
@@ -431,17 +467,21 @@ export function CookModeView({
     }
   };
 
-  const handleDraftFromCookChat = (instruction?: string) => {
-    if (!chat?.onDraftFromChat) return;
+  const confirmAndLeaveForUpdate = (cb: (() => void)) => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsaved);
     if (msg && !window.confirm(msg)) return;
-    chat.onDraftFromChat(instruction);
+    cb();
   };
 
   const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, () => void handleSavePrep());
   const chatDrawerOpen = Boolean(chat && showChatDrawer);
   const togglePanel = (target: 'chat' | 'tools') => setActivePanel((p) => (p === target ? null : target));
-  const draftFromCookChat = chat?.onDraftFromChat ? handleDraftFromCookChat : undefined;
+  const draftFromCookChat = wrapLeaveCookAction(chat?.onDraftFromChat, confirmAndLeaveForUpdate);
+  const draftScaledFromCookMode = wrapLeaveCookAction(onDraftScaled, confirmAndLeaveForUpdate);
+  const hiddenStepTimers = useMemo(() => {
+    const visibleIds = miseEnPlaceEnabled && stage === 'prep' ? new Set<string>() : new Set(activeSteps.map((s) => s.id));
+    return collectHiddenActiveStepTimers(localSteps, localCookbookSteps, visibleIds, timers);
+  }, [miseEnPlaceEnabled, stage, activeSteps, localSteps, localCookbookSteps, timers]);
 
   return createPortal(
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="fixed inset-0 z-50 m-0 flex flex-col bg-cream outline-none">
@@ -470,7 +510,7 @@ export function CookModeView({
         data.servings,
         scaleFactor,
         onScaleChange,
-        draftFromCookChat,
+        draftScaledFromCookMode,
         () => setActivePanel(null)
       )}
 
@@ -478,6 +518,7 @@ export function CookModeView({
         <main ref={mainRef} inert={chatDrawerOpen} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
           <CustomTimersBar
             customTimers={customTimers}
+            hiddenStepTimers={hiddenStepTimers}
             timers={timers}
             onToggleTimer={toggleTimer}
             onResetTimer={resetTimer}

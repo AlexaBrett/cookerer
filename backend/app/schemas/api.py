@@ -37,7 +37,7 @@ class NoteCreate(BaseModel):
     rating: int | None = Field(default=None, ge=1, le=5)
     cooked_at: OptTrimmedStr = Field(default=None, max_length=32)
     target_type: Literal["recipe", "ingredient", "step"] = "recipe"
-    target_id: OptTrimmedStr = None
+    target_id: OptTrimmedStr = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def _validate_target(self) -> NoteCreate:
@@ -334,11 +334,11 @@ class SettingsOut(BaseModel):
 
 class SettingsUpdate(BaseModel):
     llm_provider: LLMProviderLiteral | None = None
-    ollama_base_url: OptHttpUrl = None
+    ollama_base_url: str | None = None
     ollama_model: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
-    openai_base_url: OptHttpUrl = None
+    openai_base_url: str | None = None
     openai_api_key: str | None = None
     openai_model: str | None = None
     anthropic_api_key: str | None = None

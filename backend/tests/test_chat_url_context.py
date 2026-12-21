@@ -99,7 +99,7 @@ def test_extract_http_urls_handles_punctuation_markdown_dedup_ports_and_cap():
     assert chat_url_context.extract_http_urls("Check `https://example.com/a?x=1`!") == ["https://example.com/a?x=1"]
 
 
-@pytest.mark.anyio
+@pytest.mark.asyncio
 async def test_build_referenced_urls_context_jsonld_and_injection_fencing(monkeypatch):
     recipe_html = """
     <html><head>
@@ -177,7 +177,7 @@ def test_format_referenced_urls_block_neutralizes_nested_tags_delimiters_and_cra
     assert len(long_header) < 360
 
 
-@pytest.mark.anyio
+@pytest.mark.asyncio
 async def test_real_safe_http_blocks_private_and_metadata_ips_end_to_end():
     # Exercises the REAL safe_http.resolve_and_pin_public_url with NO monkeypatching
     block = await chat_url_context.build_referenced_urls_context(
@@ -192,7 +192,7 @@ async def test_real_safe_http_blocks_private_and_metadata_ips_end_to_end():
     assert "local or private network address" in ipv6_block
 
 
-@pytest.mark.anyio
+@pytest.mark.asyncio
 async def test_build_referenced_urls_context_handles_partial_failure_and_cap(monkeypatch):
     plain_html = (
         "<html><body><h1>Garlic Naan</h1>"
@@ -221,7 +221,7 @@ async def test_build_referenced_urls_context_handles_partial_failure_and_cap(mon
     assert "linked 3 URLs; only the first 2 were fetched" in block
 
 
-@pytest.mark.anyio
+@pytest.mark.asyncio
 async def test_timeout_cancellation_and_budget_exhaustion(monkeypatch):
     async def slow_fetch(url: str, *, transport=None):
         await asyncio.sleep(0.2)
@@ -254,7 +254,7 @@ async def test_timeout_cancellation_and_budget_exhaustion(monkeypatch):
     assert "[Omitted to stay within chat context budget]" in formatted
 
 
-@pytest.mark.anyio
+@pytest.mark.asyncio
 async def test_build_referenced_urls_context_social_caption_and_fallback():
     async def ok_runner(args: list[str], timeout: float):
         payload = {

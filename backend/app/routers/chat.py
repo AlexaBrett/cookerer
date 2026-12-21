@@ -4,6 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -76,11 +77,17 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool):
         if not isolated:
             system_prompt += format_cook_context_block(payload.cook_context)
             system_prompt += format_live_scale_context(active_recipe_data, payload.scale_factor)
-        system_prompt += compute_verified_kitchen_math(user_text, active_recipe_data)
+        system_prompt += compute_verified_kitchen_math(
+            user_text,
+            active_recipe_data,
+            active_scale_factor=None if isolated else payload.scale_factor,
+        )
         system_prompt += build_chat_draft_action_instructions(in_update_mode=isolated or (payload.draft_data is not None))
         llm_cfg = get_effective_llm_config(db)
         model = llm_cfg.active_model
 
+        user_msg_id = str(uuid.uuid4())
+        user_created_at = utcnow()
         if isolated:
             history = payload.history[-20:] if isinstance(payload, UpdateChatRequest) else []
             user_out = _ephemeral_chat_out(recipe.id, active_ver.id, "user", user_text, model)
@@ -90,35 +97,51 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool):
                 {"role": "user", "content": user_text},
             ]
         else:
-            user_msg = ChatMessage(
-                recipe_id=recipe.id, version_id=active_ver.id, role="user", content=user_text, model_used=model
-            )
-            db.add(user_msg)
-            db.commit()
-            db.refresh(user_msg)
-            user_out = _to_chat_out(user_msg).model_dump(mode="json")
+            user_out = ChatMessageOut(
+                id=user_msg_id, recipe_id=recipe.id, version_id=active_ver.id,
+                role="user", content=user_text, model_used=model, created_at=user_created_at,
+            ).model_dump(mode="json")
             recent = list(reversed(
                 db.query(ChatMessage)
                 .filter(ChatMessage.recipe_id == recipe.id)
                 .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
-                .limit(20)
+                .limit(19)
                 .all()
             ))
-            messages = [{"role": "system", "content": system_prompt}, *({"role": m.role, "content": m.content} for m in recent)]
+            messages = [
+                {"role": "system", "content": system_prompt},
+                *({"role": m.role, "content": m.content} for m in recent),
+                {"role": "user", "content": user_text},
+            ]
 
-        return llm_cfg, model, recipe.id, active_ver.id, messages, user_out, summary.model_dump(), user_text
+        return llm_cfg, model, recipe.id, active_ver.id, messages, user_out, summary.model_dump(), user_text, user_msg_id, user_created_at
 
 
-def _persist_assistant_turn(recipe_id: str, version_id: str, content: str, model: str) -> dict:
+def _persist_chat_turn(
+    recipe_id: str,
+    version_id: str,
+    user_msg_id: str,
+    user_text: str,
+    user_created_at: datetime,
+    assistant_content: str,
+    model: str,
+) -> dict:
+    """Persist the user and assistant messages atomically once streaming succeeds."""
     with db_module.db_session() as db:
         try:
-            msg = ChatMessage(
-                recipe_id=recipe_id, version_id=version_id, role="assistant", content=content, model_used=model
+            user_msg = ChatMessage(
+                id=user_msg_id, recipe_id=recipe_id, version_id=version_id,
+                role="user", content=user_text, model_used=model, created_at=user_created_at,
             )
-            db.add(msg)
+            assistant_created_at = max(utcnow(), user_created_at + timedelta(microseconds=1))
+            assistant_msg = ChatMessage(
+                recipe_id=recipe_id, version_id=version_id,
+                role="assistant", content=assistant_content, model_used=model, created_at=assistant_created_at,
+            )
+            db.add_all([user_msg, assistant_msg])
             db.commit()
-            db.refresh(msg)
-            return _to_chat_out(msg).model_dump(mode="json")
+            db.refresh(assistant_msg)
+            return _to_chat_out(assistant_msg).model_dump(mode="json")
         except Exception:
             db.rollback()
             raise
@@ -208,12 +231,14 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 
 @router.post("")
 async def send_chat_message(recipe_id: str, payload: ChatRequest):
-    llm_cfg, model, rid, vid, messages, user_out, summary, user_text = await asyncio.to_thread(
+    llm_cfg, model, rid, vid, messages, user_out, summary, user_text, user_msg_id, user_created_at = await asyncio.to_thread(
         _prepare_turn, recipe_id, payload, isolated=False
     )
     return _stream_chat_response(
         llm_cfg, messages, user_out, summary,
-        lambda reply: asyncio.to_thread(_persist_assistant_turn, rid, vid, reply, model),
+        lambda reply: asyncio.to_thread(
+            _persist_chat_turn, rid, vid, user_msg_id, user_text, user_created_at, reply, model
+        ),
         user_text=user_text,
     )
 
@@ -221,7 +246,7 @@ async def send_chat_message(recipe_id: str, payload: ChatRequest):
 @router.post("/update")
 async def send_update_chat_message(recipe_id: str, payload: UpdateChatRequest):
     """Stream an isolated Update Studio chat turn without reading/writing recipe cooking chat history."""
-    llm_cfg, model, rid, vid, messages, user_out, summary, user_text = await asyncio.to_thread(
+    llm_cfg, model, rid, vid, messages, user_out, summary, user_text, _, _ = await asyncio.to_thread(
         _prepare_turn, recipe_id, payload, isolated=True
     )
 

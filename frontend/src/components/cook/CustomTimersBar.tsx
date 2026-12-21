@@ -1,8 +1,15 @@
 import { BellOff, Clock, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { formatSeconds, type CustomTimerMeta, type TimerState } from '../../hooks/useKitchenTimer';
 
+export interface HiddenStepTimerMeta {
+  id: string;
+  label: string;
+  minutes: number;
+}
+
 interface CustomTimersBarProps {
   customTimers: CustomTimerMeta[];
+  hiddenStepTimers?: HiddenStepTimerMeta[];
   timers: Record<string, TimerState>;
   onToggleTimer: (id: string, minutes: number) => void;
   onResetTimer: (id: string, minutes: number) => void;
@@ -11,22 +18,28 @@ interface CustomTimersBarProps {
 }
 
 export function CustomTimersBar({
-  customTimers, timers, onToggleTimer, onResetTimer, onDismissRingingTimer, onRemoveTimer,
+  customTimers, hiddenStepTimers = [], timers, onToggleTimer, onResetTimer, onDismissRingingTimer, onRemoveTimer,
 }: CustomTimersBarProps) {
-  if (customTimers.length === 0) return null;
+  const items = [
+    ...customTimers.map((t) => ({ id: t.id, label: t.label, minutes: t.totalSec / 60, removable: true })),
+    ...hiddenStepTimers.map((t) => ({ id: t.id, label: t.label, minutes: t.minutes, removable: false })),
+  ];
+  if (items.length === 0) return null;
+
+  const heading = hiddenStepTimers.length > 0 ? 'Active Timers' : 'Chat Timers';
 
   return (
     <div className="mx-auto mb-4 flex max-w-3xl flex-wrap items-center gap-2 rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 shadow-2xs">
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
         <Clock className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" />
-        Chat Timers
+        {heading}
       </span>
       <div className="flex flex-wrap items-center gap-2">
-        {customTimers.map((meta) => {
+        {items.map((meta) => {
           const state = timers[meta.id];
           if (!state) return null;
           const running = state.endsAt !== null;
-          const minutes = meta.totalSec / 60;
+          const minutes = meta.minutes;
           const hoverCls = state.ringing ? 'hover:bg-white/25' : 'hover:bg-black/10';
           const pillTone = state.ringing
             ? 'animate-pulse border-emerald-400 bg-emerald-600 text-white'
@@ -66,14 +79,16 @@ export function CustomTimersBar({
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => onRemoveTimer(meta.id)}
-                aria-label={`Remove ${meta.label} timer`}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              {meta.removable && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveTimer(meta.id)}
+                  aria-label={`Remove ${meta.label} timer`}
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
             </div>
           );
         })}

@@ -227,6 +227,8 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             max_bytes=MAX_RESPONSE_BYTES,
             max_redirects=MAX_REDIRECTS,
             timeout_seconds=15.0,
+            wall_timeout_seconds=25.0,
+            allowed_ports=(80, 443),
             allowed_content_types=_ALLOWED_CONTENT_TYPES,
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
             resolver=_resolve_and_pin_public_url,

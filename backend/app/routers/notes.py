@@ -6,9 +6,21 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import Note, Recipe, RecipeVersion, utcnow
 from app.routers.recipes import build_note_out
-from app.schemas import NoteCreate, NoteOut, NoteUpdate
+from app.schemas import NoteCreate, NoteOut, NoteUpdate, RecipeData
 
 router = APIRouter(tags=["notes"])
+
+
+def _verify_note_target_exists(version: RecipeVersion, target_type: str, target_id: str | None) -> None:
+    if target_type == "recipe" or not target_id:
+        return
+    data = RecipeData.model_validate(version.data_json)
+    if target_type == "ingredient":
+        valid_ids = {ing.id for ing in data.ingredients if ing.id}
+    else:
+        valid_ids = {s.id for s in (*data.steps, *data.cookbook_steps) if s.id}
+    if target_id not in valid_ids:
+        raise HTTPException(status_code=422, detail=f"Target {target_type} '{target_id}' was not found in this recipe version.")
 
 
 @router.get("/recipes/{recipe_id}/notes", response_model=list[NoteOut])
@@ -19,12 +31,13 @@ def list_notes(recipe_id: str, version_id: str | None = None, db: Session = Depe
         v.id: v.version_number
         for v in db.query(RecipeVersion).filter(RecipeVersion.recipe_id == recipe_id).all()
     }
-    if version_id is not None and version_id not in ver_num_map:
+    clean_vid = (version_id or "").strip() or None
+    if clean_vid is not None and clean_vid not in ver_num_map:
         raise HTTPException(status_code=404, detail="Recipe version not found.")
 
     query = db.query(Note).filter(Note.recipe_id == recipe_id)
-    if version_id:
-        query = query.filter(Note.version_id == version_id)
+    if clean_vid:
+        query = query.filter(Note.version_id == clean_vid)
     return [build_note_out(n, ver_num_map.get(n.version_id)) for n in query.order_by(Note.created_at.desc()).all()]
 
 
@@ -35,6 +48,7 @@ def create_note(recipe_id: str, payload: NoteCreate, db: Session = Depends(get_d
     version = db.get(RecipeVersion, payload.version_id)
     if not version or version.recipe_id != recipe.id:
         raise HTTPException(status_code=404, detail="Target recipe version not found.")
+    _verify_note_target_exists(version, payload.target_type, payload.target_id)
 
     note = Note(
         recipe_id=recipe.id, version_id=version.id, content=payload.content.strip(),

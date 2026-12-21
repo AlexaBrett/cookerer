@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas import PrepTaskItem, RecipeData, StepItem, ensure_item_ids
+from app.schemas import PrepTaskItem, RecipeData, StepItem, ensure_item_ids, sanitize_step_bowl_refs
 from app.services import llm_client
 from app.services.context_builder import format_recipe_markdown
 from app.services.prompts import (
@@ -68,29 +68,55 @@ _SYNC_TO_MISE_EN_PLACE_PROMPT = (
 )
 
 
+def _step_match_key(text: str) -> str:
+    return " ".join(sanitize_step_bowl_refs(text, set()).lower().split())
+
+
+def _pick_step_id(
+    cand: StepItem,
+    reserved: str | None,
+    idx: int,
+    existing: list[StepItem],
+    by_text: dict[str, list[str]],
+    used_ids: set[str],
+    same_len: bool,
+) -> str:
+    if reserved:
+        return reserved
+    candidates = by_text.get(_step_match_key(cand.text), [])
+    if matched := next((c for c in candidates if c not in used_ids), ""):
+        return matched
+    if same_len and existing[idx].id and existing[idx].id not in used_ids:
+        return existing[idx].id
+    return ""
+
+
 def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
-    """Preserve existing step IDs when step counts match without introducing duplicates."""
-    if len(existing) != len(updated):
+    """Preserve existing step IDs via explicit ID, text match, or positional fallback (same length)."""
+    if not existing:
         return updated
     existing_ids = {s.id for s in existing if s.id}
+    by_text: dict[str, list[str]] = {}
+    for s in existing:
+        if s.id:
+            by_text.setdefault(_step_match_key(s.text), []).append(s.id)
+
     used_ids: set[str] = set()
-    explicit: list[str | None] = []
+    assigned: list[str | None] = []
     for cand in updated:
         cid = cand.id.strip()
         if cid in existing_ids and cid not in used_ids:
             used_ids.add(cid)
-            explicit.append(cid)
+            assigned.append(cid)
         else:
-            explicit.append(None)
+            assigned.append(None)
+
+    same_len = len(existing) == len(updated)
     out: list[StepItem] = []
-    for orig, cand, reserved in zip(existing, updated, explicit):
-        if reserved is not None:
-            keep_id = reserved
-        elif orig.id and orig.id not in used_ids:
-            keep_id = orig.id
+    for idx, (cand, reserved) in enumerate(zip(updated, assigned)):
+        keep_id = _pick_step_id(cand, reserved, idx, existing, by_text, used_ids, same_len)
+        if keep_id:
             used_ids.add(keep_id)
-        else:
-            keep_id = ""
         out.append(cand.model_copy(update={"id": keep_id}))
     return out
 
@@ -165,7 +191,7 @@ async def verify_and_reconcile_modes(
 
     updates: dict[str, object] = {}
     if authoritative in ("both", "cookbook"):
-        if audit.corrected_prep_tasks:
+        if audit.corrected_prep_tasks is not None:
             updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
         if audit.corrected_steps:
             updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)

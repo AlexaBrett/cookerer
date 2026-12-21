@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   buildCleanedParts,
   createInitialSnaps,
+  parseOptionalMinutes,
+  parseOptionalStepTimer,
   resolveAuthoritativeMode,
   resolveModeSyncPlan,
   toDefaultFormValues,
@@ -120,4 +122,35 @@ test('resolveModeSyncPlan sets auto-sync or stale markers accurately across edit
   });
   assert.equal(planBoth.shouldAutoSync, false);
   assert.equal(planBoth.modeSyncStale, '');
+});
+
+test('parseOptionalStepTimer and parseOptionalMinutes handle 0, blank, negatives, and rounding', () => {
+  assert.equal(parseOptionalStepTimer(''), null);
+  assert.equal(parseOptionalStepTimer(null), null);
+  assert.equal(parseOptionalStepTimer('0'), null);
+  assert.equal(parseOptionalStepTimer(0), null);
+  assert.equal(parseOptionalStepTimer('-5'), null);
+  assert.equal(parseOptionalStepTimer('2.6'), 3);
+  assert.equal(parseOptionalStepTimer('0.4'), 1);
+
+  assert.equal(parseOptionalMinutes(''), null);
+  assert.equal(parseOptionalMinutes('0'), 0);
+  assert.equal(parseOptionalMinutes('12.5'), 13);
+  assert.equal(parseOptionalMinutes('-2'), null);
+
+  const initial = makeBaseRecipe();
+  const snaps = createInitialSnaps(initial);
+  const values = toDefaultFormValues(initial);
+  const cleaned = buildCleanedParts(
+    {
+      ...values,
+      steps: [{ id: 'step_1', text: 'Sizzle garlic (Bowl A) in oil.', timer_minutes: 0 }],
+      cookbookSteps: [{ id: 'cstep_1', text: 'Mince garlic and sizzle in oil.', timer_minutes: 2.6 }],
+    },
+    initial,
+    true,
+    snaps
+  );
+  assert.equal(cleaned.cleanSteps[0].timer_minutes, null);
+  assert.equal(cleaned.cleanCookbookSteps[0].timer_minutes, 3);
 });

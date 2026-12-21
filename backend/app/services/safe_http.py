@@ -27,11 +27,67 @@ def make_client_kwargs(
     transport: httpx.AsyncBaseTransport | None = None,
     *,
     follow_redirects: bool = False,
+    trust_env: bool = False,
 ) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": follow_redirects}
+    kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": follow_redirects, "trust_env": trust_env}
     if transport is not None:
         kwargs["transport"] = transport
     return kwargs
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _choose_allowed_ip(infos: list[Any], is_blocked_ip: Callable[[str], bool], service_label: str) -> str:
+    ipv4s: list[str] = []
+    ipv6s: list[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        ip_str = info[4][0]
+        if is_blocked_ip(ip_str):
+            raise ValueError(f"{service_label} host resolves to a blocked link-local, multicast, or unspecified address.")
+        if ip_str not in seen:
+            seen.add(ip_str)
+            (ipv6s if ":" in ip_str else ipv4s).append(ip_str)
+    return (ipv4s + ipv6s)[0]
+
+
+async def resolve_pinned_endpoint(
+    safe_url: str,
+    *,
+    is_blocked_ip: Callable[[str], bool],
+    service_label: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """Resolve and pin an endpoint URL to a validated IP (prevents DNS rebinding TOCTOU)."""
+    if transport is not None:
+        return safe_url, {}, {}
+    parsed = urlparse(safe_url)
+    hostname = parsed.hostname or ""
+    explicit_port = parsed.port
+    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
+    try:
+        ascii_host = hostname.encode("idna").decode("ascii")
+        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_host, port, type=socket.SOCK_STREAM)
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid {service_label} hostname '{hostname}'.") from exc
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve {service_label} hostname '{hostname}'.") from exc
+    if not infos:
+        raise ValueError(f"Could not resolve {service_label} hostname '{hostname}'.")
+
+    chosen_ip = _choose_allowed_ip(infos, is_blocked_ip, service_label)
+    port_suffix = f":{explicit_port}" if explicit_port is not None else ""
+    pinned_netloc = f"{f'[{chosen_ip}]' if ':' in chosen_ip else chosen_ip}{port_suffix}"
+    pinned_base = urlunparse((parsed.scheme, pinned_netloc, parsed.path, "", "", "")).rstrip("/")
+    host_header = f"{f'[{ascii_host}]' if ':' in ascii_host else ascii_host}{port_suffix}"
+    extensions = {} if _is_ip_literal(ascii_host) else {"sni_hostname": ascii_host}
+    return pinned_base, {"Host": host_header}, extensions
 
 
 def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
@@ -170,6 +226,7 @@ async def fetch_public_bytes(
     max_bytes: int,
     max_redirects: int = 5,
     timeout_seconds: float = 15.0,
+    wall_timeout_seconds: float | None = None,
     allowed_ports: tuple[int, ...] | None = None,
     allowed_content_types: tuple[str, ...] | None = None,
     oversize_exc_factory: Callable[[], Exception] | None = None,
@@ -177,37 +234,42 @@ async def fetch_public_bytes(
     resolver: UrlResolver = resolve_and_pin_public_url,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[bytes, str, str]:
-    """Fetch public HTTP(S) bytes with per-hop SSRF IP pinning, non-pooled redirects, and size cap."""
+    """Fetch public HTTP(S) bytes with per-hop SSRF IP pinning, non-pooled redirects, wall cap, and size cap."""
     current_url = url.strip()
     active_referer_fn = referer_fn
-    client_kwargs = make_client_kwargs(httpx.Timeout(timeout_seconds), transport)
-    client_kwargs["trust_env"] = False
+    client_kwargs = make_client_kwargs(httpx.Timeout(timeout_seconds), transport, trust_env=False)
     if transport is None:
         # Disable keep-alive pooling so redirect hops sharing a CDN IP negotiate fresh TLS/SNI
         client_kwargs["limits"] = httpx.Limits(max_keepalive_connections=0)
 
-    async with httpx.AsyncClient(**client_kwargs) as client:
-        for _ in range(max_redirects + 1):
-            _validate_hop_port(current_url, allowed_ports)
-            orig_url, pinned_urls, host_header, ascii_sni = await resolver(current_url)
-            req_headers = {**headers, "Host": host_header}
-            if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
-                req_headers["Referer"] = safe_ref
+    async def _run() -> tuple[bytes, str, str]:
+        nonlocal current_url, active_referer_fn
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            for _ in range(max_redirects + 1):
+                orig_url, pinned_urls, host_header, ascii_sni = await resolver(current_url)
+                _validate_hop_port(orig_url, allowed_ports)
+                req_headers = {**headers, "Host": host_header}
+                if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
+                    req_headers["Referer"] = safe_ref
 
-            hop_result = await _fetch_single_hop(
-                client,
-                orig_url,
-                pinned_urls,
-                req_headers,
-                ascii_sni,
-                max_bytes=max_bytes,
-                allowed_content_types=allowed_content_types,
-                oversize_exc_factory=oversize_exc_factory,
-            )
-            if isinstance(hop_result, str):
-                client.cookies.clear()
-                active_referer_fn, current_url = None, hop_result
-                continue
-            return hop_result
+                hop_result = await _fetch_single_hop(
+                    client,
+                    orig_url,
+                    pinned_urls,
+                    req_headers,
+                    ascii_sni,
+                    max_bytes=max_bytes,
+                    allowed_content_types=allowed_content_types,
+                    oversize_exc_factory=oversize_exc_factory,
+                )
+                if isinstance(hop_result, str):
+                    client.cookies.clear()
+                    active_referer_fn, current_url = None, hop_result
+                    continue
+                return hop_result
+        raise ValueError("Too many redirects while fetching URL.")
 
-    raise ValueError("Too many redirects while fetching URL.")
+    if wall_timeout_seconds is not None:
+        async with asyncio.timeout(wall_timeout_seconds):
+            return await _run()
+    return await _run()

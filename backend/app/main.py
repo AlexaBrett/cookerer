@@ -16,13 +16,14 @@ from app.routers import chat, images, ingest, notes, recipes, settings as settin
 from app.services import image_store
 
 
-def _prune_stale_images() -> None:
-    try:
-        with db_module.db_session() as db:
-            rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
-            image_store.prune_orphaned_images({row[0] for row in rows if row[0]})
-    except Exception:
-        pass
+def _load_referenced_images() -> set[str]:
+    with db_module.db_session() as db:
+        rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
+        return {row[0] for row in rows if row[0]}
+
+
+def _prune_stale_images(*, force: bool = True) -> None:
+    image_store.maybe_prune_orphaned_images(_load_referenced_images, force=force)
 
 
 @asynccontextmanager
