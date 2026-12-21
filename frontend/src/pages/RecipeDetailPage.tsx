@@ -410,6 +410,7 @@ export function RecipeDetailPage() {
     messages: chat.messages,
     contextSummary: chat.contextSummary,
     streamingText: chat.streamingText,
+    streamingStatus: chat.streamingStatus,
     isStreaming: chat.isStreaming,
     error: chat.error,
     onSend: actions.handleSendChat,

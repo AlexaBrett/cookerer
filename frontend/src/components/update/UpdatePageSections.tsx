@@ -76,12 +76,12 @@ export function UpdateDiffPreviewCard({
 }
 
 export function UpdateSidebar({
-  rightTab, onTabChange, messages, contextSummary, streamingText, isStreaming, chatError,
+  rightTab, onTabChange, messages, contextSummary, streamingText, streamingStatus, isStreaming, chatError,
   notes, activeVersionId, activeVersionNumber, nextVersionNumber, hasUnsavedChanges, draftingAi, savingVersion,
   onSendChat, onClearChat, onApplySuggestion, onCancelDraft, onAddNote, onDeleteNote, onDraftFromNotes,
 }: {
   rightTab: 'chat' | 'notes'; onTabChange: (t: 'chat' | 'notes') => void;
-  messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; isStreaming: boolean; chatError: string | null;
+  messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; streamingStatus?: string | null; isStreaming: boolean; chatError: string | null;
   notes: NoteOut[]; activeVersionId: string; activeVersionNumber: number; nextVersionNumber: number;
   hasUnsavedChanges: boolean; draftingAi: boolean; savingVersion: boolean;
   onSendChat: (msg: string) => Promise<void>; onClearChat: () => Promise<void>;
@@ -107,6 +107,7 @@ export function UpdateSidebar({
               messages={messages}
               contextSummary={contextSummary}
               streamingText={streamingText}
+              streamingStatus={streamingStatus}
               isStreaming={isStreaming}
               error={chatError}
               onSend={onSendChat}

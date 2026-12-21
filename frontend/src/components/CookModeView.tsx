@@ -21,6 +21,7 @@ export interface CookModeChatProps {
   messages: ChatMessageOut[];
   contextSummary: ChatContextSummary | null;
   streamingText: string;
+  streamingStatus?: string | null;
   isStreaming: boolean;
   error: string | null;
   onSend: (message: string, cookContext?: CookModeContext) => Promise<void>;

@@ -3,6 +3,7 @@ import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 
 export interface StreamHandlers {
   onStart?: (userMessage: ChatMessageOut, summary: ChatContextSummary) => void;
+  onStatus?: (status: string | null) => void;
   onToken: (token: string) => void;
   onDone: (assistantMessage: ChatMessageOut) => void;
   onError: (err: string) => void;
@@ -12,6 +13,7 @@ export function useStreamingChat() {
   const [messages, setMessages] = useState<ChatMessageOut[]>([]);
   const [contextSummary, setContextSummary] = useState<ChatContextSummary | null>(null);
   const [streamingText, setStreamingText] = useState('');
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,6 +30,7 @@ export function useStreamingChat() {
     isStreamingRef.current = false;
     setIsStreaming(false);
     setStreamingText('');
+    setStreamingStatus(null);
   }, []);
 
   const reset = useCallback(() => {
@@ -54,6 +57,7 @@ export function useStreamingChat() {
       isStreamingRef.current = true;
       setIsStreaming(true);
       setStreamingText('');
+      setStreamingStatus(null);
 
       const optimisticId = `temp-${Date.now()}-${++optimisticSeqRef.current}`;
       setMessages((prev) => [
@@ -83,7 +87,12 @@ export function useStreamingChat() {
               setContextSummary(summary);
               setMessages((prev) => prev.map((m) => (m.id === optimisticId ? userMsg : m)));
             },
-            onToken: (tok) => !controller.signal.aborted && setStreamingText((prev) => prev + tok),
+            onStatus: (status) => !controller.signal.aborted && setStreamingStatus(status),
+            onToken: (tok) => {
+              if (controller.signal.aborted) return;
+              setStreamingStatus(null);
+              setStreamingText((prev) => prev + tok);
+            },
             onDone: (assistantMsg) => {
               if (controller.signal.aborted) return;
               setMessages((prev) => [...prev, assistantMsg]);
@@ -105,6 +114,7 @@ export function useStreamingChat() {
           isStreamingRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setStreamingStatus(null);
         }
       }
     },
@@ -118,6 +128,7 @@ export function useStreamingChat() {
     contextSummary,
     setContextSummary,
     streamingText,
+    streamingStatus,
     isStreaming,
     isStreamingRef,
     error,
