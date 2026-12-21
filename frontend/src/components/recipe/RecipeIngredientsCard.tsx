@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Clock, ExternalLink, RotateCcw, Scale, Users } from 'lucide-react';
+import { ArrowLeftRight, Clock, ExternalLink, RotateCcw, Scale, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
@@ -84,12 +84,20 @@ interface RecipeIngredientsCardProps {
   onDraftScaled?: (instruction: string) => void;
 }
 
+type IngredientToolPanel = 'scale' | 'convert' | null;
+
+function resolveScaleButtonVariant(open: boolean, scaled: boolean) {
+  if (open) return 'softSage' as const;
+  return scaled ? 'softTerracotta' as const : 'secondary' as const;
+}
+
 export function RecipeIngredientsCard({
   ingredients, baseServings, scaleFactor, onScaleChange, totalCount,
   groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
 }: RecipeIngredientsCardProps) {
-  const [showConverter, setShowConverter] = useState(false);
+  const [openTool, setOpenTool] = useState<IngredientToolPanel>(null);
   const scaled = isScaled(scaleFactor);
+  const toggleTool = (tool: Exclude<IngredientToolPanel, null>) => setOpenTool((cur) => (cur === tool ? null : tool));
 
   return (
     <Card as="section" padding="lg" className="space-y-4">
@@ -98,30 +106,43 @@ export function RecipeIngredientsCard({
           <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>
           <span className="font-mono text-xs text-ink-muted">{totalCount} items</span>
         </div>
-        <Button
-          variant={showConverter ? 'softSage' : 'secondary'}
-          size="xs"
-          aria-expanded={showConverter}
-          onClick={() => setShowConverter((v) => !v)}
-          icon={<Scale className="h-3.5 w-3.5" aria-hidden="true" />}
-        >
-          Unit Converter
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant={resolveScaleButtonVariant(openTool === 'scale', scaled)}
+            size="xs"
+            aria-expanded={openTool === 'scale'}
+            onClick={() => toggleTool('scale')}
+            icon={<Scale className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            {scaled ? `Scale · ${formatScaleFactor(scaleFactor)}` : 'Scale'}
+          </Button>
+          <Button
+            variant={openTool === 'convert' ? 'softSage' : 'secondary'}
+            size="xs"
+            aria-expanded={openTool === 'convert'}
+            onClick={() => toggleTool('convert')}
+            icon={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            Unit Converter
+          </Button>
+        </div>
       </div>
 
-      <RecipeScaleControls
-        servings={baseServings}
-        scaleFactor={scaleFactor}
-        onScaleChange={onScaleChange}
-        onDraftScaled={onDraftScaled}
-      />
+      {openTool === 'scale' && (
+        <RecipeScaleControls
+          servings={baseServings}
+          scaleFactor={scaleFactor}
+          onScaleChange={onScaleChange}
+          onDraftScaled={onDraftScaled}
+        />
+      )}
 
-      {showConverter && (
+      {openTool === 'convert' && (
         <KitchenToolsPanel
           ingredients={ingredients}
           servings={baseServings}
           hideScaleTab
-          onClose={() => setShowConverter(false)}
+          onClose={() => setOpenTool(null)}
         />
       )}
 
