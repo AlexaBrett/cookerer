@@ -86,6 +86,7 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
             StepItem(text="Preheat oven", timer_minutes=0),
             StepItem(text="Bloom yeast", timer_minutes="30 seconds"),  # type: ignore[arg-type]
             StepItem(text="Bake loaf", timer_minutes="1h 15m"),  # type: ignore[arg-type]
+            StepItem(text="Rest", timer_minutes="9" * 400),  # type: ignore[arg-type]
         ],
     )
     assert data.prep_time_minutes == 2880  # >24h NOT truncated
@@ -93,6 +94,7 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
     assert data.steps[0].timer_minutes is None
     assert data.steps[1].timer_minutes is None  # 30s does NOT become 30m
     assert data.steps[2].timer_minutes == 75
+    assert data.steps[3].timer_minutes is None  # string-parsed inf does not raise OverflowError
 
 
 @pytest.mark.asyncio
@@ -299,8 +301,10 @@ def test_notes_version_delete_and_corrupt_list_resilience(client):
     assert tc.get(f"/api/recipes/{rid}/notes?version_id=").status_code == 200
     assert tc.get(f"/api/recipes/{rid}?version_id=").status_code == 200
 
-    # Deleting the only version is rejected cleanly with 400
+    # Deleting the only version is rejected cleanly with 400; blank path version_id returns 404
     assert tc.delete(f"/api/recipes/{rid}/versions/{vid}").status_code == 400
+    assert tc.delete(f"/api/recipes/{rid}/versions/%20").status_code == 404
+    assert tc.post(f"/api/recipes/{rid}/versions/%20/activate").status_code == 404
 
     # Nonexistent target_id returns 422; valid target_id succeeds
     bad = tc.post(
@@ -400,6 +404,15 @@ async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_thr
                 "https://cdn.example.com/plain-post", transport=httpx.MockTransport(imageless_handler)
             )
         assert len(seen_html) == 1
+
+        # 3b. Extensionless URL returning raw PNG bytes with NO Content-Type header succeeds via magic-byte detection
+        def headerless_png_handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=png_bytes)
+
+        hdrless_fname = await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/media/12345", transport=httpx.MockTransport(headerless_png_handler)
+        )
+        assert hdrless_fname.endswith(".png")
 
         # 4. Throttled orphan pruning skips within interval and runs on force=True
         monkeypatch.setattr(image_store, "_LAST_PRUNE_MONOTONIC", 0.0)

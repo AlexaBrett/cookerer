@@ -224,6 +224,8 @@ def get_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
 
 @router.post("/versions/{version_id}/activate", response_model=VersionDetailOut)
 def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
+    if not version_id.strip():
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
     recipe, _, version = load_recipe_and_version(db, recipe_id, version_id)
     data = RecipeData.model_validate(version.data_json)
     recipe.current_version_id, recipe.title, recipe.description, recipe.updated_at = (
@@ -250,6 +252,8 @@ def _relink_children_after_delete(
 
 @router.delete("/versions/{version_id}", response_model=VersionDeleteOut)
 def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
+    if not version_id.strip():
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
     # Acquire an immediate write lock on the recipe row before counting versions (prevents concurrent last-version deletion)
     locked = db.query(Recipe).filter(Recipe.id == recipe_id).update({Recipe.updated_at: utcnow()}, synchronize_session=False)
     if not locked:
