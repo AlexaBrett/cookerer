@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from app.services import ollama_client, openai_compat_client
+from app.services.llm_http import is_blocked_local_ip, validate_endpoint_base_url, validate_printable_api_key
 from app.services.safe_http import err_detail, make_client_kwargs, request_pinned, resolve_pinned_endpoint
 
 _AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
@@ -18,20 +18,18 @@ class WhisperError(Exception):
 
 
 def validate_api_key_format(raw_key: str) -> str:
-    return openai_compat_client.validate_api_key_format(raw_key)
+    return validate_printable_api_key(raw_key, "API key", allow_empty=True)
 
 
 def validate_whisper_base_url(raw_url: str) -> str:
     """Validate and canonicalize an OpenAI-compatible Whisper/transcription base URL."""
-    cleaned = (raw_url or "").strip().rstrip("/")
-    for suffix in ("/audio/transcriptions",):
-        if cleaned.lower().endswith(suffix):
-            cleaned = cleaned[: -len(suffix)].rstrip("/")
-            break
-    try:
-        return openai_compat_client.validate_openai_base_url(cleaned)
-    except ValueError as exc:
-        raise ValueError(str(exc).replace("Base URL", "Whisper base URL")) from exc
+    return validate_endpoint_base_url(
+        raw_url,
+        label="Whisper base URL",
+        allow_path=True,
+        strip_suffixes=("/audio/transcriptions", "/chat/completions", "/models"),
+        example="https://api.openai.com/v1",
+    )
 
 
 async def _ensure_whisper_host_safe(
@@ -39,10 +37,7 @@ async def _ensure_whisper_host_safe(
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     try:
         return await resolve_pinned_endpoint(
-            safe_url,
-            is_blocked_ip=ollama_client._is_blocked_ollama_ip,
-            service_label="Whisper",
-            transport=transport,
+            safe_url, is_blocked_ip=is_blocked_local_ip, service_label="Whisper", transport=transport
         )
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc

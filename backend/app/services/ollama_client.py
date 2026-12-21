@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
 
+from app.services.llm_http import LLMError, is_blocked_local_ip, validate_endpoint_base_url
 from app.services.safe_http import (
     err_detail,
     extract_json_block,
@@ -21,56 +20,15 @@ from app.services.safe_http import (
 T = TypeVar("T", bound=BaseModel)
 
 
-class OllamaError(Exception):
+class OllamaError(LLMError):
     """Raised when Ollama is unreachable or returns an invalid response."""
-
-
-def _is_blocked_ollama_ip(ip_str: str) -> bool:
-    ip = ipaddress.ip_address(ip_str)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_link_local or ip.is_multicast or ip.is_unspecified
-
-
-def _check_not_blocked_ip(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if _is_blocked_ollama_ip(host):
-        raise ValueError("Link-local, multicast, and unspecified IPs are not allowed for Ollama URL.")
-    return True
-
-
-def _canonicalize_ollama_host(hostname: str) -> str:
-    if _check_not_blocked_ip(hostname):
-        return f"[{hostname}]" if ":" in hostname else hostname
-    try:
-        host_part = hostname.encode("idna").decode("ascii")
-    except UnicodeError as exc:
-        raise ValueError(f"Invalid Ollama hostname '{hostname}'.") from exc
-    if _check_not_blocked_ip(host_part) and ":" in host_part:
-        return f"[{host_part}]"
-    return host_part
 
 
 def validate_ollama_base_url(raw_url: str) -> str:
     """Validate and canonicalize an Ollama base URL as a clean http(s) origin."""
-    cleaned = (raw_url or "").strip()
-    if any(ch in cleaned for ch in ("?", "#", ";", "@", "\\")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError("Ollama base URL must not contain credentials, whitespace, backslashes, query strings, or fragments.")
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Ollama base URL must be a valid http:// or https:// URL.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("Ollama base URL must not contain credentials.")
-    if parsed.path not in ("", "/"):
-        raise ValueError("Ollama base URL should be an origin only (e.g. http://192.168.1.50:11434).")
-    if parsed.port is not None and not (1 <= parsed.port <= 65535):
-        raise ValueError("Ollama base URL port must be between 1 and 65535.")
-
-    host_part = _canonicalize_ollama_host(parsed.hostname)
-    return f"{parsed.scheme}://{host_part}{f':{parsed.port}' if parsed.port is not None else ''}"
+    return validate_endpoint_base_url(
+        raw_url, label="Ollama base URL", allow_path=False, example="http://192.168.1.50:11434"
+    )
 
 
 async def _ensure_ollama_host_safe(
@@ -79,7 +37,7 @@ async def _ensure_ollama_host_safe(
     """Resolve and pin hostname/alternate IP forms to block link-local/metadata/multicast targets."""
     try:
         return await resolve_pinned_endpoint(
-            safe_url, is_blocked_ip=_is_blocked_ollama_ip, service_label="Ollama", transport=transport
+            safe_url, is_blocked_ip=is_blocked_local_ip, service_label="Ollama", transport=transport
         )
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc

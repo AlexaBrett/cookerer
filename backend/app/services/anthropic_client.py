@@ -1,40 +1,38 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
 
 import httpx
 from pydantic import BaseModel
 
+from app.services.llm_http import (
+    LLMError,
+    extract_api_error_message,
+    iter_sse_data,
+    request_json_object,
+    validate_printable_api_key,
+    validate_simple_model_id,
+)
 from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs
 
 T = TypeVar("T", bound=BaseModel)
 
 ANTHROPIC_API_BASE = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2023-06-01"
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-class AnthropicError(Exception):
+class AnthropicError(LLMError):
     """Raised when the Anthropic API fails, rejects auth, or returns an invalid payload."""
 
 
 def normalize_model_id(raw_model: str) -> str:
-    cleaned = (raw_model or "").strip()
-    if not cleaned or ".." in cleaned or not _MODEL_ID_RE.match(cleaned):
-        raise ValueError("Invalid Anthropic model ID. Use a model name like 'claude-sonnet-4-5' or 'claude-haiku-4-5'.")
-    return cleaned
+    return validate_simple_model_id(raw_model, "Anthropic", example="'claude-sonnet-4-5' or 'claude-haiku-4-5'")
 
 
 def validate_api_key_format(raw_key: str) -> str:
-    cleaned = (raw_key or "").strip()
-    if not cleaned:
-        raise ValueError("Anthropic API key cannot be empty.")
-    if any(not (33 <= ord(ch) <= 126) for ch in cleaned):
-        raise ValueError("Anthropic API key must contain only printable ASCII characters without whitespace.")
-    return cleaned
+    return validate_printable_api_key(raw_key, "Anthropic API key")
 
 
 def _require_key_and_model(api_key: str, model: str | None = None) -> tuple[str, str]:
@@ -51,19 +49,6 @@ def _headers(api_key: str, *, json_body: bool = True) -> dict[str, str]:
     if json_body:
         hdrs["content-type"] = "application/json"
     return hdrs
-
-
-def _extract_error_message(raw_text: str) -> str:
-    try:
-        payload = json.loads(raw_text)
-        if isinstance(payload, dict) and (err := payload.get("error")):
-            if isinstance(err, dict) and err.get("message"):
-                return str(err["message"])[:300]
-            if isinstance(err, str):
-                return err[:300]
-    except Exception:
-        pass
-    return raw_text[:300]
 
 
 def _to_anthropic_messages(messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
@@ -91,39 +76,19 @@ def _to_anthropic_messages(messages: list[dict[str, str]]) -> tuple[str, list[di
     return "\n\n".join(system_parts), out
 
 
-async def _anthropic_json_request(
-    method: str,
-    url: str,
-    api_key: str,
-    *,
-    timeout: httpx.Timeout,
-    body: dict[str, Any] | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> dict[str, Any]:
-    hdrs = _headers(api_key, json_body=body is not None)
-    try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
-            resp = await client.request(method, url, headers=hdrs, json=body)
-            if resp.status_code >= 300:
-                raise AnthropicError(f"Anthropic API returned HTTP {resp.status_code}: {_extract_error_message(resp.text)}")
-            data = resp.json()
-    except AnthropicError:
-        raise
-    except Exception as exc:
-        verb = "Could not reach" if method == "GET" else "Failed calling"
-        raise AnthropicError(f"{verb} Anthropic API ({err_detail(exc)}).") from exc
-    if not isinstance(data, dict):
-        raise AnthropicError("Anthropic API returned a non-object JSON payload.")
-    return data
-
-
 async def list_models(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict[str, Any]]:
     key, _ = _require_key_and_model(api_key)
-    payload = await _anthropic_json_request(
-        "GET", f"{ANTHROPIC_API_BASE}/models?limit=100", key, timeout=httpx.Timeout(12.0), transport=transport
+    payload = await request_json_object(
+        "GET",
+        f"{ANTHROPIC_API_BASE}/models?limit=100",
+        headers=_headers(key, json_body=False),
+        timeout=httpx.Timeout(12.0),
+        label="Anthropic API",
+        error_cls=AnthropicError,
+        transport=transport,
     )
     if not isinstance(raw_models := payload.get("data"), list):
-        raise AnthropicError("Unexpected 'data' payload from Anthropic Models API.")
+        raise AnthropicError("Unexpected 'data' payload from Anthropic /v1/models.")
     return [
         {"name": str(item["id"]), "display_name": str(item.get("display_name") or item["id"])}
         for item in raw_models
@@ -141,20 +106,31 @@ async def check_connection(
 
 
 def _extract_structured_content(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    if data.get("stop_reason") == "max_tokens":
+    stop_reason = data.get("stop_reason")
+    if stop_reason == "max_tokens":
         raise AnthropicError("Anthropic structured response was truncated by max_tokens.")
-    if data.get("stop_reason") == "refusal":
-        raise AnthropicError("Anthropic refused to fulfill the structured request.")
-    content_blocks = data.get("content") if isinstance(data.get("content"), list) else []
-    text_chunks: list[str] = []
-    for block in content_blocks:
+    if stop_reason == "refusal":
+        raise AnthropicError("Anthropic refused to generate the structured response.")
+    blocks = data.get("content")
+    if not isinstance(blocks, list):
+        raise AnthropicError("Anthropic returned no content blocks.")
+    text_parts: list[str] = []
+    for block in blocks:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "tool_use" and block.get("name") == "emit_result" and isinstance(block.get("input"), dict):
+        if block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
             return block["input"], ""
         if block.get("type") == "text" and isinstance(block.get("text"), str):
-            text_chunks.append(block["text"])
-    return None, "".join(text_chunks).strip()
+            text_parts.append(block["text"])
+    return None, "".join(text_parts).strip()
+
+
+def _structured_max_tokens(model_id: str) -> int:
+    # Legacy Claude 3 (non-3.5/3.7) models cap max_tokens at 4096; Claude 3.5+ and 4.x support >= 8192
+    lower = model_id.lower()
+    if lower.startswith("claude-3-") and not lower.startswith(("claude-3-5-", "claude-3-7-")):
+        return 4096
+    return 8192
 
 
 async def chat_structured(
@@ -166,13 +142,12 @@ async def chat_structured(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
-    """Call Anthropic /v1/messages using forced tool_use for schema-constrained structured JSON output."""
+    """Call Anthropic /v1/messages forcing a schema-constrained tool call."""
     key, model_id = _require_key_and_model(api_key, model)
     system_text, anthropic_msgs = _to_anthropic_messages(messages)
-    is_legacy_claude3 = model_id.lower().startswith("claude-3-") and not model_id.lower().startswith(("claude-3-5-", "claude-3-7-"))
     body: dict[str, Any] = {
         "model": model_id,
-        "max_tokens": 4096 if is_legacy_claude3 else 8192,
+        "max_tokens": _structured_max_tokens(model_id),
         "temperature": temperature,
         "messages": anthropic_msgs,
         "tools": [{
@@ -185,11 +160,13 @@ async def chat_structured(
     if system_text:
         body["system"] = system_text
 
-    data = await _anthropic_json_request(
+    data = await request_json_object(
         "POST",
         f"{ANTHROPIC_API_BASE}/messages",
-        key,
+        headers=_headers(key),
         timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+        label="Anthropic API",
+        error_cls=AnthropicError,
         body=body,
         transport=transport,
     )
@@ -204,29 +181,6 @@ async def chat_structured(
         raise
     except Exception as exc:
         raise AnthropicError(f"Anthropic output did not match expected schema: {exc}") from exc
-
-
-async def _iter_sse_payloads(resp: httpx.Response) -> AsyncIterator[dict[str, Any]]:
-    event_lines: list[str] = []
-
-    def _flush() -> dict[str, Any] | None:
-        if not event_lines:
-            return None
-        data_str = "\n".join(event_lines).strip()
-        event_lines.clear()
-        if not data_str or data_str == "[DONE]":
-            return None
-        parsed = json.loads(data_str)
-        return parsed if isinstance(parsed, dict) else None
-
-    async for line in resp.aiter_lines():
-        if line == "":
-            if (evt := _flush()) is not None:
-                yield evt
-        elif line.startswith("data:"):
-            event_lines.append(line[5:].lstrip(" "))
-    if (evt := _flush()) is not None:
-        yield evt
 
 
 def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
@@ -275,8 +229,10 @@ async def chat_stream(
             async with client.stream("POST", f"{ANTHROPIC_API_BASE}/messages", headers=_headers(key), json=body) as resp:
                 if resp.status_code >= 300:
                     raw_body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    raise AnthropicError(f"Anthropic API returned HTTP {resp.status_code}: {_extract_error_message(raw_body)}")
-                async for evt in _iter_sse_payloads(resp):
+                    raise AnthropicError(f"Anthropic API returned HTTP {resp.status_code}: {extract_api_error_message(raw_body)}")
+                async for data_str in iter_sse_data(resp):
+                    if data_str == "[DONE]" or not isinstance(evt := json.loads(data_str), dict):
+                        continue
                     tok, stopped = _parse_anthropic_sse_event(evt)
                     if tok:
                         yielded_any = True

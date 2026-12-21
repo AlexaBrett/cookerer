@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 import app.db as db_module
 from app.main import create_app
-from app.services import chat_url_context, ollama_client, scraper
+from app.services import chat_url_context, ollama_client, safe_http, scraper
 
 
 @pytest.fixture()
@@ -118,7 +118,7 @@ async def test_build_referenced_urls_context_jsonld_and_injection_fencing(monkey
     </script>
     </head><body><p>Blog body</p></body></html>
     """
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", _fake_public_resolver())
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", _fake_public_resolver())
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=recipe_html))
 
     block = await chat_url_context.build_referenced_urls_context(
@@ -206,7 +206,7 @@ async def test_build_referenced_urls_context_handles_partial_failure_and_cap(mon
             raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
         return url, [url], "food.example.com", "food.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_resolve)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_resolve)
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=plain_html))
 
     block = await chat_url_context.build_referenced_urls_context(

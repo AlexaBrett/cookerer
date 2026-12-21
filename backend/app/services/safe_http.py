@@ -307,10 +307,11 @@ async def fetch_public_bytes(
     allowed_content_types: tuple[str, ...] | None = None,
     oversize_exc_factory: Callable[[], Exception] | None = None,
     referer_fn: Callable[[str], str | None] | None = None,
-    resolver: UrlResolver = resolve_and_pin_public_url,
+    resolver: UrlResolver | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[bytes, str, str]:
     """Fetch public HTTP(S) bytes with per-hop SSRF IP pinning, non-pooled redirects, wall cap, and size cap."""
+    active_resolver = resolver or resolve_and_pin_public_url
     current_url = url.strip()
     active_referer_fn = referer_fn
     client_kwargs = make_client_kwargs(httpx.Timeout(timeout_seconds), transport, trust_env=False)
@@ -323,7 +324,7 @@ async def fetch_public_bytes(
         async with httpx.AsyncClient(**client_kwargs) as client:
             for _ in range(max_redirects + 1):
                 _check_pre_dns_hop(current_url, allowed_ports)
-                orig_url, pinned_urls, host_header, ascii_sni = await resolver(current_url)
+                orig_url, pinned_urls, host_header, ascii_sni = await active_resolver(current_url)
                 req_headers = {**headers, "Host": host_header}
                 if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
                     req_headers["Referer"] = safe_ref

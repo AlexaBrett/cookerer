@@ -23,9 +23,6 @@ _META_IMAGE_SPECS = (
     ("name", "twitter:image"), ("property", "twitter:image"), ("name", "twitter:image:src"),
 )
 
-# Re-export for backwards compatibility & test monkeypatching
-_resolve_and_pin_public_url = safe_http.resolve_and_pin_public_url
-
 
 def _clean_html_text(raw: Any) -> str:
     if raw is None:
@@ -208,11 +205,6 @@ def _parse_html_content_with_image(
     return text[:MAX_EXTRACTED_CHARS], None, meta_image
 
 
-def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
-    text, node, _ = _parse_html_content_with_image(html_doc)
-    return text, node
-
-
 async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, str]:
     """Fetch raw HTML and final resolved URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
     headers = {
@@ -231,7 +223,6 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             allowed_ports=(80, 443),
             allowed_content_types=_ALLOWED_CONTENT_TYPES,
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
-            resolver=_resolve_and_pin_public_url,
             transport=transport,
         )
     except ValueError:

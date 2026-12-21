@@ -17,7 +17,7 @@ import app.db as db_module
 from app.config import LLMConfig, get_effective_llm_config, settings
 from app.db import get_db
 from app.models import ChatMessage, Recipe, RecipeVersion, new_id, utcnow
-from app.routers.recipes import load_recipe_and_version
+from app.services.recipe_repo import load_recipe_and_version
 from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, UpdateChatRequest, ensure_item_ids
 from app.services import chat_url_context, llm_client
 from app.services.context_builder import (
@@ -25,6 +25,7 @@ from app.services.context_builder import (
     build_recipe_system_prompt,
     format_cook_context_block,
     format_recipe_markdown,
+    strip_chat_action_tags,
 )
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.kitchen_math import compute_verified_kitchen_math, format_live_scale_context
@@ -51,11 +52,11 @@ def _ephemeral_chat_out(
     ).model_dump(mode="json")
 
 
-def _append_draft_context(system_prompt: str, active_ver, draft_data: RecipeData | None) -> str:
+def _append_draft_context(system_prompt: str, active_ver, base_data: RecipeData, draft_data: RecipeData | None) -> str:
     if draft_data is None:
         return system_prompt
     clean_draft = ensure_item_ids(draft_data)
-    draft_diff = compute_recipe_diff(RecipeData.model_validate(active_ver.data_json), clean_draft)
+    draft_diff = compute_recipe_diff(base_data, clean_draft)
     if draft_diff.has_changes:
         return (
             f"{system_prompt}\n\n## Unsaved Working Draft (User is updating this recipe right now)\n"
@@ -84,13 +85,19 @@ class _PreparedTurn:
     user_created_at: datetime | None = None
 
 
+def _clean_history_turn(role: str, content: str) -> dict[str, str]:
+    cleaned = strip_chat_action_tags(content) if role == "assistant" else content
+    return {"role": role, "content": cleaned or content}
+
+
 def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _PreparedTurn:
     with db_module.db_session() as db:
         recipe, versions, active_ver = load_recipe_and_version(db, recipe_id, payload.version_id, include_notes=True)
+        base_data = RecipeData.model_validate(active_ver.data_json)
         system_prompt, summary = build_recipe_system_prompt(recipe, versions, recipe.notes, active_ver)
-        system_prompt = _append_draft_context(system_prompt, active_ver, payload.draft_data)
+        system_prompt = _append_draft_context(system_prompt, active_ver, base_data, payload.draft_data)
         user_text = payload.message.strip()
-        active_recipe_data = payload.draft_data if payload.draft_data is not None else RecipeData.model_validate(active_ver.data_json)
+        active_recipe_data = payload.draft_data if payload.draft_data is not None else base_data
         if not isolated:
             system_prompt += format_cook_context_block(payload.cook_context)
             system_prompt += format_live_scale_context(active_recipe_data, payload.scale_factor)
@@ -108,7 +115,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _P
             user_out = _ephemeral_chat_out(recipe.id, active_ver.id, "user", user_text, model)
             messages = [
                 {"role": "system", "content": system_prompt},
-                *({"role": t.role, "content": t.content} for t in history),
+                *(_clean_history_turn(t.role, t.content) for t in history),
                 {"role": "user", "content": user_text},
             ]
             return _PreparedTurn(
@@ -131,7 +138,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _P
         ))
         messages = [
             {"role": "system", "content": system_prompt},
-            *({"role": m.role, "content": m.content} for m in recent),
+            *(_clean_history_turn(m.role, m.content) for m in recent),
             {"role": "user", "content": user_text},
         ]
         return _PreparedTurn(

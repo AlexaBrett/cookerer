@@ -126,12 +126,6 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
     )
 
 
-def get_effective_ollama_config(db: Session) -> tuple[str, str]:
-    """Return (ollama_base_url, ollama_model), letting non-blank DB overrides win over env defaults."""
-    cfg = get_effective_llm_config(db)
-    return cfg.ollama_base_url, cfg.ollama_model
-
-
 def get_effective_whisper_config(db: Session) -> tuple[str, str]:
     """Return (whisper_base_url, whisper_model). Explicit empty DB override disables Whisper."""
     ov = _load_overrides(db, ["whisper_base_url", "whisper_model"])

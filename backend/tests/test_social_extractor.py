@@ -440,7 +440,7 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_clear.json()["whisper_base_url"] == ""
             assert client.get("/api/settings").json()["whisper_base_url"] == ""
             # Testing Whisper without a base_url when disabled returns 422
-            assert client.get("/api/settings/whisper/test").status_code == 422
+            assert client.post("/api/settings/whisper/test", json={}).status_code == 422
 
             # Re-enable with a different Whisper URL
             r_put = client.put(
@@ -454,12 +454,12 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_put.json()["whisper_base_url"] == "http://192.168.1.50:8001"
             assert r_put.json()["whisper_model"] == "Systran/faster-whisper-medium"
 
-            # Route-level tests for GET /api/settings/whisper/test (200 ok & 502 unreachable)
+            # Route-level tests for POST /api/settings/whisper/test (200 ok & 502 unreachable)
             async def ok_check(_url: str):
                 return True, ["Systran/faster-whisper-medium"], None
 
             monkeypatch.setattr(whisper_client, "check_connection", ok_check)
-            r_wtest = client.get("/api/settings/whisper/test")
+            r_wtest = client.post("/api/settings/whisper/test", json={})
             assert r_wtest.status_code == 200
             assert r_wtest.json()["reachable"] is True
             assert r_wtest.json()["models"] == ["Systran/faster-whisper-medium"]
@@ -468,7 +468,7 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
                 return False, [], "Connection refused"
 
             monkeypatch.setattr(whisper_client, "check_connection", fail_check)
-            assert client.get("/api/settings/whisper/test").status_code == 502
+            assert client.post("/api/settings/whisper/test", json={}).status_code == 502
 
             # Verify WhisperError surfaces as HTTP 502 from /api/ingest/parse
             async def failing_social_extract(url: str, **kwargs):
@@ -565,7 +565,7 @@ async def test_whisper_client_v1_paths_bearer_auth_and_audio_model_filter(tmp_pa
 
 
 def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, monkeypatch):
-    from app.routers.ingest import _resolve_social_audio_config
+    from app.services.ingest_service import resolve_social_audio_config as _resolve_social_audio_config
 
     # Auto-fallback for OpenAI and Groq when active and no explicit Whisper URL is set
     openai_cfg = config_module.LLMConfig(
@@ -672,12 +672,6 @@ def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, 
                 == 200
             )
             assert captured[-1] == ("https://api.openai.com/v1", "sk-explicit-test")
-
-            # GET test also enforces origin-scoped key forwarding
-            assert client.get("/api/settings/whisper/test?base_url=https://api.groq.com/openai/v1").status_code == 200
-            assert captured[-1] == ("https://api.groq.com/openai/v1", "gsk_secret_1")
-            assert client.get("/api/settings/whisper/test?base_url=https://api.openai.com/v1").status_code == 200
-            assert captured[-1] == ("https://api.openai.com/v1", "")
 
             # End-to-end ingest forwards explicit whisper_api_key to social_extractor
             ingest_seen: list[dict] = []

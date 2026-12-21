@@ -1033,11 +1033,11 @@ def test_draft_version_returns_descriptive_suggested_label_and_fallback(
     assert r3.json()["suggested_label"] == "Tweaked Garlic"
 
     # 4) Unit edge cases: punctuation outside quotes, no-change diffs, clamping, dedupe, non-scalar coercion
-    from app.routers.versions import (
+    from app.services.version_drafter import (
         _DraftVersionEnvelope,
         _clamp_label,
         _derive_fallback_label,
-        _normalize_draft_label,
+        normalize_draft_label as _normalize_draft_label,
     )
     from app.schemas import IngredientDiff, IngredientItem, RecipeDiff
 

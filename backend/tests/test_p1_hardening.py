@@ -21,10 +21,10 @@ from app.services import (
     image_store,
     kitchen_math,
     llm_client,
+    llm_http,
     mode_parity,
     ollama_client,
     safe_http,
-    scraper,
 )
 
 
@@ -175,7 +175,7 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
     ]
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
     bases, hdrs, ext = await safe_http.resolve_pinned_endpoint(
-        "https://api.example.com:443/v1", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Endpoint"
+        "https://api.example.com:443/v1", is_blocked_ip=llm_http.is_blocked_local_ip, service_label="Endpoint"
     )
     assert bases == ["https://127.0.0.1:443/v1", "https://[::1]:443/v1"]
     assert hdrs == {"Host": "api.example.com"}
@@ -183,7 +183,7 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
 
     # IP literal omits sni_hostname
     _, _, ip_ext = await safe_http.resolve_pinned_endpoint(
-        "http://127.0.0.1:11434", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Ollama"
+        "http://127.0.0.1:11434", is_blocked_ip=llm_http.is_blocked_local_ip, service_label="Ollama"
     )
     assert ip_ext == {}
 
@@ -360,7 +360,7 @@ async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_thr
     async def fake_resolve(url: str):
         return url, [url], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_resolve)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_resolve)
     png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
     try:

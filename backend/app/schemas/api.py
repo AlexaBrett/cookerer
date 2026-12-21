@@ -6,6 +6,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
+from app.config import LLMProvider
+
 from .common import (
     OptHttpUrl,
     OptStrippedText,
@@ -309,11 +311,62 @@ class UpdateChatRequest(ChatRequest):
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
-LLMProviderLiteral = Literal["ollama", "gemini", "openai_compatible", "anthropic"]
+LLMProviderLiteral = LLMProvider
+
+
+class LivenessOut(BaseModel):
+    status: str = "ok"
+
+
+class LLMHealthInfo(BaseModel):
+    provider: LLMProvider
+    target: str
+    model: str
+    reachable: bool
+    models_count: int
+    model_available: bool
+    error: str | None = None
+
+
+class OllamaHealthInfo(BaseModel):
+    base_url: str
+    model: str
+    reachable: bool
+    models_count: int
+    model_available: bool
+    error: str | None = None
+
+
+class HealthOut(BaseModel):
+    status: str = "ok"
+    llm: LLMHealthInfo
+    ollama: OllamaHealthInfo
+
+
+class OllamaModelsOut(BaseModel):
+    base_url: str
+    models: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CloudModelsTestOut(BaseModel):
+    reachable: bool = True
+    models: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EndpointModelsTestOut(BaseModel):
+    base_url: str
+    reachable: bool = True
+    models: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WhisperTestOut(BaseModel):
+    base_url: str
+    reachable: bool = True
+    models: list[str] = Field(default_factory=list)
 
 
 class SettingsOut(BaseModel):
-    llm_provider: LLMProviderLiteral = "ollama"
+    llm_provider: LLMProvider = "ollama"
     ollama_base_url: str
     ollama_model: str
     gemini_model: str = "gemini-2.5-flash"
@@ -333,7 +386,7 @@ class SettingsOut(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    llm_provider: LLMProviderLiteral | None = None
+    llm_provider: LLMProvider | None = None
     ollama_base_url: str | None = None
     ollama_model: str | None = None
     gemini_api_key: str | None = None
@@ -355,19 +408,16 @@ class SettingsUpdate(BaseModel):
         return validate_http_url(cleaned) if (cleaned := str(v).strip()) else ""
 
 
-class GeminiTestRequest(BaseModel):
+class ApiKeyTestRequest(BaseModel):
     api_key: str | None = None
 
 
-class OpenAITestRequest(BaseModel):
+class EndpointTestRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
 
 
-class AnthropicTestRequest(BaseModel):
-    api_key: str | None = None
-
-
-class WhisperTestRequest(BaseModel):
-    base_url: str | None = None
-    api_key: str | None = None
+GeminiTestRequest = ApiKeyTestRequest
+AnthropicTestRequest = ApiKeyTestRequest
+OpenAITestRequest = EndpointTestRequest
+WhisperTestRequest = EndpointTestRequest

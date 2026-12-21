@@ -312,7 +312,6 @@ async def download_and_store_image(
             allowed_ports=_ALLOWED_IMAGE_PORTS,
             oversize_exc_factory=lambda: ImageTooLargeError("Recipe image exceeds the 5 MB limit."),
             referer_fn=(lambda target: _safe_referer_origin(referer, target)) if referer else None,
-            resolver=scraper._resolve_and_pin_public_url,
             transport=transport,
         )
     except TimeoutError:

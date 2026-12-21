@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from app.config import get_effective_ollama_config
+from app.config import get_effective_llm_config
 from app.db import init_db, make_engine
 from app.models import AppSetting, ChatMessage, Note, Recipe, RecipeVersion
 from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem
@@ -246,7 +246,7 @@ def test_sqlite_in_memory_utc_roundtrip_parent_set_null_and_cascades():
             # Whitespace-only DB setting override must be ignored
             db.add(AppSetting(key="ollama_model", value="   "))
             db.commit()
-            _, model = get_effective_ollama_config(db)
+            model = get_effective_llm_config(db).ollama_model
             assert model.strip() != ""
     finally:
         eng.dispose()

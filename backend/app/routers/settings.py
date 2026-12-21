@@ -21,12 +21,18 @@ from app.config import (
 from app.db import get_db
 from app.models import AppSetting
 from app.schemas import (
-    AnthropicTestRequest,
-    GeminiTestRequest,
-    OpenAITestRequest,
+    ApiKeyTestRequest,
+    CloudModelsTestOut,
+    EndpointModelsTestOut,
+    EndpointTestRequest,
+    HealthOut,
+    LivenessOut,
+    LLMHealthInfo,
+    OllamaHealthInfo,
+    OllamaModelsOut,
     SettingsOut,
     SettingsUpdate,
-    WhisperTestRequest,
+    WhisperTestOut,
 )
 from app.services import (
     anthropic_client,
@@ -79,13 +85,13 @@ def _same_origin(url_a: str, url_b: str) -> bool:
     return pa.scheme == pb.scheme and pa.hostname.lower() == pb.hostname.lower() and port_a == port_b
 
 
-@router.get("/health/live")
+@router.get("/health/live", response_model=LivenessOut)
 def liveness_check():
     """Fast local liveness check for Docker/Unraid HEALTHCHECK (never blocks on remote LLMs)."""
-    return {"status": "ok"}
+    return LivenessOut()
 
 
-@router.get("/health")
+@router.get("/health", response_model=HealthOut)
 async def health_check():
     cfg = await asyncio.to_thread(_read_effective_llm_config)
     reachable, models, error = await llm_client.check_connection(cfg)
@@ -100,37 +106,36 @@ async def health_check():
         or (cfg.provider == "openai_compatible" and bool(active_model) and len(models) == 0)
     )
     ollama_payload = (
-        {
-            "base_url": cfg.ollama_base_url,
-            "model": cfg.ollama_model,
-            "reachable": reachable,
-            "models_count": len(models),
-            "model_available": model_available,
-            "error": error,
-        }
+        OllamaHealthInfo(
+            base_url=cfg.ollama_base_url,
+            model=cfg.ollama_model,
+            reachable=reachable,
+            models_count=len(models),
+            model_available=model_available,
+            error=error,
+        )
         if cfg.provider == "ollama"
-        else {
-            "base_url": cfg.ollama_base_url,
-            "model": cfg.ollama_model,
-            "reachable": False,
-            "models_count": 0,
-            "model_available": False,
-            "error": f"Active provider is {_PROVIDER_LABELS.get(cfg.provider, cfg.provider)}.",
-        }
+        else OllamaHealthInfo(
+            base_url=cfg.ollama_base_url,
+            model=cfg.ollama_model,
+            reachable=False,
+            models_count=0,
+            model_available=False,
+            error=f"Active provider is {_PROVIDER_LABELS.get(cfg.provider, cfg.provider)}.",
+        )
     )
-    return {
-        "status": "ok",
-        "llm": {
-            "provider": cfg.provider,
-            "target": cfg.active_target,
-            "model": active_model,
-            "reachable": reachable,
-            "models_count": len(models),
-            "model_available": model_available,
-            "error": error,
-        },
-        "ollama": ollama_payload,
-    }
+    return HealthOut(
+        llm=LLMHealthInfo(
+            provider=cfg.provider,
+            target=cfg.active_target,
+            model=active_model,
+            reachable=reachable,
+            models_count=len(models),
+            model_available=model_available,
+            error=error,
+        ),
+        ollama=ollama_payload,
+    )
 
 
 @router.get("/settings", response_model=SettingsOut)
@@ -248,18 +253,18 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
     return get_settings(db)
 
 
-@router.get("/settings/models")
+@router.get("/settings/models", response_model=OllamaModelsOut)
 async def list_ollama_models(base_url: str | None = None):
     raw_target = base_url if base_url is not None else (await asyncio.to_thread(_read_effective_llm_config)).ollama_base_url
     target_url = _validate_422(ollama_client.validate_ollama_base_url, raw_target)
     try:
-        return {"base_url": target_url, "models": await ollama_client.list_models(target_url)}
+        return OllamaModelsOut(base_url=target_url, models=await ollama_client.list_models(target_url))
     except ollama_client.OllamaError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/gemini/test")
-async def test_gemini_connection(payload: GeminiTestRequest | None = None):
+@router.post("/settings/gemini/test", response_model=CloudModelsTestOut)
+async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
     target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).gemini_api_key
@@ -267,13 +272,13 @@ async def test_gemini_connection(payload: GeminiTestRequest | None = None):
         raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
     target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
     try:
-        return {"reachable": True, "models": await gemini_client.list_models(target_key)}
+        return CloudModelsTestOut(models=await gemini_client.list_models(target_key))
     except gemini_client.GeminiError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/openai/test")
-async def test_openai_connection(payload: OpenAITestRequest | None = None):
+@router.post("/settings/openai/test", response_model=EndpointModelsTestOut)
+async def test_openai_connection(payload: EndpointTestRequest | None = None):
     """Test an OpenAI-compatible endpoint (POST keeps key out of URLs/logs; never forwards saved key to a different origin)."""
     cfg = await asyncio.to_thread(_read_effective_llm_config)
     raw_url = payload.base_url.strip() if payload and payload.base_url else cfg.openai_base_url
@@ -286,13 +291,13 @@ async def test_openai_connection(payload: OpenAITestRequest | None = None):
     else:
         target_key = ""
     try:
-        return {"base_url": target_url, "reachable": True, "models": await openai_compat_client.list_models(target_url, target_key)}
+        return EndpointModelsTestOut(base_url=target_url, models=await openai_compat_client.list_models(target_url, target_key))
     except openai_compat_client.OpenAICompatError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/anthropic/test")
-async def test_anthropic_connection(payload: AnthropicTestRequest | None = None):
+@router.post("/settings/anthropic/test", response_model=CloudModelsTestOut)
+async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
     target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).anthropic_api_key
@@ -300,18 +305,21 @@ async def test_anthropic_connection(payload: AnthropicTestRequest | None = None)
         raise HTTPException(status_code=422, detail="Anthropic API key is not configured.")
     target_key = _validate_422(anthropic_client.validate_api_key_format, target_key)
     try:
-        return {"reachable": True, "models": await anthropic_client.list_models(target_key)}
+        return CloudModelsTestOut(models=await anthropic_client.list_models(target_key))
     except anthropic_client.AnthropicError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-async def _run_whisper_test(raw_base_url: str | None, provided_api_key: str | None) -> dict:
+@router.post("/settings/whisper/test", response_model=WhisperTestOut)
+async def test_whisper_connection(payload: EndpointTestRequest | None = None):
+    """Test an OpenAI-compatible Whisper/transcription endpoint (POST keeps API key out of URLs/logs)."""
     saved_url, _, saved_key = await asyncio.to_thread(_read_effective_whisper_config)
+    raw_base_url = payload.base_url if payload else None
     raw_target = raw_base_url.strip() if raw_base_url is not None and raw_base_url.strip() else saved_url
     if not raw_target:
         raise HTTPException(status_code=422, detail="Transcription base URL is not configured.")
     target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
-    cleaned_key = (provided_api_key or "").strip()
+    cleaned_key = (payload.api_key if payload and payload.api_key else "").strip()
     if cleaned_key:
         target_key = _validate_422(whisper_client.validate_api_key_format, cleaned_key)
     elif saved_key and _same_origin(target_url, saved_url):
@@ -324,15 +332,4 @@ async def _run_whisper_test(raw_base_url: str | None, provided_api_key: str | No
         reachable, models, error = await whisper_client.check_connection(target_url)
     if not reachable:
         raise HTTPException(status_code=502, detail=error or "Could not reach transcription server.")
-    return {"base_url": target_url, "reachable": True, "models": models}
-
-
-@router.get("/settings/whisper/test")
-async def test_whisper_connection(base_url: str | None = None):
-    return await _run_whisper_test(base_url, None)
-
-
-@router.post("/settings/whisper/test")
-async def test_whisper_connection_post(payload: WhisperTestRequest | None = None):
-    """Test an OpenAI-compatible Whisper/transcription endpoint (POST keeps API key out of URLs/logs)."""
-    return await _run_whisper_test(payload.base_url if payload else None, payload.api_key if payload else None)
+    return WhisperTestOut(base_url=target_url, models=models)

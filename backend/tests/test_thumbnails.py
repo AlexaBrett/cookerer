@@ -14,7 +14,7 @@ import app.db as db_module
 from app.db import init_db, make_engine
 from app.main import create_app
 from app.schemas import IngredientItem, RecipeData, StepItem
-from app.services import image_store, llm_client, mode_parity, scraper, social_extractor
+from app.services import image_store, llm_client, mode_parity, safe_http, scraper, social_extractor
 
 
 @pytest.fixture()
@@ -134,7 +134,7 @@ def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Pat
     async def fake_pin(url: str):
         return url, ["https://93.184.216.34/big.jpg"], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_pin)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_pin)
     monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 64)
 
     transport = httpx.MockTransport(
@@ -194,7 +194,7 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
             return url, ["https://93.184.216.35/final.jpg"], "hop2.example.com", "hop2.example.com"
         return url, ["https://93.184.216.34/start.jpg"], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_pin)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_pin)
 
     def handle_redirect(req: httpx.Request) -> httpx.Response:
         seen_headers.append({k.lower(): v for k, v in req.headers.items()})

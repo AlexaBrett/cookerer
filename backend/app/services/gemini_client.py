@@ -4,7 +4,6 @@ import asyncio
 import base64
 import json
 import mimetypes
-import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -12,6 +11,14 @@ from typing import Any, TypeVar
 import httpx
 from pydantic import BaseModel
 
+from app.services.llm_http import (
+    LLMError,
+    extract_api_error_message,
+    iter_sse_data,
+    request_json_object,
+    validate_printable_api_key,
+    validate_simple_model_id,
+)
 from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs
 
 T = TypeVar("T", bound=BaseModel)
@@ -19,33 +26,26 @@ T = TypeVar("T", bound=BaseModel)
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 MAX_INLINE_AUDIO_BYTES = 14 * 1024 * 1024  # Keeps base64 (~18.7 MB) under Gemini's 20 MB inline cap
 
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _GEMINI_AUDIO_MIME_BY_EXT = {
     ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
     ".ogg": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".webm": "audio/webm", ".mp4": "video/mp4",
 }
 
 
-class GeminiError(Exception):
+class GeminiError(LLMError):
     """Raised when the Google Gemini API fails, rejects auth, or returns an invalid payload."""
 
 
 def normalize_model_id(raw_model: str) -> str:
     """Validate and normalize a Gemini model ID (stripping optional 'models/' prefix)."""
-    cleaned = (raw_model or "").strip().removeprefix("models/")
-    if not cleaned or ".." in cleaned or not _MODEL_ID_RE.match(cleaned):
-        raise ValueError("Invalid Gemini model ID. Use a model name like 'gemini-2.5-flash' or 'gemini-2.5-pro'.")
-    return cleaned
+    return validate_simple_model_id(
+        raw_model, "Gemini", strip_prefix="models/", example="'gemini-2.5-flash' or 'gemini-2.5-pro'"
+    )
 
 
 def validate_api_key_format(raw_key: str) -> str:
     """Validate printable ASCII format for a Gemini API key (raises ValueError on invalid chars)."""
-    cleaned = (raw_key or "").strip()
-    if not cleaned:
-        raise ValueError("Gemini API key cannot be empty.")
-    if any(not (33 <= ord(ch) <= 126) for ch in cleaned):
-        raise ValueError("Gemini API key must contain only printable ASCII characters without whitespace.")
-    return cleaned
+    return validate_printable_api_key(raw_key, "Gemini API key")
 
 
 def _require_key_and_model(api_key: str, model: str | None = None) -> tuple[str, str]:
@@ -57,23 +57,11 @@ def _require_key_and_model(api_key: str, model: str | None = None) -> tuple[str,
         raise GeminiError(str(exc)) from exc
 
 
-def _headers(api_key: str) -> dict[str, str]:
-    return {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-
-
-def _extract_error_message_from_text(raw_text: str) -> str:
-    try:
-        payload = json.loads(raw_text)
-        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
-            payload = payload[0]
-        if isinstance(payload, dict) and (err := payload.get("error")):
-            if isinstance(err, dict) and err.get("message"):
-                return str(err["message"])[:300]
-            if isinstance(err, str):
-                return err[:300]
-    except Exception:
-        pass
-    return raw_text[:300]
+def _headers(api_key: str, *, json_body: bool = True) -> dict[str, str]:
+    hdrs = {"x-goog-api-key": api_key}
+    if json_body:
+        hdrs["Content-Type"] = "application/json"
+    return hdrs
 
 
 def _resolve_audio_mime_type(audio_path: Path) -> str:
@@ -147,38 +135,17 @@ def _to_gemini_payload(
     return body
 
 
-async def _gemini_json_request(
-    method: str,
-    url: str,
-    api_key: str,
-    *,
-    label: str,
-    timeout: httpx.Timeout,
-    body: dict[str, Any] | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> dict[str, Any]:
-    hdrs = _headers(api_key) if body is not None else {"x-goog-api-key": api_key}
-    try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
-            resp = await client.request(method, url, headers=hdrs, json=body)
-            if resp.status_code >= 300:
-                raise GeminiError(f"{label} returned HTTP {resp.status_code}: {_extract_error_message_from_text(resp.text)}")
-            data = resp.json()
-    except GeminiError:
-        raise
-    except Exception as exc:
-        verb = "Could not reach" if method == "GET" else "Failed calling"
-        raise GeminiError(f"{verb} {label} ({err_detail(exc)}).") from exc
-    if not isinstance(data, dict):
-        raise GeminiError(f"{label} returned a non-object JSON payload.")
-    return data
-
-
 async def list_models(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict[str, Any]]:
     """List available Gemini generateContent models for the supplied API key."""
     key, _ = _require_key_and_model(api_key)
-    payload = await _gemini_json_request(
-        "GET", f"{GEMINI_API_BASE}/models?pageSize=1000", key, label="Gemini API", timeout=httpx.Timeout(12.0), transport=transport
+    payload = await request_json_object(
+        "GET",
+        f"{GEMINI_API_BASE}/models?pageSize=1000",
+        headers=_headers(key, json_body=False),
+        timeout=httpx.Timeout(12.0),
+        label="Gemini API",
+        error_cls=GeminiError,
+        transport=transport,
     )
     if not isinstance(raw_models := payload.get("models"), list):
         raise GeminiError("Unexpected 'models' payload from Gemini API.")
@@ -218,12 +185,13 @@ async def chat_structured(
 ) -> T:
     """Call Gemini generateContent with responseJsonSchema constrained structured output."""
     key, model_id = _require_key_and_model(api_key, model)
-    data = await _gemini_json_request(
+    data = await request_json_object(
         "POST",
         f"{GEMINI_API_BASE}/models/{model_id}:generateContent",
-        key,
-        label="Gemini API",
+        headers=_headers(key),
         timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+        label="Gemini API",
+        error_cls=GeminiError,
         body=_to_gemini_payload(messages, temperature=temperature, response_schema=response_model.model_json_schema()),
         transport=transport,
     )
@@ -235,29 +203,6 @@ async def chat_structured(
         return response_model.model_validate(json.loads(extract_json_block(content_text)))
     except Exception as exc:
         raise GeminiError(f"Gemini output did not match expected schema: {exc}") from exc
-
-
-async def _iter_sse_payloads(resp: httpx.Response) -> AsyncIterator[tuple[str, str | None]]:
-    event_lines: list[str] = []
-
-    def _flush() -> tuple[str, str | None] | None:
-        if not event_lines:
-            return None
-        data_str = "\n".join(event_lines).strip()
-        event_lines.clear()
-        if not data_str or data_str == "[DONE]":
-            return None
-        chunk = json.loads(data_str)
-        return _extract_candidate_text(chunk) if isinstance(chunk, dict) else None
-
-    async for line in resp.aiter_lines():
-        if line == "":
-            if (parsed := _flush()) is not None:
-                yield parsed
-        elif line.startswith("data:"):
-            event_lines.append(line[5:].lstrip(" "))
-    if (parsed := _flush()) is not None:
-        yield parsed
 
 
 async def chat_stream(
@@ -279,8 +224,11 @@ async def chat_stream(
             async with client.stream("POST", url, headers=_headers(key), json=_to_gemini_payload(messages, temperature=temperature)) as resp:
                 if resp.status_code >= 300:
                     raw_body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    raise GeminiError(f"Gemini API returned HTTP {resp.status_code}: {_extract_error_message_from_text(raw_body)}")
-                async for token_text, finish_reason in _iter_sse_payloads(resp):
+                    raise GeminiError(f"Gemini API returned HTTP {resp.status_code}: {extract_api_error_message(raw_body)}")
+                async for data_str in iter_sse_data(resp):
+                    if data_str == "[DONE]" or not isinstance(chunk := json.loads(data_str), dict):
+                        continue
+                    token_text, finish_reason = _extract_candidate_text(chunk)
                     if token_text:
                         yielded_any = True
                         yield token_text
@@ -330,12 +278,13 @@ async def transcribe_audio(
         }],
         "generationConfig": {"temperature": 0.0},
     }
-    data = await _gemini_json_request(
+    data = await request_json_object(
         "POST",
         f"{GEMINI_API_BASE}/models/{model_id}:generateContent",
-        key,
-        label="Gemini audio transcription",
+        headers=_headers(key),
         timeout=httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0),
+        label="Gemini audio transcription",
+        error_cls=GeminiError,
         body=body,
         transport=transport,
     )
