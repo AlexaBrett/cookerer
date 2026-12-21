@@ -41,8 +41,7 @@ function isPartialNumberDraft(raw: string, parsed: number | null, min: number, m
     return parsed > 0 && parsed < min && !s.includes('.') && !s.includes('/') && parsed * 10 <= max;
   }
   const partialMatch = s.match(/^(\d+)(?:\.|\s+\d*\/?|\/)$/);
-  if (!partialMatch) return false;
-  return Number(partialMatch[1]) <= max + 1e-9;
+  return Boolean(partialMatch && Number(partialMatch[1]) <= max + 1e-9);
 }
 
 function useScaleDraftInput({
@@ -104,6 +103,33 @@ function useScaleDraftInput({
   return { raw, invalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
 }
 
+function ScaleNumberInput({
+  label, errorId, draft,
+}: {
+  label: string;
+  errorId: string;
+  draft: ReturnType<typeof useScaleDraftInput>;
+}) {
+  const toneCls = draft.invalid
+    ? 'border-rose-400 bg-rose-50 focus:border-rose-400'
+    : 'border-border-warm bg-white focus:border-terracotta';
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      aria-invalid={draft.invalid}
+      aria-describedby={draft.invalid ? errorId : undefined}
+      value={draft.raw}
+      onFocus={draft.onFocus}
+      onBlur={draft.onBlur}
+      onKeyDown={draft.handleKeyDown}
+      onChange={(e) => draft.handleChange(e.target.value)}
+      className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:outline-none ${toneCls}`}
+    />
+  );
+}
+
 function ServingsStepper({
   baseServings, scaleFactor, onScaleChange, onInvalidChange,
 }: {
@@ -114,10 +140,8 @@ function ServingsStepper({
   const minServings = baseServings * MIN_SCALE_FACTOR;
   const maxServings = baseServings * MAX_SCALE_FACTOR;
   const current = baseServings * scaleFactor;
-  const formattedCurrent = formatKitchenNumber(current, false);
-
   const draft = useScaleDraftInput({
-    formattedValue: formattedCurrent,
+    formattedValue: formatKitchenNumber(current, false),
     min: minServings,
     max: maxServings,
     resetKey: baseServings,
@@ -134,39 +158,23 @@ function ServingsStepper({
   return (
     <div className="flex items-center gap-1 text-xs text-ink-muted">
       <span className="mr-0.5 hidden sm:inline">Servings:</span>
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="iconSm"
         aria-label="Decrease servings"
         disabled={current <= minServings + 1e-6}
         onClick={() => handleStep(-1)}
-        className="flex h-7 w-7 items-center justify-center rounded-lg border border-border-warm bg-white text-ink transition hover:bg-sand disabled:opacity-40"
-      >
-        <Minus className="h-3 w-3" aria-hidden="true" />
-      </button>
-      <input
-        type="text"
-        inputMode="decimal"
-        aria-label="Target servings"
-        aria-invalid={draft.invalid}
-        aria-describedby={draft.invalid ? errorId : undefined}
-        value={draft.raw}
-        onFocus={draft.onFocus}
-        onBlur={draft.onBlur}
-        onKeyDown={draft.handleKeyDown}
-        onChange={(e) => draft.handleChange(e.target.value)}
-        className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:bg-white focus:outline-none ${
-          draft.invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
-        }`}
+        icon={<Minus className="h-3 w-3" aria-hidden="true" />}
       />
-      <button
-        type="button"
+      <ScaleNumberInput label="Target servings" errorId={errorId} draft={draft} />
+      <Button
+        variant="secondary"
+        size="iconSm"
         aria-label="Increase servings"
         disabled={current >= maxServings - 1e-6}
         onClick={() => handleStep(1)}
-        className="flex h-7 w-7 items-center justify-center rounded-lg border border-border-warm bg-white text-ink transition hover:bg-sand disabled:opacity-40"
-      >
-        <Plus className="h-3 w-3" aria-hidden="true" />
-      </button>
+        icon={<Plus className="h-3 w-3" aria-hidden="true" />}
+      />
       {draft.invalid && (
         <span id={errorId} role="alert" className="ml-1 text-[11px] text-rose-700">
           Enter {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
@@ -183,10 +191,8 @@ function MultiplierInput({
   onScaleChange: (factor: number) => void; onInvalidChange: (invalid: boolean) => void;
 }) {
   const errorId = useId();
-  const formatted = formatScaleFactor(scaleFactor).replace(/×$/, '');
-
   const draft = useScaleDraftInput({
-    formattedValue: formatted,
+    formattedValue: formatScaleFactor(scaleFactor).replace(/×$/, ''),
     min: MIN_SCALE_FACTOR,
     max: MAX_SCALE_FACTOR,
     resetKey: 'multiplier',
@@ -198,21 +204,7 @@ function MultiplierInput({
     <div className="flex items-center gap-1 text-xs text-ink-muted">
       <label className="inline-flex items-center gap-1">
         <span className="hidden sm:inline">Scale:</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          aria-label="Custom scale multiplier"
-          aria-invalid={draft.invalid}
-          aria-describedby={draft.invalid ? errorId : undefined}
-          value={draft.raw}
-          onFocus={draft.onFocus}
-          onBlur={draft.onBlur}
-          onKeyDown={draft.handleKeyDown}
-          onChange={(e) => draft.handleChange(e.target.value)}
-          className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:bg-white focus:outline-none ${
-            draft.invalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-white focus:border-terracotta'
-          }`}
-        />
+        <ScaleNumberInput label="Custom scale multiplier" errorId={errorId} draft={draft} />
         <span className="font-mono font-semibold text-ink">×</span>
       </label>
       {draft.invalid && (
@@ -239,20 +231,18 @@ export function RecipeScaleControls({
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Recipe scale presets">
           {SCALE_PRESETS.map((preset) => {
             const active = Math.abs(scaleFactor - preset) < PRESET_EPS;
+            const variant = active ? (preset === 1 ? 'dark' : 'primary') : 'secondary';
             return (
-              <button
+              <Button
                 key={preset}
-                type="button"
+                variant={variant}
+                size="xs"
                 aria-pressed={active}
                 onClick={() => onScaleChange(preset)}
-                className={`rounded-lg border px-2 py-1 font-mono text-xs font-semibold transition ${
-                  active
-                    ? (preset === 1 ? 'border-ink bg-ink text-white' : 'border-terracotta bg-terracotta text-white')
-                    : 'border-border-warm bg-white text-ink-muted hover:text-ink'
-                }`}
+                className="px-2 font-mono"
               >
                 {preset}×
-              </button>
+              </Button>
             );
           })}
         </div>
