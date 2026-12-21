@@ -76,7 +76,10 @@ export function useRecipeDetailActions({
     onSuccess: (_, { targetId, versionId }) => {
       const switchingKey = mountedRef.current && activeRecipeIdRef.current === targetId && rawViewedVersionIdRef.current !== versionId;
       void invalidateRecipe(targetId, true, switchingKey ? 'none' : 'active');
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) setViewedVersionId(versionId);
+      if (mountedRef.current && activeRecipeIdRef.current === targetId) {
+        if (switchingKey) onResetScale();
+        setViewedVersionId(versionId);
+      }
     },
     onError: (err, { targetId }) => {
       if (mountedRef.current && activeRecipeIdRef.current === targetId) setActionError(errMsg(err, 'Failed to set active version.'));

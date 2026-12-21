@@ -89,11 +89,17 @@ test('extractPrimaryServings and scaleServingsText stay in lockstep across compl
   assert.equal(scaleServingsText('1/2 loaf', 2), '1 loaf');
   assert.equal(scaleServingsText('.5 servings', 2), '1 serving');
 
-  // Embedded weights, dimensions, ordinals, percentages, temperatures, and comma-decimals
+  // Embedded weights, dimensions (incl. × / x / L / fl oz), dash-separated per-item sizes, ordinals, percents
   assert.equal(scaleServingsText('12 muffins (about 60-70g each)', 2), '24 muffins (about 60-70g each)');
   assert.equal(scaleServingsText('1 (8-9 inch) pie', 2), '2 (8-9 inch) pie');
   assert.equal(scaleServingsText('9-inch pie (8 servings)', 2), '9-inch pie (16 servings)');
   assert.equal(scaleServingsText('9" pie (8 servings)', 2), '9" pie (16 servings)');
+  assert.equal(scaleServingsText('9×13 pan (12 servings)', 2), '9×13 pan (24 servings)');
+  assert.equal(scaleServingsText('8 x 8 inch pan (16 squares)', 2), '8 x 8 inch pan (32 squares)');
+  assert.equal(scaleServingsText('2 L (8 servings)', 2), '2 L (16 servings)');
+  assert.equal(scaleServingsText('12 fl oz (2 servings)', 2), '12 fl oz (4 servings)');
+  assert.equal(scaleServingsText('Serves 4 — 1 cup each', 2), 'Serves 8 — 1 cup each');
+  assert.equal(scaleServingsText('Makes 12 - 2 inch cookies', 2), 'Makes 24 - 2 inch cookies');
   assert.equal(scaleServingsText('500 grams (4 servings)', 2), '500 grams (8 servings)');
   assert.equal(scaleServingsText('2nd batch (4 servings)', 2), '2nd batch (8 servings)');
   assert.equal(scaleServingsText('100% whole wheat (4 servings)', 2), '100% whole wheat (8 servings)');
@@ -141,6 +147,7 @@ test('scaleInlineMeasurements handles commas, labels, slash dual-units, ratios, 
   // Prose labels & reversed ranges must not fuse into ranges or skip paired extensions
   assert.equal(scaleInlineMeasurements('Bowl 1 — 200 g rice', 2), 'Bowl 1 — 400 g rice');
   assert.equal(scaleInlineMeasurements('Batch 1 — 200 g flour', 2), 'Batch 1 — 400 g flour');
+  assert.equal(scaleInlineMeasurements('Layer 1 — 200 g sauce and #1 — 100 g glaze', 2), 'Layer 1 — 400 g sauce and #1 — 200 g glaze');
   assert.equal(scaleInlineMeasurements('Step 1 - 200 g flour', 2), 'Step 1 - 400 g flour');
   assert.equal(scaleInlineMeasurements('Add bowl 1 to 200 ml hot stock', 2), 'Add bowl 1 to 400 ml hot stock');
   assert.equal(scaleInlineMeasurements('Bowl 1 — 200g-300g flour', 2), 'Bowl 1 — 400g-600g flour');
@@ -148,11 +155,21 @@ test('scaleInlineMeasurements handles commas, labels, slash dual-units, ratios, 
   assert.equal(scaleInlineMeasurements('Bowl 1 — 50g/100ml brine', 2), 'Bowl 1 — 50g/100ml brine');
   assert.equal(scaleInlineMeasurements('Divide into 3 — 1 cup portions', 2), 'Divide into 3 — 2 cups portions');
 
-  // Ratios and per/every/each/apart/container phrases stay intact
+  // Timed "every N minutes" must still scale preceding measurements!
+  assert.equal(scaleInlineMeasurements('Add 200 ml stock and stir every 5 minutes.', 2), 'Add 400 ml stock and stir every 5 minutes.');
+
+  // Ratios, parenthetical dual-units, range-on-left & 3-part slash chains, and left-hand blocked units
   assert.equal(scaleInlineMeasurements('Use 1 tsp salt per 500g flour in a 2-cup measuring jug.', 2), 'Use 1 tsp salt per 500g flour in a 2-cup measuring jug.');
   assert.equal(scaleInlineMeasurements('Add 10 g salt per 1 L water.', 2), 'Add 10 g salt per 1 L water.');
   assert.equal(scaleInlineMeasurements('Use 1 tsp salt for every 500 g flour.', 2), 'Use 1 tsp salt for every 500 g flour.');
+  assert.equal(scaleInlineMeasurements('Use 10 g salt per .5 kg flour and 10 g salt per fl oz.', 2), 'Use 10 g salt per .5 kg flour and 10 g salt per fl oz.');
   assert.equal(scaleInlineMeasurements('Use 10 g salt per ½ kg flour and 1 tsp vanilla per pound of butter.', 2), 'Use 10 g salt per ½ kg flour and 1 tsp vanilla per pound of butter.');
+  assert.equal(scaleInlineMeasurements('Use 10 g salt per 500 g (1 lb) flour.', 2), 'Use 10 g salt per 500 g (1 lb) flour.');
+  assert.equal(scaleInlineMeasurements('Use 10 g (2 tsp) salt per 500 g flour.', 2), 'Use 10 g (2 tsp) salt per 500 g flour.');
+  assert.equal(scaleInlineMeasurements('Divide into 150 g (5 oz) each.', 2), 'Divide into 150 g (5 oz) each.');
+  assert.equal(scaleInlineMeasurements('Bake in a 2 lb (900 g) loaf tin.', 2), 'Bake in a 2 lb (900 g) loaf tin.');
+  assert.equal(scaleInlineMeasurements('Add 100-200g/3.5-7oz each and 1 cup/240ml/8 fl oz each.', 2), 'Add 100-200g/3.5-7oz each and 1 cup/240ml/8 fl oz each.');
+  assert.equal(scaleInlineMeasurements('Add 1 l / 1000ml stock and 1 l / 50g brine.', 2), 'Add 1 l / 1000ml stock and 1 l / 50g brine.');
   assert.equal(scaleInlineMeasurements('Add 1 cup at a time until absorbed.', 2), 'Add 1 cup at a time until absorbed.');
   assert.equal(scaleInlineMeasurements('Divide into portions of 150 g each, spaced 2 g apart.', 2), 'Divide into portions of 150 g each, spaced 2 g apart.');
   assert.equal(scaleInlineMeasurements('Add 100g to 150g each and 100g to 150g per serving.', 2), 'Add 100g to 150g each and 100g to 150g per serving.');
@@ -218,8 +235,14 @@ test('scalePrepTaskText scales measurements and linked count-based ingredients s
   );
 
   assert.equal(scalePrepTaskText({ id: 'p5', text: 'Boil 1 l water.', ingredient_ids: ['i5'] }, ingredients, 2), 'Boil 2 l water.');
-  assert.equal(scalePrepTaskText({ id: 'p6', text: 'Shape into 2 egg-sized balls.', ingredient_ids: ['i6'] }, ingredients, 2), 'Shape into 2 egg-sized balls.');
+  assert.equal(scalePrepTaskText({ id: 'p6', text: 'Shape into 2 egg-sized balls or 2 eggs–sized portions.', ingredient_ids: ['i4', 'i6'] }, ingredients, 2), 'Shape into 2 egg-sized balls or 2 eggs–sized portions.');
   assert.equal(scalePrepTaskText({ id: 'p7', text: 'Crush 1-1/2 to 2 cloves garlic.', ingredient_ids: ['i7'] }, ingredients, 0.5), 'Crush 3/4–1 clove garlic.');
+  assert.equal(scalePrepTaskText({ id: 'p8', text: 'Whisk 2 eggs and stir every 2 minutes.', ingredient_ids: ['i4'] }, ingredients, 2), 'Whisk 4 eggs and stir every 2 minutes.');
+  assert.equal(scalePrepTaskText({ id: 'p9', text: 'Beat 1–2 eggs and 1 to 2 eggs.', ingredient_ids: ['i4'] }, ingredients, 2), 'Beat 1–2 eggs and 1 to 2 eggs.');
+  assert.equal(
+    scalePrepTaskText({ id: 'p10', text: 'Chop 1 1/2 onion.', ingredient_ids: ['i8'] }, [{ id: 'i8', item: 'onion', amount: '1/2', unit: '', notes: '', group: '' }], 2),
+    'Chop 1 1/2 onion.'
+  );
 });
 
 test('scaleIngredientItem and scaleRecipeData handle thousands commas, European decimals, leading dots, zero, and immutability', () => {
@@ -262,7 +285,13 @@ test('scaleIngredientItem and scaleRecipeData handle thousands commas, European 
   assert.equal(doubled.prep_tasks[0].text, 'Weigh 600g risotto rice.');
   assert.equal(doubled.steps[0].text, 'Add 200 ml dry white wine and cook for 2 minutes.');
   assert.equal(doubled.steps[0].timer_minutes, 2);
+  assert.equal(doubled.cookbook_steps?.[0].text, 'Deglaze with 200 ml dry white wine for 2 minutes.');
   assert.equal(baseRecipe.ingredients[0].amount, '300');
+
+  // Reversed range stays unscaled without corrupting unit
+  const reversedRange = scaleIngredientItem({ id: 'r1', item: 'flour', amount: '2-1', unit: 'cups', notes: '', group: '' }, 2);
+  assert.equal(reversedRange.amount, '2-1');
+  assert.equal(reversedRange.unit, 'cups');
 
   // Thousands commas scale cleanly; European decimals are NOT multiplied by 10x
   assert.equal(scaleIngredientItem({ id: 'c1', item: 'flour', amount: '1,000', unit: 'g', notes: '', group: '' }, 2).amount, '2000');

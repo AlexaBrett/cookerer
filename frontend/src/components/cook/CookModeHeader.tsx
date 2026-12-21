@@ -77,9 +77,9 @@ function HeaderScaleBadge({
       aria-label={`Adjust recipe scale (currently ${label}${scaledServingsLabel ? `, ${scaledServingsLabel}` : ''})`}
       onClick={onOpenTools}
       title="Adjust or reset live recipe scale"
-      className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta-tint"
+      className="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta-tint"
     >
-      {label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}
+      <span className="truncate">{label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}</span>
     </button>
   );
 }

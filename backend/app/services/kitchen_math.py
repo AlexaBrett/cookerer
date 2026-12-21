@@ -532,7 +532,7 @@ _SPACED_RANGE_CONT_RE = re.compile(
     rf"(?:(?P<prev>[a-z]+)[ \t]+)?(?<![\w/]){_RANGE_LEFT_NUM}[ \t]+(?P<sep>[-–—]|to)[ \t]+$",
     re.IGNORECASE,
 )
-_PROSE_LABEL_PREFIX_RE = re.compile(r"\b(?:step|part|bowl|stage|batch|tray|pan|tin)[ \t]+$", re.IGNORECASE)
+_PROSE_LABEL_PREFIX_RE = re.compile(r"(?:\b(?:step|part|bowl|stage|batch|tray|pan|tin|layer)[ \t]+|#)$", re.IGNORECASE)
 _FROM_PREFIX_RE = re.compile(r"\bfrom[ \t]+$", re.IGNORECASE)
 
 
@@ -735,27 +735,36 @@ _INLINE_NOTE_RE = re.compile(
     re.IGNORECASE,
 )
 _NOTE_SKIP_PREFIX_RE = re.compile(r"\b(?:per|every)\s+$", re.IGNORECASE)
-_NOTE_SKIP_SUFFIX_RE = re.compile(
+_RATE_TIME_UNIT_RE = re.compile(r"^(?:[\d¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚.,\s]+)(?:sec(?:onds?)?|min(?:utes?)?|hrs?|hours?|days?)\b", re.IGNORECASE)
+_NOTE_SKIP_DIRECT_SUFFIX_RE = re.compile(
     r"^\s*(?:at\s+a\s+time|each|apart)\b|"
-    r"^\s+(?:[a-z][a-z'-]*\s+){0,4}(?:per|(?:for\s+)?every)\s+(?:[\d¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|(?:servings?|portions?|person|people|guests?|loaves?|loaf|batch(?:es)?|cakes?|pans?|tins?|sheets?|pies?|trays?|milligrams?|kilograms?|kilos?|grams?|kg|gr|g|pounds?|lbs?|ounces?|oz|millilitres?|milliliters?|litres?|liters?|l|ml|tablespoons?|tbsps?|teaspoons?|tsps?|cups?|pints?|pts?|quarts?|qts?)\b)|"
     r"^[ \t]*/[ \t]*[a-z]|"
     r"^\s+(?:(?:loaf|cake|springform|bundt|muffin|pie|tart|roasting|baking)\s+)?(?:tin|pan|dish|pot|jug|jar|bowl|tray|mold|mould|casserole|skillet|dutch\s+oven)\b",
     re.IGNORECASE,
 )
+_NOTE_SKIP_RATE_SUFFIX_RE = re.compile(
+    r"^\s+(?:[a-z][a-z'-]*\s+){0,4}(?:per|(?:for\s+)?every)\s+((?:[\d¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\.\d)[^\n,;.]{0,24}|(?:servings?|portions?|person|people|guests?|loaves?|loaf|batch(?:es)?|cakes?|pans?|tins?|sheets?|pies?|trays?|fluid\s+ounces?|fl\.?\s*oz|milligrams?|kilograms?|kilos?|grams?|kg|gr|g|pounds?|lbs?|ounces?|oz|millilitres?|milliliters?|litres?|liters?|l|ml|tablespoons?|tbsps?|teaspoons?|tsps?|cups?|pints?|pts?|quarts?|qts?)\b)",
+    re.IGNORECASE,
+)
 _NOTE_SLASH_UNIT_RE = re.compile(
-    rf"([ \t]*/[ \t]*)({_INLINE_NOTE_NUM})([ \t]*)({_INLINE_NOTE_UNITS})\.?(?!\w)(?![-–—][a-zA-Z])",
+    rf"([ \t]*/[ \t]*)({_INLINE_NOTE_NUM})(?:([ \t]*(?:[-–—]|to)[ \t]*)({_INLINE_NOTE_NUM}))?([ \t]*)({_INLINE_NOTE_UNITS})\.?(?!\w)(?![-–—][a-zA-Z])",
+    re.IGNORECASE,
+)
+_NOTE_PAREN_UNIT_RE = re.compile(
+    rf"([ \t]*\([ \t]*)({_INLINE_NOTE_NUM})(?:([ \t]*(?:[-–—]|to)[ \t]*)({_INLINE_NOTE_NUM}))?([ \t]*)({_INLINE_NOTE_UNITS})\.?([ \t]*\))",
     re.IGNORECASE,
 )
 _NOTE_DUAL_UNIT_RE = re.compile(
     rf"([ \t]*(?:[-–—]|to)[ \t]*)({_INLINE_NOTE_NUM})([ \t]*)({_INLINE_NOTE_UNITS})\.?(?!\w)(?![-–—][a-zA-Z])",
     re.IGNORECASE,
 )
+_SERVINGS_DIM_PREFIX_RE = re.compile(r"\d[ \t]*[x×][ \t]*$", re.IGNORECASE)
 _SERVINGS_YIELD_RE = re.compile(
     rf"(?<![\w.,-])(?<!\d/)({_INLINE_NOTE_NUM})(?:([ \t]*(?:[-–—]|to)[ \t]*)({_INLINE_NOTE_NUM}))?(?!\w)(?![.,]\d)(?!%)(?:([ \t]+)(servings?|portions?)\b)?",
     re.IGNORECASE,
 )
 _SERVINGS_NON_YIELD_RE = re.compile(
-    r"^(?:[ \t]*(?:(?:milligrams?|kilograms?|kilos?|grams?|mg|g|gr|kg|ounces?|oz|pounds?|lbs?|millilitres?|milliliters?|ml|litres?|liters?|cups?|tablespoons?|tbsps?|teaspoons?|tsps?|pints?|quarts?|cm|mm|in(?:ch(?:es)?)?|deg(?:rees?)?|min(?:utes?)?|hrs?|hours?)\b|°(?:[cf]\b)?|[\"”″])|[-–—][a-zA-Z])",
+    r"^(?:[ \t]*(?:(?:milligrams?|kilograms?|kilos?|grams?|mg|g|gr|kg|fluid[ \t]+ounces?|fl\.?[ \t]*oz|ounces?|oz|pounds?|lbs?|millilitres?|milliliters?|ml|litres?|liters?|L|cups?|tablespoons?|tbsps?|tbs|teaspoons?|tsps?|pints?|pts?|quarts?|qts?|cm|mm|in(?:ch(?:es)?)?|deg(?:rees?)?|min(?:utes?)?|hrs?|hours?)\b|°(?:[cf]\b)?|[\"”″]|[x×][ \t]*\d)|[-–—][a-zA-Z])",
     re.IGNORECASE,
 )
 
@@ -789,17 +798,69 @@ def _scale_note_unit_dim(raw_unit: str) -> str:
     return "mass" if u in MASS_TO_GRAMS else "volume"
 
 
-def _match_note_pair(text: str, end: int, raw_u: str, has_range: bool) -> tuple[re.Match[str] | None, bool]:
+def _format_note_seg(
+    left_amt: str, sep: str, right_amt: str | None, sp: str, raw_u: str, dot: str, factor: float
+) -> str:
+    a_scaled = _scale_clean_amount(left_amt, factor, raw_u)
+    amt_str = (
+        f"{a_scaled}{' to ' if 'to' in sep.lower() else '–'}{_scale_clean_amount(right_amt, factor, raw_u)}"
+        if right_amt
+        else a_scaled
+    )
+    return f"{amt_str}{sp}{raw_u}{dot}"
+
+
+def _match_note_slash_chain(
+    text: str, end: int, raw_u: str, first_blocked: bool, factor: float
+) -> tuple[int, str, bool] | None:
+    cursor = end
+    suffix_parts: list[str] = []
+    block_both = first_blocked
+    matched_any = False
+    for _ in range(4):
+        m = _NOTE_SLASH_UNIT_RE.match(text, cursor)
+        if not m:
+            break
+        matched_any = True
+        sep, amt_a, r_sep, amt_b, sp, u2 = m.groups()
+        cursor = m.end()
+        if u2 in ("l", "G") or _scale_note_unit_dim(raw_u) != _scale_note_unit_dim(u2):
+            block_both = True
+        elif not block_both:
+            dot = "." if m.group(0).endswith(".") else ""
+            suffix_parts.append(f"{sep}{_format_note_seg(amt_a, r_sep or '', amt_b, sp, u2, dot, factor)}")
+    if not matched_any:
+        return None
+    return cursor, ("" if block_both else "".join(suffix_parts)), block_both
+
+
+def _match_note_pair(
+    text: str, end: int, raw_u: str, has_range: bool, factor: float
+) -> tuple[int, str, bool] | None:
+    if slash := _match_note_slash_chain(text, end, raw_u, False, factor):
+        return slash
+    if paren := _NOTE_PAREN_UNIT_RE.match(text, end):
+        open_p, amt_a, r_sep, amt_b, sp, u2, close_p = paren.groups()
+        if u2 not in ("l", "G"):
+            dot = "." if paren.group(0)[: -len(close_p)].endswith(".") else ""
+            seg = _format_note_seg(amt_a, r_sep or "", amt_b, sp, u2, dot, factor)
+            return paren.end(), f"{open_p}{seg}{close_p}", False
     if has_range:
-        return None, False
-    if slash := _NOTE_SLASH_UNIT_RE.match(text, end):
-        u2 = slash.group(4)
-        return slash, (u2 in ("l", "G") or _scale_note_unit_dim(raw_u) != _scale_note_unit_dim(u2))
+        return None
     if dual := _NOTE_DUAL_UNIT_RE.match(text, end):
-        u2 = dual.group(4)
+        sep, amt2, sp2, u2 = dual.groups()
         if u2 not in ("l", "G") and _scale_note_unit_dim(raw_u) == _scale_note_unit_dim(u2):
-            return dual, False
-    return None, False
+            dot2 = "." if dual.group(0).endswith(".") else ""
+            return dual.end(), f"{sep}{_format_note_seg(amt2, '', None, sp2, u2, dot2, factor)}", False
+    return None
+
+
+def _note_has_skip_suffix(after: str) -> bool:
+    if _NOTE_SKIP_DIRECT_SUFFIX_RE.search(after):
+        return True
+    if m := _NOTE_SKIP_RATE_SUFFIX_RE.search(after):
+        return not _RATE_TIME_UNIT_RE.search(m.group(1))
+    return False
 
 
 def _drop_note_range_left(prefix: str, raw_a: str, raw_b: str) -> bool:
@@ -809,22 +870,14 @@ def _drop_note_range_left(prefix: str, raw_a: str, raw_b: str) -> bool:
     return num_a is not None and num_b is not None and num_b < num_a
 
 
-def _format_note_replacement(
-    left_amt: str, sep: str, right_amt: str | None, sp: str, raw_u: str, dot: str,
-    pair: re.Match[str] | None, factor: float,
-) -> str:
-    a_scaled = _scale_clean_amount(left_amt, factor, raw_u)
-    amt_str = (
-        f"{a_scaled}{' to ' if 'to' in sep.lower() else '–'}{_scale_clean_amount(right_amt, factor, raw_u)}"
-        if right_amt
-        else a_scaled
-    )
-    rep = f"{amt_str}{sp}{raw_u}{dot}"
-    if pair:
-        dot2 = "." if pair.group(0).endswith(".") else ""
-        s2 = _scale_clean_amount(pair.group(2), factor, pair.group(4))
-        rep += f"{pair.group(1)}{s2}{pair.group(3)}{pair.group(4)}{dot2}"
-    return rep
+def _resolve_note_match(text: str, m: re.Match[str]):
+    m_start, end = m.span()
+    raw_a, sep, raw_b, sp, raw_u = m.groups()
+    prefix = text[max(0, m_start - 16) : m_start]
+    drop_left = bool(raw_b and _drop_note_range_left(prefix, raw_a, raw_b))
+    start = m_start + len(raw_a) + len(sep) if drop_left else m_start
+    left_amt, right_amt = (raw_b, None) if drop_left else (raw_a, raw_b)
+    return start, end, left_amt, right_amt, sep or "", sp, raw_u
 
 
 def _scale_inline_note_measurements(text: str, factor: float) -> str:
@@ -834,22 +887,23 @@ def _scale_inline_note_measurements(text: str, factor: float) -> str:
     pos = 0
     for m in _INLINE_NOTE_RE.finditer(text):
         m_start, end = m.span()
-        raw_a, sep, raw_b, sp, raw_u = m.groups()
-        if m_start < pos or raw_u in ("l", "G"):
+        if m_start < pos:
             continue
-        prefix = text[max(0, m_start - 16) : m_start]
-        drop_left = bool(raw_b and _drop_note_range_left(prefix, raw_a, raw_b))
-        start = m_start + len(raw_a) + len(sep) if drop_left else m_start
-        left_amt, right_amt = (raw_b, None) if drop_left else (raw_a, raw_b)
-        pair, block_both = _match_note_pair(text, end, raw_u, right_amt is not None)
-        final_end = pair.end() if pair else end
+        if m.group(5) in ("l", "G"):
+            if blocked := _match_note_slash_chain(text, end, m.group(5), True, factor):
+                out.append(text[pos : blocked[0]])
+                pos = blocked[0]
+            continue
+        start, end, left_amt, right_amt, sep, sp, raw_u = _resolve_note_match(text, m)
+        pair = _match_note_pair(text, end, raw_u, right_amt is not None, factor)
+        final_end = pair[0] if pair else end
         check_prefix = text[max(0, start - 16) : start]
-        if block_both or _NOTE_SKIP_PREFIX_RE.search(check_prefix) or _NOTE_SKIP_SUFFIX_RE.search(text[final_end : final_end + 48]):
+        if (pair and pair[2]) or _NOTE_SKIP_PREFIX_RE.search(check_prefix) or _note_has_skip_suffix(text[final_end : final_end + 56]):
             out.append(text[pos:final_end])
             pos = final_end
             continue
         dot = "." if m.group(0).endswith(".") else ""
-        rep = _format_note_replacement(left_amt, sep or "", right_amt, sp, raw_u, dot, pair, factor)
+        rep = _format_note_seg(left_amt, sep, right_amt, sp, raw_u, dot, factor) + (pair[1] if pair else "")
         out.append(text[pos:start] + rep)
         pos = final_end
     out.append(text[pos:])
@@ -872,36 +926,72 @@ def _inflect_yield_word(word: str, displayed_upper: str) -> str:
     return _match_word_case(word, base)
 
 
-def _build_servings_candidate(m: re.Match[str], clean: str, factor: float) -> tuple[bool, int, int, str] | None:
-    start, end = m.span()
-    raw_a, sep, raw_b, word_sp, word = m.groups()
-    if not word and _SERVINGS_NON_YIELD_RE.search(clean[end : end + 24]):
+def _is_inside_parens(text: str, index: int) -> bool:
+    depth = 0
+    for ch in text[:index]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+    return depth > 0
+
+
+def _fallback_single_servings(clean: str, start: int, raw_a: str, num_a: float):
+    a_end = start + len(raw_a)
+    if _SERVINGS_NON_YIELD_RE.search(clean[a_end : a_end + 24]):
         return None
+    return (_is_inside_parens(clean, start), start, a_end, num_a, None, "", "", "")
+
+
+def _build_servings_candidate(m: re.Match[str], clean: str) -> tuple[bool, int, int, float, float | None, str, str, str] | None:
+    start, end = m.span()
+    if _SERVINGS_DIM_PREFIX_RE.search(clean[max(0, start - 16) : start]):
+        return None
+    raw_a, sep, raw_b, word_sp, word = m.groups()
     num_a = _parse_num_clean(raw_a)
     if num_a is None or num_a <= 0:
         return None
+    end_skip = not word and bool(_SERVINGS_NON_YIELD_RE.search(clean[end : end + 24]))
     if raw_b:
         num_b = _parse_num_clean(raw_b)
-        if num_b is None or num_b < num_a:
-            return None
+        if not end_skip and num_b is not None and num_b >= num_a:
+            return (_is_inside_parens(clean, start), start, end, num_a, num_b, sep or "", word_sp or "", word or "")
+        return _fallback_single_servings(clean, start, raw_a, num_a)
+    if end_skip:
+        return None
+    return (_is_inside_parens(clean, start), start, end, num_a, None, "", word_sp or "", word or "")
+
+
+def _find_primary_servings_candidate(servings: str):
+    clean = _clean_inline(servings)
+    if not clean or len(clean) > 500:
+        return clean, None
+    candidates = [c for m in _SERVINGS_YIELD_RE.finditer(clean) if (c := _build_servings_candidate(m, clean))]
+    if not candidates:
+        return clean, None
+    return clean, next((c for c in candidates if not c[0]), candidates[0])
+
+
+def _extract_primary_servings(servings: str | None) -> float | None:
+    if not servings:
+        return None
+    _, chosen = _find_primary_servings_candidate(servings)
+    return chosen[3] if chosen else None
+
+
+def _scale_servings_label(servings: str, factor: float) -> str:
+    clean, chosen = _find_primary_servings_candidate(servings)
+    if not chosen or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+        return clean
+    _, start, end, num_a, num_b, sep, word_sp, word = chosen
+    if num_b is not None:
         hi_str = format_kitchen_number(num_b * factor, allow_fractions=False)
         scaled_amt = f"{format_kitchen_number(num_a * factor, allow_fractions=False)}{' to ' if 'to' in sep.lower() else '–'}{hi_str}"
     else:
         hi_str = format_kitchen_number(num_a * factor, allow_fractions=False)
         scaled_amt = hi_str
     rep = f"{scaled_amt}{word_sp or ' '}{_inflect_yield_word(word, hi_str)}" if word else scaled_amt
-    return (clean[:start].count("(") > clean[:start].count(")"), start, end, rep)
-
-
-def _scale_servings_label(servings: str, factor: float) -> str:
-    clean = _clean_inline(servings)
-    if not clean or len(clean) > 500 or abs(factor - 1.0) < _LIVE_SCALE_EPS:
-        return clean
-    candidates = [c for m in _SERVINGS_YIELD_RE.finditer(clean) if (c := _build_servings_candidate(m, clean, factor))]
-    if not candidates:
-        return clean
-    chosen = next((c for c in candidates if not c[0]), candidates[0])
-    return clean[: chosen[1]] + chosen[3] + clean[chosen[2] :]
+    return clean[:start] + rep + clean[end:]
 
 
 def _format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_notes: bool = False) -> list[str]:
@@ -917,9 +1007,7 @@ def _format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_
 
 
 def _collect_scaling_lines(user_text: str, recipe_data: RecipeData) -> list[str]:
-    base_servings: float | None = None
-    if recipe_data.servings and (sm := _SERVINGS_NUM_RE.search(recipe_data.servings)):
-        base_servings = parse_kitchen_number(sm.group(1))
+    base_servings = _extract_primary_servings(recipe_data.servings)
     req = _extract_scale_request(user_text, base_servings)
     if not req or not recipe_data.ingredients:
         return []

@@ -13,6 +13,7 @@ from app.services.context_builder import format_cook_context_block
 from app.services.kitchen_math import (
     _scale_inline_note_measurements,
     _scale_servings_label,
+    compute_verified_kitchen_math,
     format_live_scale_context,
 )
 
@@ -232,21 +233,29 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert "- 3 cup stock — about 700ml, plus 4 tbsp extra" in doubled
     assert "- 4 cans chickpeas — 400g each" in doubled
 
-    # Inline note scaling parity: dual-units, ratios, hyphen/to ranges, prose labels, every/container guards
+    # Inline note scaling parity: dual-units, ratios, hyphen/to ranges, prose labels, every/container/paren guards
     assert _scale_inline_note_measurements("200g/7oz flour", 2.0) == "400g/14oz flour"
     assert _scale_inline_note_measurements("200g/7oz each", 2.0) == "200g/7oz each"
     assert _scale_inline_note_measurements("1 cup/240ml per serving", 2.0) == "1 cup/240ml per serving"
     assert _scale_inline_note_measurements("50g/100ml brine and 50g / 1 l water", 2.0) == "50g/100ml brine and 50g / 1 l water"
+    assert _scale_inline_note_measurements("1 l / 1000ml stock and 1 l / 50g brine", 2.0) == "1 l / 1000ml stock and 1 l / 50g brine"
     assert _scale_inline_note_measurements("about 200g-300g", 2.0) == "about 400g-600g"
     assert _scale_inline_note_measurements("100g-150g each and 100g to 150g per serving", 2.0) == "100g-150g each and 100g to 150g per serving"
-    assert _scale_inline_note_measurements("Bowl 1 — 200 g", 2.0) == "Bowl 1 — 400 g"
-    assert _scale_inline_note_measurements("Use 1 tsp salt for every 500 g flour in a 2 lb loaf tin", 2.0) == "Use 1 tsp salt for every 500 g flour in a 2 lb loaf tin"
+    assert _scale_inline_note_measurements("100-200g/3.5-7oz each and 1 cup/240ml/8 fl oz each", 2.0) == "100-200g/3.5-7oz each and 1 cup/240ml/8 fl oz each"
+    assert _scale_inline_note_measurements("Bowl 1 — 200 g and Layer 1 — 100 g", 2.0) == "Bowl 1 — 400 g and Layer 1 — 200 g"
+    assert _scale_inline_note_measurements("Add 200 ml stock and stir every 5 minutes.", 2.0) == "Add 400 ml stock and stir every 5 minutes."
+    assert _scale_inline_note_measurements("Use 1 tsp salt for every 500 g flour in a 2 lb (900 g) loaf tin", 2.0) == "Use 1 tsp salt for every 500 g flour in a 2 lb (900 g) loaf tin"
+    assert _scale_inline_note_measurements("Use 10 g salt per .5 kg flour and 10 g salt per 500 g (1 lb) flour", 2.0) == "Use 10 g salt per .5 kg flour and 10 g salt per 500 g (1 lb) flour"
+    assert _scale_inline_note_measurements("Divide into 150 g (5 oz) each.", 2.0) == "Divide into 150 g (5 oz) each."
 
-    # Servings label parity: ranges, case, non-yield prefixes, time units, ordinals/percents, length guard
+    # Servings label & Verified Kitchen Math parity on complex yield strings
     assert _scale_servings_label("4-6 servings", 2.0) == "8–12 servings"
     assert _scale_servings_label("1-2 servings", 0.505) == "0.51–1 serving"
     assert _scale_servings_label("4 Servings", 2.0) == "8 Servings"
     assert _scale_servings_label("9-inch pie (8 servings)", 2.0) == "9-inch pie (16 servings)"
+    assert _scale_servings_label("9×13 pan (12 servings)", 2.0) == "9×13 pan (24 servings)"
+    assert _scale_servings_label("2 L (8 servings)", 2.0) == "2 L (16 servings)"
+    assert _scale_servings_label("Serves 4 — 1 cup each", 2.0) == "Serves 8 — 1 cup each"
     assert _scale_servings_label("30 minutes prep, 4 servings", 2.0) == "30 minutes prep, 8 servings"
     assert _scale_servings_label("2 hours chill (6 servings)", 2.0) == "2 hours chill (12 servings)"
     assert _scale_servings_label("2nd batch (4 servings)", 2.0) == "2nd batch (8 servings)"
@@ -254,6 +263,16 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert _scale_servings_label("1,5 servings", 2.0) == "1,5 servings"
     long_servings = "1" * 600
     assert _scale_servings_label(long_servings, 2.0) == long_servings
+
+    pie_recipe = RecipeData(
+        title="Pie",
+        servings="9-inch pie (8 servings)",
+        ingredients=[{"amount": "200", "unit": "g", "item": "flour"}],
+        steps=[],
+    )
+    math_block = compute_verified_kitchen_math("Scale this recipe to 16 servings", pie_recipe)
+    assert "2× from 8" in math_block
+    assert "- 400 g flour" in math_block
 
     # Range servings, non-serving yields, near-1 factors, and empty ingredients
     range_recipe = RecipeData(title="Stew", servings="4-6 servings", ingredients=[], steps=[])

@@ -349,7 +349,7 @@ export function RecipeDetailPage() {
       actions.thumbAbortRef.current?.abort();
       actions.thumbAbortRef.current = null;
     };
-  }, [id, actions.abortInFlightRecipeTasks, actions.abortThumbnail, actions.prepAbortRef, actions.syncAbortRef, actions.thumbAbortRef, chat.reset]);
+  }, [id, resetScale, actions.abortInFlightRecipeTasks, actions.abortThumbnail, actions.prepAbortRef, actions.syncAbortRef, actions.thumbAbortRef, chat.reset]);
 
   useEffect(() => {
     if (!chatQuery.data) return;
@@ -563,7 +563,7 @@ export function RecipeDetailPage() {
             onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
             onDraftFromNotes={() => openUpdatePage('notes')}
             onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); resetScale(); setViewedVersionId(versionId); }}
-            onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); resetScale(); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
+            onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
             onDeleteVersion={handleDeleteVersion}
             onCompareVersions={(aId, bId) => {
               const [fromId, toId] = orderComparePair(detail.versions, aId, bId);

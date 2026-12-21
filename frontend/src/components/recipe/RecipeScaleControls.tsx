@@ -9,6 +9,7 @@ import {
   MIN_SCALE_FACTOR,
   parseScaleNumberInput,
   SCALE_PRESETS,
+  scaleServingsText,
   stepTargetServings,
 } from '../../utils/recipeScaler';
 import { Button } from '../ui';
@@ -23,21 +24,25 @@ interface RecipeScaleControlsProps {
 
 const PRESET_EPS = 1e-4;
 
-function buildDraftScaleInstruction(factor: number, baseServings: number | null): string {
+function buildDraftScaleInstruction(factor: number, servings?: string): string {
   const factorLabel = formatScaleFactor(factor);
-  return baseServings
-    ? `Scale this recipe to ${formatKitchenNumber(baseServings * factor, false)} servings (${factorLabel}) and adjust ingredient quantities & servings accordingly.`
-    : `Scale this recipe by ${factorLabel} and adjust ingredient quantities accordingly.`;
+  const scaledYield = servings?.trim() ? scaleServingsText(servings.trim(), factor) : '';
+  if (scaledYield && scaledYield !== servings?.trim()) {
+    return `Scale this recipe by ${factorLabel} (to ${scaledYield}) and adjust ingredient quantities & servings accordingly.`;
+  }
+  return `Scale this recipe by ${factorLabel} and adjust ingredient quantities accordingly.`;
 }
 
 function isPartialNumberDraft(raw: string, parsed: number | null, min: number, max: number): boolean {
   const s = raw.trim();
-  if (s === '' || s === '.' || s === '0' || s === '0.') return true;
+  if (s === '' || s === '.' || /^0(?:\.0*)?$/.test(s)) return true;
   if (parsed !== null) {
     if (parsed > max + 1e-9) return false;
     return parsed > 0 && parsed < min && !s.includes('.') && !s.includes('/') && parsed * 10 <= max;
   }
-  return /^(?:\d+\.|\d+\s+\d*\/?|\d+\/)$/.test(s);
+  const partialMatch = s.match(/^(\d+)(?:\.|\s+\d*\/?|\/)$/);
+  if (!partialMatch) return false;
+  return Number(partialMatch[1]) <= max + 1e-9;
 }
 
 function useScaleDraftInput({
@@ -87,11 +92,12 @@ function useScaleDraftInput({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && (raw !== formattedValue || invalid)) {
       e.preventDefault();
       e.stopPropagation();
-      reconcile();
-      e.currentTarget.blur();
+      setRaw(formattedValue);
+      setInvalid(false);
+      onInvalidChange(false);
     }
   };
 
@@ -288,7 +294,7 @@ export function RecipeScaleControls({
                 size="xs"
                 disabled={inputInvalid}
                 icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
-                onClick={() => onDraftScaled(buildDraftScaleInstruction(scaleFactor, baseServings))}
+                onClick={() => onDraftScaled(buildDraftScaleInstruction(scaleFactor, servings))}
               >
                 Save as new version
               </Button>
