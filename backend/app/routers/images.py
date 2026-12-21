@@ -5,23 +5,15 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-import app.db as db_module
 from app.config import settings
-from app.models import Recipe
 from app.schemas import ImageUploadOut, ThumbnailFetchRequest
 from app.services import image_store
 
 router = APIRouter(prefix="/images", tags=["images"])
 
 
-def _load_referenced_images() -> set[str]:
-    with db_module.db_session() as db:
-        rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
-        return {row[0] for row in rows if row[0]}
-
-
 async def _maybe_prune_orphans() -> None:
-    await asyncio.to_thread(image_store.maybe_prune_orphaned_images, _load_referenced_images)
+    await asyncio.to_thread(image_store.prune_orphaned_images_from_db)
 
 
 @router.post("/upload", response_model=ImageUploadOut, status_code=201)

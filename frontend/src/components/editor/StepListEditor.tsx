@@ -33,7 +33,7 @@ export function StepListEditor({
               <div className="flex items-center gap-2 text-xs text-ink-muted">
                 <span>Timer (optional min):</span>
                 <input
-                  type="number" min={1} step="any" aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
+                  type="number" min={0} step="any" aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
                   className="w-20 rounded-md border border-border-warm bg-cream px-2 py-1 text-xs focus:border-terracotta focus:outline-none"
                   {...register(`${name}.${idx}.timer_minutes`, {
                     setValueAs: parseOptionalStepTimer,

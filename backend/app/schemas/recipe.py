@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
-from .common import OptInt, TrimmedStr, coerce_list, scalar_str
+from .common import TrimmedStr, coerce_list, scalar_str
 
 
 class IngredientItem(BaseModel):
@@ -91,38 +91,43 @@ def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
     return min(int(timer_minutes * 0.75), timer_minutes - 2)
 
 
-def _clamp_minutes(val: float, *, allow_zero: bool = False) -> int | None:
+def _clamp_minutes(val: float, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
     rounded = int(round(val))
     min_val = 0 if allow_zero else 1
-    return min(1440, rounded) if rounded >= min_val else None
+    if rounded < min_val:
+        return None
+    return min(max_minutes, rounded) if max_minutes is not None else rounded
 
 
-def _parse_minutes_string(raw: str, *, allow_zero: bool = False) -> int | None:
+def _parse_minutes_string(raw: str, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
     stripped = raw.strip()
     if not stripped or stripped.startswith("-"):
         return None
+    dy = re.search(r"(\d+(?:\.\d+)?)\s*(?:days?|d)\b", stripped, re.IGNORECASE)
     hr = re.search(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", stripped, re.IGNORECASE)
     mn = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b", stripped, re.IGNORECASE)
-    if hr or mn:
-        total = (float(hr.group(1)) * 60.0 if hr else 0.0) + (float(mn.group(1)) if mn else 0.0)
-        return _clamp_minutes(total, allow_zero=allow_zero)
+    sc = re.search(r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b", stripped, re.IGNORECASE)
+    if dy or hr or mn or sc:
+        total = (
+            (float(dy.group(1)) * 1440.0 if dy else 0.0)
+            + (float(hr.group(1)) * 60.0 if hr else 0.0)
+            + (float(mn.group(1)) if mn else 0.0)
+            + (float(sc.group(1)) / 60.0 if sc else 0.0)
+        )
+        return _clamp_minutes(total, allow_zero=allow_zero, max_minutes=max_minutes)
     if m := re.search(r"\d+(?:\.\d+)?", stripped):
-        return _clamp_minutes(float(m.group(0)), allow_zero=allow_zero)
+        return _clamp_minutes(float(m.group(0)), allow_zero=allow_zero, max_minutes=max_minutes)
     return None
 
 
-def _coerce_minutes(v: Any, *, allow_zero: bool = False) -> int | None:
+def _coerce_minutes(v: Any, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
     if v is None or isinstance(v, (bool, list, dict)):
         return None
     if isinstance(v, (int, float)):
-        return _clamp_minutes(v, allow_zero=allow_zero) if math.isfinite(v) else None
+        return _clamp_minutes(v, allow_zero=allow_zero, max_minutes=max_minutes) if math.isfinite(v) else None
     if isinstance(v, str):
-        return _parse_minutes_string(v, allow_zero=allow_zero)
+        return _parse_minutes_string(v, allow_zero=allow_zero, max_minutes=max_minutes)
     return None
-
-
-def _coerce_estimated_minutes(v: Any) -> int | None:
-    return _coerce_minutes(v, allow_zero=False)
 
 
 class PrepTaskItem(BaseModel):
@@ -151,7 +156,7 @@ class PrepTaskItem(BaseModel):
     @field_validator("estimated_minutes", mode="before")
     @classmethod
     def _coerce_est(cls, v: Any) -> int | None:
-        return _coerce_estimated_minutes(v)
+        return _coerce_minutes(v, allow_zero=False, max_minutes=1440)
 
     @field_validator("jit_placement", mode="before")
     @classmethod
@@ -186,20 +191,20 @@ class PrepTaskItem(BaseModel):
 class StepItem(BaseModel):
     id: TrimmedStr = ""
     text: TrimmedStr = Field(..., min_length=1)
-    timer_minutes: OptInt = Field(default=None, ge=1)
+    timer_minutes: int | None = Field(default=None, ge=1)
 
     @field_validator("timer_minutes", mode="before")
     @classmethod
     def _coerce_timer(cls, v: Any) -> int | None:
-        return _coerce_minutes(v, allow_zero=False)
+        return _coerce_minutes(v, allow_zero=False, max_minutes=1440)
 
 
 class RecipeData(BaseModel):
     title: TrimmedStr = Field(..., min_length=1)
     description: TrimmedStr = ""
     servings: TrimmedStr = ""
-    prep_time_minutes: OptInt = Field(default=None, ge=0)
-    cook_time_minutes: OptInt = Field(default=None, ge=0)
+    prep_time_minutes: int | None = Field(default=None, ge=0)
+    cook_time_minutes: int | None = Field(default=None, ge=0)
     tags: list[str] = Field(default_factory=list)
     ingredients: Annotated[list[IngredientItem], BeforeValidator(coerce_list)] = Field(default_factory=list)
     prep_tasks: Annotated[list[PrepTaskItem], BeforeValidator(coerce_list)] = Field(default_factory=list)
@@ -210,7 +215,7 @@ class RecipeData(BaseModel):
     @field_validator("prep_time_minutes", "cook_time_minutes", mode="before")
     @classmethod
     def _coerce_recipe_times(cls, v: Any) -> int | None:
-        return _coerce_minutes(v, allow_zero=True)
+        return _coerce_minutes(v, allow_zero=True, max_minutes=None)
 
     @field_validator("mode_sync_stale", mode="before")
     @classmethod

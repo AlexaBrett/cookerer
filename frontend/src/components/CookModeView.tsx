@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Save, X } from 'lucide-react';
-import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
+import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
 import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
 import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
 import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
@@ -18,7 +18,7 @@ import { ChatPanel } from './ChatPanel';
 import { CookModeHeader } from './cook/CookModeHeader';
 import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
-import { CustomTimersBar } from './cook/CustomTimersBar';
+import { CustomTimersBar, type HiddenStepTimerMeta } from './cook/CustomTimersBar';
 import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
 import { Button } from './ui';
 
@@ -113,10 +113,14 @@ function wrapLeaveCookAction<A extends unknown[]>(
   return (...args: A) => confirmLeave(() => fn(...args));
 }
 
-function getLeaveCookConfirmMsg(hasRunningTimer: boolean, prepUnsaved: boolean, actionText = 'open the Update screen'): string | null {
-  if (hasRunningTimer && prepUnsaved) return `You have an active cooking timer and unsaved prep changes. Leave Cook Mode to ${actionText}?`;
-  if (hasRunningTimer) return `You have an active cooking timer running. Leave Cook Mode to ${actionText}?`;
-  if (prepUnsaved) return `You have unsaved prep changes in Cook Mode. Leave Cook Mode to ${actionText}?`;
+function getLeaveCookConfirmMsg(
+  hasRunningTimer: boolean,
+  prepUnsaved: boolean,
+  question = 'Leave Cook Mode to open the Update screen?'
+): string | null {
+  if (hasRunningTimer && prepUnsaved) return `You have an active cooking timer and unsaved prep changes. ${question}`;
+  if (hasRunningTimer) return `You have an active cooking timer running. ${question}`;
+  if (prepUnsaved) return `You have unsaved prep changes in Cook Mode. ${question}`;
   return null;
 }
 
@@ -124,8 +128,8 @@ function collectHiddenActiveStepTimers(
   localSteps: StepItem[],
   localCookbookSteps: StepItem[],
   visibleStepIds: ReadonlySet<string>,
-  timers: Record<string, { remainingSec: number; endsAt: number | null; finished: boolean; ringing: boolean }>
-): Array<{ id: string; label: string; minutes: number }> {
+  timers: Record<string, TimerState>
+): HiddenStepTimerMeta[] {
   const seen = new Set<string>();
   const hidden: Array<{ id: string; label: string; minutes: number }> = [];
   const inspect = (list: StepItem[], prefix: string) => {
@@ -340,7 +344,7 @@ export function CookModeView({
   onCloseRef.current = onClose;
 
   const requestClose = () => {
-    const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'exit Cook Mode');
+    const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'Exit Cook Mode?');
     if (msg && !window.confirm(msg)) return;
     onCloseRef.current();
   };
@@ -467,8 +471,8 @@ export function CookModeView({
     }
   };
 
-  const confirmAndLeaveForUpdate = (cb: (() => void)) => {
-    const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsaved);
+  const confirmAndLeaveForUpdate = (cb: () => void) => {
+    const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current);
     if (msg && !window.confirm(msg)) return;
     cb();
   };

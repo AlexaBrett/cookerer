@@ -20,7 +20,7 @@ from .conversions import (
     valid_scale_factor,
 )
 from .densities import UNIT_ALIASES, UNIT_DISPLAY_LABELS
-from .scaling import extract_primary_servings, format_scaled_ingredients
+from .scaling import _format_live_factor, extract_primary_servings, format_scaled_ingredients
 
 _NON_TEMP_ALIASES = sorted(
     (k for k, v in UNIT_ALIASES.items() if v not in ("c", "f")),
@@ -284,10 +284,11 @@ def _collect_scaling_lines(
     header = f"Scaled ingredients for **{label}**:"
     if (
         active_scale_factor is not None
+        and valid_scale_factor(active_scale_factor)
         and abs(active_scale_factor - 1.0) >= 1e-4
         and abs(active_scale_factor - factor) >= 1e-4
+        and (active_lbl := _format_live_factor(active_scale_factor)) != "1×"
     ):
-        active_lbl = f"{format_kitchen_number(active_scale_factor, allow_fractions=False)}×"
         header = (
             f"Scaled ingredients from the **1× base recipe** for **{label}** "
             f"(note: user's live view is currently at **{active_lbl}**; clarify if they meant scaling relative to their live view):"

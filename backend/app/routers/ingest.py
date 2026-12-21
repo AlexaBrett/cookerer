@@ -191,6 +191,7 @@ async def _extract_url_source(
 async def _fetch_thumbnail_best_effort(
     candidate_image_url: str | None, source_url: str | None, source_type: str
 ) -> str | None:
+    await asyncio.to_thread(image_store.prune_orphaned_images_from_db)
     if candidate_image_url:
         return await image_store.download_and_store_image(candidate_image_url, referer=source_url)
     if source_url and source_type == "paste":

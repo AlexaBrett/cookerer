@@ -8,22 +8,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-import app.db as db_module
 from app.config import settings
 from app.db import init_db
-from app.models import Recipe
 from app.routers import chat, images, ingest, notes, recipes, settings as settings_router, versions
 from app.services import image_store
 
 
-def _load_referenced_images() -> set[str]:
-    with db_module.db_session() as db:
-        rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
-        return {row[0] for row in rows if row[0]}
-
-
 def _prune_stale_images(*, force: bool = True) -> None:
-    image_store.maybe_prune_orphaned_images(_load_referenced_images, force=force)
+    image_store.prune_orphaned_images_from_db(force=force)
 
 
 @asynccontextmanager

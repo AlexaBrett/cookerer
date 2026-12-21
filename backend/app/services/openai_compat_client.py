@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import asyncio
 import json
-import socket
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlparse
@@ -11,7 +9,14 @@ import httpx
 from pydantic import BaseModel
 
 from app.services.ollama_client import _check_not_blocked_ip, _is_blocked_ollama_ip
-from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs, resolve_pinned_endpoint
+from app.services.safe_http import (
+    err_detail,
+    extract_json_block,
+    make_client_kwargs,
+    request_pinned,
+    resolve_pinned_endpoint,
+    stream_pinned,
+)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -80,10 +85,12 @@ def validate_openai_base_url(raw_url: str) -> str:
     return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
 
-async def _ensure_host_safe(safe_url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+async def _ensure_host_safe(
+    safe_url: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     try:
         return await resolve_pinned_endpoint(
-            safe_url, is_blocked_ip=_is_blocked_ollama_ip, service_label="Endpoint"
+            safe_url, is_blocked_ip=_is_blocked_ollama_ip, service_label="Endpoint", transport=transport
         )
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
@@ -119,29 +126,29 @@ def _extract_error_message(raw_text: str) -> str:
 
 async def _prepare(
     base_url: str, api_key: str, timeout: httpx.Timeout, transport: httpx.AsyncBaseTransport | None
-) -> tuple[str, str, str, dict[str, str], dict[str, Any], dict[str, Any]]:
+) -> tuple[str, list[str], str, dict[str, str], dict[str, Any], dict[str, Any]]:
     try:
         safe_url = validate_openai_base_url(base_url)
         clean_key = validate_api_key_format(api_key)
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
-    if transport is None:
-        pinned_url, host_headers, extensions = await _ensure_host_safe(safe_url)
-    else:
-        pinned_url, host_headers, extensions = safe_url, {}, {}
-    return safe_url, pinned_url, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport, follow_redirects=False)
+    pinned_bases, host_headers, extensions = await _ensure_host_safe(safe_url, transport=transport)
+    return safe_url, pinned_bases, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport, follow_redirects=False)
 
 
 async def list_models(
     base_url: str, api_key: str = "", *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[dict[str, Any]]:
-    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
+    safe_url, pinned_bases, clean_key, host_headers, extensions, client_kwargs = await _prepare(
         base_url, api_key, httpx.Timeout(12.0), transport
     )
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.get(
-                f"{pinned_url}/models",
+            resp = await request_pinned(
+                client,
+                "GET",
+                pinned_bases,
+                "/models",
                 headers={**host_headers, **_headers(safe_url, clean_key, json_body=False)},
                 extensions=extensions,
             )
@@ -232,7 +239,7 @@ async def chat_structured(
     model_id = (model or "").strip()
     if not model_id:
         raise OpenAICompatError("Model name is not configured.")
-    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
+    safe_url, pinned_bases, clean_key, host_headers, extensions, client_kwargs = await _prepare(
         base_url, api_key, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     schema = response_model.model_json_schema()
@@ -248,13 +255,15 @@ async def chat_structured(
 
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.post(f"{pinned_url}/chat/completions", headers=hdrs, extensions=extensions, json=payload)
+            resp = await request_pinned(
+                client, "POST", pinned_bases, "/chat/completions", headers=hdrs, extensions=extensions, json=payload
+            )
             if resp.status_code in (400, 422):
                 err_lower = resp.text.lower()
                 if any(k in err_lower for k in ("response_format", "json_object", "json mode", "structured output")):
                     payload.pop("response_format", None)
-                    resp = await client.post(
-                        f"{pinned_url}/chat/completions", headers=hdrs, extensions=extensions, json=payload
+                    resp = await request_pinned(
+                        client, "POST", pinned_bases, "/chat/completions", headers=hdrs, extensions=extensions, json=payload
                     )
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {_extract_error_message(resp.text)}")
@@ -331,7 +340,7 @@ async def chat_stream(
     model_id = (model or "").strip()
     if not model_id:
         raise OpenAICompatError("Model name is not configured.")
-    safe_url, pinned_url, clean_key, host_headers, extensions, client_kwargs = await _prepare(
+    safe_url, pinned_bases, clean_key, host_headers, extensions, client_kwargs = await _prepare(
         base_url, api_key, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     payload = {"model": model_id, "messages": messages, "stream": True, "temperature": temperature}
@@ -339,9 +348,11 @@ async def chat_stream(
 
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
-            async with client.stream(
+            async with stream_pinned(
+                client,
                 "POST",
-                f"{pinned_url}/chat/completions",
+                pinned_bases,
+                "/chat/completions",
                 headers={**host_headers, **_headers(safe_url, clean_key)},
                 extensions=extensions,
                 json=payload,

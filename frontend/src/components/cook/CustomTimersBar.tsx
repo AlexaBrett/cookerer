@@ -23,10 +23,11 @@ export function CustomTimersBar({
   const items = [
     ...customTimers.map((t) => ({ id: t.id, label: t.label, minutes: t.totalSec / 60, removable: true })),
     ...hiddenStepTimers.map((t) => ({ id: t.id, label: t.label, minutes: t.minutes, removable: false })),
-  ];
+  ].filter((t) => Boolean(timers[t.id]));
   if (items.length === 0) return null;
 
-  const heading = hiddenStepTimers.length > 0 ? 'Active Timers' : 'Chat Timers';
+  const hasHiddenStep = items.some((t) => !t.removable);
+  const heading = hasHiddenStep ? 'Active Timers' : 'Chat Timers';
 
   return (
     <div className="mx-auto mb-4 flex max-w-3xl flex-wrap items-center gap-2 rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 shadow-2xs">

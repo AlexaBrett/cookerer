@@ -63,10 +63,10 @@ export function toDefaultFormValues(initialData: RecipeData, initialLabel = '', 
       : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }],
     prepTasks: initialData.prep_tasks.map((p) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '' })),
     steps: initialData.steps.length > 0
-      ? initialData.steps.map((s) => ({ ...s }))
+      ? initialData.steps.map((s) => ({ ...s, timer_minutes: parseOptionalStepTimer(s.timer_minutes) }))
       : [{ id: '', text: '', timer_minutes: null }],
     cookbookSteps: initialData.cookbook_steps?.length
-      ? initialData.cookbook_steps.map((s) => ({ ...s }))
+      ? initialData.cookbook_steps.map((s) => ({ ...s, timer_minutes: parseOptionalStepTimer(s.timer_minutes) }))
       : [{ id: '', text: '', timer_minutes: null }],
   };
 }
@@ -76,14 +76,14 @@ export function parseOptionalMinutes(raw: string): number | null {
   if (!trimmed) return null;
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < 0) return null;
-  return Math.round(num);
+  return Math.round(num) || 0;
 }
 
 export function parseOptionalStepTimer(raw: unknown): number | null {
   if (raw === '' || raw == null) return null;
   const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
   if (!Number.isFinite(num) || num <= 0) return null;
-  return Math.max(1, Math.round(num));
+  return Math.min(1440, Math.max(1, Math.round(num)));
 }
 
 function isMetadataChanged(

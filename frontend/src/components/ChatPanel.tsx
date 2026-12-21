@@ -54,7 +54,7 @@ const MD_COMPONENTS: Components = {
   table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
   a: ({ href, children }) => {
     const safe = getSafeExternalUrl(href);
-    return safe ? <a href={safe} target="_blank" rel="noopener noreferrer" className="break-all underline">{children}</a> : <span className="break-words">{children}</span>;
+    return safe ? <a href={safe} target="_blank" rel="noopener noreferrer" className="wrap-anywhere underline">{children}</a> : <span className="wrap-anywhere">{children}</span>;
   },
 };
 

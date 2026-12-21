@@ -72,27 +72,23 @@ def _step_match_key(text: str) -> str:
     return " ".join(sanitize_step_bowl_refs(text, set()).lower().split())
 
 
-def _pick_step_id(
-    cand: StepItem,
-    reserved: str | None,
-    idx: int,
-    existing: list[StepItem],
+def _assign_text_matched_ids(
+    updated: list[StepItem],
+    assigned: list[str | None],
     by_text: dict[str, list[str]],
     used_ids: set[str],
-    same_len: bool,
-) -> str:
-    if reserved:
-        return reserved
-    candidates = by_text.get(_step_match_key(cand.text), [])
-    if matched := next((c for c in candidates if c not in used_ids), ""):
-        return matched
-    if same_len and existing[idx].id and existing[idx].id not in used_ids:
-        return existing[idx].id
-    return ""
+) -> None:
+    for idx, cand in enumerate(updated):
+        if assigned[idx] is not None:
+            continue
+        candidates = by_text.get(_step_match_key(cand.text), [])
+        if matched := next((c for c in candidates if c not in used_ids), ""):
+            assigned[idx] = matched
+            used_ids.add(matched)
 
 
 def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
-    """Preserve existing step IDs via explicit ID, text match, or positional fallback (same length)."""
+    """Preserve existing step IDs in 3 passes: explicit IDs, text matches, then same-length positional fallback."""
     if not existing:
         return updated
     existing_ids = {s.id for s in existing if s.id}
@@ -111,11 +107,14 @@ def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> lis
         else:
             assigned.append(None)
 
+    _assign_text_matched_ids(updated, assigned, by_text, used_ids)
+
     same_len = len(existing) == len(updated)
     out: list[StepItem] = []
     for idx, (cand, reserved) in enumerate(zip(updated, assigned)):
-        keep_id = _pick_step_id(cand, reserved, idx, existing, by_text, used_ids, same_len)
-        if keep_id:
+        keep_id = reserved or ""
+        if not keep_id and same_len and existing[idx].id and existing[idx].id not in used_ids:
+            keep_id = existing[idx].id
             used_ids.add(keep_id)
         out.append(cand.model_copy(update={"id": keep_id}))
     return out
@@ -157,6 +156,21 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
     return out
 
 
+def _collect_audit_updates(
+    normalized: RecipeData, audit: _ParityAuditEnvelope, authoritative: AuthoritativeMode
+) -> dict[str, object]:
+    updates: dict[str, object] = {}
+    if authoritative in ("both", "cookbook"):
+        allow_empty_prep = bool(audit.corrected_prep_tasks) or bool(audit.corrected_steps) or authoritative == "cookbook"
+        if audit.corrected_prep_tasks is not None and allow_empty_prep:
+            updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
+        if audit.corrected_steps:
+            updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)
+    if authoritative in ("both", "mise_en_place") and audit.corrected_cookbook_steps:
+        updates["cookbook_steps"] = _preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
+    return updates
+
+
 async def verify_and_reconcile_modes(
     llm_cfg: llm_client.LLMConfig,
     data: RecipeData,
@@ -189,16 +203,7 @@ async def verify_and_reconcile_modes(
     if audit.matches:
         return normalized, True, []
 
-    updates: dict[str, object] = {}
-    if authoritative in ("both", "cookbook"):
-        if audit.corrected_prep_tasks is not None:
-            updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
-        if audit.corrected_steps:
-            updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)
-    if authoritative in ("both", "mise_en_place") and audit.corrected_cookbook_steps:
-        updates["cookbook_steps"] = _preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
-
-    if not updates:
+    if not (updates := _collect_audit_updates(normalized, audit, authoritative)):
         return normalized, False, audit.discrepancies
     return ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates))), True, audit.discrepancies
 

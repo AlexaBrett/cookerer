@@ -237,11 +237,8 @@ def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
         raise AnthropicError(f"Anthropic API error: {msg}")
     if evt_type == "message_delta":
         delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
-        stop_reason = delta.get("stop_reason")
-        if stop_reason == "refusal":
+        if delta.get("stop_reason") == "refusal":
             raise AnthropicError("Anthropic refused to complete the response.")
-        if stop_reason == "max_tokens":
-            raise AnthropicError("Anthropic response was truncated by max_tokens.")
     if evt_type == "content_block_delta":
         delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
         if delta.get("type") == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
+import time
 from pathlib import Path
 
 import httpx
@@ -12,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 import app.db as db_module
 from app.config import LLMConfig
 from app.main import create_app
-from app.models import ChatMessage, RecipeVersion
+from app.models import ChatMessage, Recipe, RecipeVersion
 from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem
 from app.services import (
     anthropic_client,
@@ -75,42 +77,59 @@ def test_settings_rejects_blank_ollama_and_openai_base_url(client):
     assert tc.put("/api/settings", json={"openai_base_url": ""}).status_code == 422
 
 
-def test_recipe_schema_coerces_llm_timers_and_times():
+def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
     data = RecipeData(
-        title="Roast Chicken",
-        prep_time_minutes="15 min",  # type: ignore[arg-type]
+        title="Sourdough Loaf",
+        prep_time_minutes="48 hours",  # type: ignore[arg-type]
         cook_time_minutes=45.6,  # type: ignore[arg-type]
         steps=[
             StepItem(text="Preheat oven", timer_minutes=0),
-            StepItem(text="Roast chicken", timer_minutes="1h 15m"),  # type: ignore[arg-type]
+            StepItem(text="Bloom yeast", timer_minutes="30 seconds"),  # type: ignore[arg-type]
+            StepItem(text="Bake loaf", timer_minutes="1h 15m"),  # type: ignore[arg-type]
         ],
     )
-    assert data.prep_time_minutes == 15
+    assert data.prep_time_minutes == 2880  # >24h NOT truncated
     assert data.cook_time_minutes == 46
     assert data.steps[0].timer_minutes is None
-    assert data.steps[1].timer_minutes == 75
+    assert data.steps[1].timer_minutes is None  # 30s does NOT become 30m
+    assert data.steps[2].timer_minutes == 75
 
 
 @pytest.mark.asyncio
-async def test_anthropic_stream_raises_on_refusal_and_max_tokens():
-    for reason in ("refusal", "max_tokens"):
-        sse = (
-            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Partial"}}\n\n'
-            f'data: {{"type":"message_delta","delta":{{"stop_reason":"{reason}"}}}}\n\n'
-            'data: {"type":"message_stop"}\n\n'
+async def test_anthropic_stream_raises_on_refusal_and_completes_on_max_tokens():
+    refusal_sse = (
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Partial"}}\n\n'
+        'data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}\n\n'
+        'data: {"type":"message_stop"}\n\n'
+    )
+    refusal_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=refusal_sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+    )
+    with pytest.raises(anthropic_client.AnthropicError, match="refused"):
+        async for _ in anthropic_client.chat_stream(
+            "sk-ant-valid", "claude-sonnet-4-5", [{"role": "user", "content": "Hi"}], transport=refusal_transport
+        ):
+            pass
+
+    max_tok_sse = (
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Long reply"}}\n\n'
+        'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}\n\n'
+        'data: {"type":"message_stop"}\n\n'
+    )
+    max_tok_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=max_tok_sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+    )
+    chunks = [
+        tok
+        async for tok in anthropic_client.chat_stream(
+            "sk-ant-valid", "claude-sonnet-4-5", [{"role": "user", "content": "Hi"}], transport=max_tok_transport
         )
-        transport = httpx.MockTransport(
-            lambda _req, body=sse: httpx.Response(200, content=body.encode("utf-8"), headers={"content-type": "text/event-stream"})
-        )
-        with pytest.raises(anthropic_client.AnthropicError, match="refused|max_tokens"):
-            async for _ in anthropic_client.chat_stream(
-                "sk-ant-valid", "claude-sonnet-4-5", [{"role": "user", "content": "Hi"}], transport=transport
-            ):
-                pass
+    ]
+    assert "".join(chunks) == "Long reply"
 
 
 @pytest.mark.asyncio
-async def test_safe_http_wall_timeout_and_gaierror_rejection(monkeypatch: pytest.MonkeyPatch):
+async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypatch: pytest.MonkeyPatch):
     async def slow_resolver(url: str):
         await asyncio.sleep(0.1)
         return url, [url], "example.com", "example.com"
@@ -124,18 +143,73 @@ async def test_safe_http_wall_timeout_and_gaierror_rejection(monkeypatch: pytest
             resolver=slow_resolver,
         )
 
-    def fail_dns(*_args, **_kwargs):
-        raise socket.gaierror("NXDOMAIN")
+    # Disallowed port must be rejected BEFORE calling DNS resolver
+    dns_called = False
 
-    monkeypatch.setattr(socket, "getaddrinfo", fail_dns)
+    async def fail_if_dns_called(url: str):
+        nonlocal dns_called
+        dns_called = True
+        return url, [url], "attacker.example", "attacker.example"
+
+    with pytest.raises(ValueError, match="standard HTTP/HTTPS ports"):
+        await safe_http.fetch_public_bytes(
+            "http://attacker.example:22/",
+            headers={},
+            max_bytes=1024,
+            allowed_ports=(80, 443),
+            resolver=fail_if_dns_called,
+        )
+    assert dns_called is False
+
+    # gaierror must reject instead of silently bypassing
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(socket.gaierror("NXDOMAIN")))
     with pytest.raises(ollama_client.OllamaError, match="Could not resolve"):
         await ollama_client._ensure_ollama_host_safe("http://nonexistent.invalid:11434")
 
+    # Multi-IP pinning: returns IPv4 + IPv6, strips default :443 from Host, sets SNI for hostname (omits for IP literal)
+    fake_infos = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
+    bases, hdrs, ext = await safe_http.resolve_pinned_endpoint(
+        "https://api.example.com:443/v1", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Endpoint"
+    )
+    assert bases == ["https://127.0.0.1:443/v1", "https://[::1]:443/v1"]
+    assert hdrs == {"Host": "api.example.com"}
+    assert ext == {"sni_hostname": "api.example.com"}
+
+    # IP literal omits sni_hostname
+    _, _, ip_ext = await safe_http.resolve_pinned_endpoint(
+        "http://127.0.0.1:11434", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Ollama"
+    )
+    assert ip_ext == {}
+
+    # Failover tries second pinned IP on ConnectError
+    seen_urls: list[str] = []
+
+    def failover_handler(req: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(req.url))
+        if "127.0.0.1" in str(req.url):
+            raise httpx.ConnectError("IPv4 refused")
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(failover_handler)) as hc:
+        resp = await safe_http.request_pinned(hc, "GET", ["http://127.0.0.1:11434", "http://[::1]:11434"], "/api/tags")
+        assert resp.status_code == 200
+    assert seen_urls == ["http://127.0.0.1:11434/api/tags", "http://[::1]:11434/api/tags"]
     assert safe_http.make_client_kwargs(httpx.Timeout(5.0))["trust_env"] is False
 
 
 @pytest.mark.asyncio
-async def test_mode_parity_preserves_step_ids_across_length_change_and_allows_empty_prep(monkeypatch: pytest.MonkeyPatch):
+async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pytest.MonkeyPatch):
+    # 3-pass ID preservation: step 0 moved to step 1 while same length must NOT steal step_1 for new step 0
+    existing = [StepItem(id="step_1", text="Boil water."), StepItem(id="step_2", text="Add pasta.")]
+    updated = [StepItem(id="", text="Salt the pot."), StepItem(id="", text="Boil water.")]
+    preserved = mode_parity._preserve_step_ids(existing, updated)
+    assert preserved[1].id == "step_1"
+    assert preserved[0].id != "step_1"
+
     cfg = LLMConfig(provider="ollama", ollama_base_url="http://localhost:11434", ollama_model="llama3")
     candidate = RecipeData(
         title="Pasta",
@@ -148,7 +222,22 @@ async def test_mode_parity_preserves_step_ids_across_length_change_and_allows_em
         cookbook_steps=[StepItem(id="cstep_1", text="Boil pasta 8 minutes and serve.")],
     )
 
-    async def fake_audit(config, messages, response_model, temperature=0.1):
+    # Under authoritative="both", default empty corrected_prep_tasks=[] with only cookbook_steps changed must NOT wipe prep_tasks
+    async def fake_audit_cookbook_only(config, messages, response_model, temperature=0.1):
+        return response_model(
+            matches=False,
+            discrepancies=["Clarified cookbook prose."],
+            corrected_prep_tasks=[],
+            corrected_cookbook_steps=[StepItem(id="cstep_1", text="Boil salted water, cook pasta 8 min, serve.")],
+        )
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_cookbook_only)
+    reconciled_safe, verified_safe, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="both")
+    assert verified_safe is True
+    assert len(reconciled_safe.prep_tasks) == 1
+
+    # Under authoritative="cookbook", intentionally clearing prep_tasks=[] + changing step count preserves matching step IDs
+    async def fake_audit_clear_prep(config, messages, response_model, temperature=0.1):
         return response_model(
             matches=False,
             discrepancies=["No separate prep needed; add drain step."],
@@ -160,7 +249,7 @@ async def test_mode_parity_preserves_step_ids_across_length_change_and_allows_em
             ],
         )
 
-    monkeypatch.setattr(llm_client, "chat_structured", fake_audit)
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_clear_prep)
     reconciled, verified, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="cookbook")
     assert verified is True
     assert reconciled.prep_tasks == []
@@ -169,7 +258,7 @@ async def test_mode_parity_preserves_step_ids_across_length_change_and_allows_em
     assert reconciled.steps[1].id.startswith("step_")
 
 
-def test_chat_error_does_not_persist_orphaned_user_turn(client, monkeypatch: pytest.MonkeyPatch):
+def test_chat_atomic_persistence_error_rollback_and_happy_path(client, monkeypatch: pytest.MonkeyPatch):
     tc, SessionLocal = client
     rid, vid, _, _ = _create_recipe(tc)
 
@@ -181,17 +270,37 @@ def test_chat_error_does_not_persist_orphaned_user_turn(client, monkeypatch: pyt
     resp = tc.post(f"/api/recipes/{rid}/chat", json={"message": "Any tips?", "version_id": vid})
     assert resp.status_code == 200
     assert "Provider offline" in resp.text
-
     with SessionLocal() as db:
         assert db.query(ChatMessage).filter(ChatMessage.recipe_id == rid).count() == 0
 
+    async def ok_stream(**_kwargs):
+        yield "Add a pinch of sugar."
 
-def test_notes_target_validation_and_empty_version_id_and_corrupt_list_resilience(client):
+    monkeypatch.setattr(llm_client, "chat_stream", ok_stream)
+    ok_resp = tc.post(f"/api/recipes/{rid}/chat", json={"message": "Balance acidity?", "version_id": ""})
+    assert ok_resp.status_code == 200
+    assert "Add a pinch of sugar." in ok_resp.text
+    with SessionLocal() as db:
+        msgs = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.recipe_id == rid)
+            .order_by(ChatMessage.created_at.asc())
+            .all()
+        )
+        assert [m.role for m in msgs] == ["user", "assistant"]
+        assert msgs[1].created_at > msgs[0].created_at
+
+
+def test_notes_version_delete_and_corrupt_list_resilience(client):
     tc, SessionLocal = client
     rid, vid, ing_id, _ = _create_recipe(tc)
 
-    # Empty version_id query param should be treated as omitted, not 404
+    # Empty version_id query param is treated as omitted on both notes and recipe detail
     assert tc.get(f"/api/recipes/{rid}/notes?version_id=").status_code == 200
+    assert tc.get(f"/api/recipes/{rid}?version_id=").status_code == 200
+
+    # Deleting the only version is rejected cleanly with 400
+    assert tc.delete(f"/api/recipes/{rid}/versions/{vid}").status_code == 400
 
     # Nonexistent target_id returns 422; valid target_id succeeds
     bad = tc.post(
@@ -205,18 +314,20 @@ def test_notes_target_validation_and_empty_version_id_and_corrupt_list_resilienc
     )
     assert ok.status_code == 201
 
-    # Corrupt data_json on one version must not 500 GET /api/recipes
+    # Corrupt data_json AND whitespace-only title must not 500 GET /api/recipes
     with SessionLocal() as db:
+        rec = db.get(Recipe, rid)
         ver = db.get(RecipeVersion, vid)
-        assert ver is not None
+        assert rec is not None and ver is not None
+        rec.title = "   "
         ver.data_json = {"broken": True}
         db.commit()
     listing = tc.get("/api/recipes")
     assert listing.status_code == 200
-    assert listing.json()[0]["title"] == "Tomato Soup"
+    assert len(listing.json()) == 1
 
 
-def test_kitchen_math_scales_notes_and_clarifies_active_live_scale():
+def test_kitchen_math_scales_notes_and_guards_live_scale():
     recipe = RecipeData(
         title="Stew",
         servings="4 servings",
@@ -227,9 +338,17 @@ def test_kitchen_math_scales_notes_and_clarifies_active_live_scale():
     assert "1× base recipe" in block
     assert "1.5×" in block
 
+    # Near-1x or invalid live scale must not print misleading "currently at 1×"
+    near_one = kitchen_math.compute_verified_kitchen_math("double this recipe", recipe, active_scale_factor=1.0002)
+    assert "currently at **1×**" not in near_one
+    nan_scale = kitchen_math.compute_verified_kitchen_math("double this recipe", recipe, active_scale_factor=float("nan"))
+    assert "currently at" not in nan_scale
+
 
 @pytest.mark.asyncio
-async def test_direct_image_url_fetches_once_without_html_scrape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_throttle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     db_file = tmp_path / "img.db"
     engine = db_module.make_engine(str(db_file))
     monkeypatch.setattr(db_module, "engine", engine)
@@ -238,18 +357,61 @@ async def test_direct_image_url_fetches_once_without_html_scrape(tmp_path: Path,
         return url, [url], "cdn.example.com", "cdn.example.com"
 
     monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_resolve)
-    requests_seen: list[str] = []
     png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
-    def handler(req: httpx.Request) -> httpx.Response:
-        requests_seen.append(str(req.url))
-        return httpx.Response(200, content=png_bytes, headers={"content-type": "image/png"})
-
     try:
+        # 1. Direct PNG URL fetches once without HTML scrape
+        seen_direct: list[str] = []
+
+        def direct_handler(req: httpx.Request) -> httpx.Response:
+            seen_direct.append(str(req.url))
+            return httpx.Response(200, content=png_bytes, headers={"content-type": "image/png"})
+
         fname = await image_store.fetch_and_store_thumbnail_from_url(
-            "https://cdn.example.com/photo.png", transport=httpx.MockTransport(handler)
+            "https://cdn.example.com/photo.png", transport=httpx.MockTransport(direct_handler)
         )
         assert fname.endswith(".png")
-        assert len(requests_seen) == 1
+        assert len(seen_direct) == 1
+
+        # 2. HTML page ending in .jpg (e.g. Wikimedia) falls back cleanly to og:image
+        def wiki_handler(req: httpx.Request) -> httpx.Response:
+            if str(req.url).endswith("/real.png"):
+                return httpx.Response(200, content=png_bytes, headers={"content-type": "image/png"})
+            return httpx.Response(
+                200,
+                text='<html><head><meta property="og:image" content="https://cdn.example.com/real.png"></head></html>',
+                headers={"content-type": "text/html"},
+            )
+
+        wiki_fname = await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/wiki/File:Pasta.jpg", transport=httpx.MockTransport(wiki_handler)
+        )
+        assert wiki_fname.endswith(".png")
+
+        # 3. Normal imageless HTML page is fetched ONLY ONCE (no redundant fallback download)
+        seen_html: list[str] = []
+
+        def imageless_handler(req: httpx.Request) -> httpx.Response:
+            seen_html.append(str(req.url))
+            return httpx.Response(200, text="<html><body>No image here</body></html>", headers={"content-type": "text/html"})
+
+        with pytest.raises(ValueError, match="No recipe image"):
+            await image_store.fetch_and_store_thumbnail_from_url(
+                "https://cdn.example.com/plain-post", transport=httpx.MockTransport(imageless_handler)
+            )
+        assert len(seen_html) == 1
+
+        # 4. Throttled orphan pruning skips within interval and runs on force=True
+        monkeypatch.setattr(image_store, "_LAST_PRUNE_MONOTONIC", 0.0)
+        orphan = image_store.get_images_dir() / ("a" * 32 + ".png")
+        orphan.write_bytes(png_bytes)
+        old_ts = time.time() - 7200
+        os.utime(orphan, (old_ts, old_ts))
+
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=False, min_interval_seconds=3600) == 1
+        orphan.write_bytes(png_bytes)
+        os.utime(orphan, (old_ts, old_ts))
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=False, min_interval_seconds=3600) == 0
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=True, min_interval_seconds=3600) == 1
     finally:
         engine.dispose()

@@ -4,7 +4,8 @@ import asyncio
 import ipaddress
 import re
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -43,7 +44,7 @@ def _is_ip_literal(host: str) -> bool:
         return False
 
 
-def _choose_allowed_ip(infos: list[Any], is_blocked_ip: Callable[[str], bool], service_label: str) -> str:
+def _collect_allowed_ips(infos: list[Any], is_blocked_ip: Callable[[str], bool], service_label: str) -> list[str]:
     ipv4s: list[str] = []
     ipv6s: list[str] = []
     seen: set[str] = set()
@@ -54,7 +55,7 @@ def _choose_allowed_ip(infos: list[Any], is_blocked_ip: Callable[[str], bool], s
         if ip_str not in seen:
             seen.add(ip_str)
             (ipv6s if ":" in ip_str else ipv4s).append(ip_str)
-    return (ipv4s + ipv6s)[0]
+    return ipv4s + ipv6s
 
 
 async def resolve_pinned_endpoint(
@@ -63,14 +64,15 @@ async def resolve_pinned_endpoint(
     is_blocked_ip: Callable[[str], bool],
     service_label: str,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> tuple[str, dict[str, str], dict[str, Any]]:
-    """Resolve and pin an endpoint URL to a validated IP (prevents DNS rebinding TOCTOU)."""
+) -> tuple[list[str], dict[str, str], dict[str, Any]]:
+    """Resolve and pin an endpoint URL to all validated IPs (prevents DNS rebinding TOCTOU)."""
     if transport is not None:
-        return safe_url, {}, {}
+        return [safe_url], {}, {}
     parsed = urlparse(safe_url)
     hostname = parsed.hostname or ""
     explicit_port = parsed.port
-    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
+    default_port = 443 if parsed.scheme == "https" else 80
+    port = explicit_port if explicit_port is not None else default_port
     try:
         ascii_host = hostname.encode("idna").decode("ascii")
         infos = await asyncio.to_thread(socket.getaddrinfo, ascii_host, port, type=socket.SOCK_STREAM)
@@ -81,13 +83,66 @@ async def resolve_pinned_endpoint(
     if not infos:
         raise ValueError(f"Could not resolve {service_label} hostname '{hostname}'.")
 
-    chosen_ip = _choose_allowed_ip(infos, is_blocked_ip, service_label)
+    ips = _collect_allowed_ips(infos, is_blocked_ip, service_label)
     port_suffix = f":{explicit_port}" if explicit_port is not None else ""
-    pinned_netloc = f"{f'[{chosen_ip}]' if ':' in chosen_ip else chosen_ip}{port_suffix}"
-    pinned_base = urlunparse((parsed.scheme, pinned_netloc, parsed.path, "", "", "")).rstrip("/")
-    host_header = f"{f'[{ascii_host}]' if ':' in ascii_host else ascii_host}{port_suffix}"
+    pinned_bases = [
+        urlunparse((parsed.scheme, f"{f'[{ip}]' if ':' in ip else ip}{port_suffix}", parsed.path, "", "", "")).rstrip("/")
+        for ip in ips
+    ]
+    host_port = f":{explicit_port}" if (explicit_port is not None and explicit_port != default_port) else ""
+    host_header = f"{f'[{ascii_host}]' if ':' in ascii_host else ascii_host}{host_port}"
     extensions = {} if _is_ip_literal(ascii_host) else {"sni_hostname": ascii_host}
-    return pinned_base, {"Host": host_header}, extensions
+    return pinned_bases, {"Host": host_header}, extensions
+
+
+async def request_pinned(
+    client: httpx.AsyncClient,
+    method: str,
+    pinned_bases: list[str],
+    path: str,
+    *,
+    headers: dict[str, str] | None = None,
+    extensions: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send an HTTP request across pinned IPs, failing over only on connect errors/timeouts."""
+    last_err: Exception | None = None
+    for base in pinned_bases:
+        try:
+            return await client.request(method, f"{base}{path}", headers=headers, extensions=extensions, **kwargs)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            last_err = exc
+    assert last_err is not None
+    raise last_err
+
+
+@asynccontextmanager
+async def stream_pinned(
+    client: httpx.AsyncClient,
+    method: str,
+    pinned_bases: list[str],
+    path: str,
+    *,
+    headers: dict[str, str] | None = None,
+    extensions: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> AsyncIterator[httpx.Response]:
+    """Open a streaming HTTP response across pinned IPs, failing over only on connect errors/timeouts."""
+    last_err: Exception | None = None
+    for base in pinned_bases:
+        cm = client.stream(method, f"{base}{path}", headers=headers, extensions=extensions, **kwargs)
+        try:
+            resp = await cm.__aenter__()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            last_err = exc
+            continue
+        try:
+            yield resp
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
+    assert last_err is not None
+    raise last_err
 
 
 def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
@@ -169,6 +224,22 @@ def _validate_hop_port(current_url: str, allowed_ports: tuple[int, ...] | None) 
         raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
 
 
+def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
+    """Reject non-public IP literals and disallowed ports before issuing any DNS lookup."""
+    parsed = urlparse(current_url)
+    host = parsed.hostname or ""
+    if host and _is_ip_literal(host) and not is_public_routable_ip(host.strip("[]")):
+        raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
+    _validate_hop_port(current_url, allowed_ports)
+
+
+def _looks_like_image_magic(raw: bytes) -> bool:
+    return (
+        raw.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a"))
+        or (len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+    )
+
+
 async def _read_capped_response(
     resp: httpx.Response,
     max_bytes: int,
@@ -176,17 +247,21 @@ async def _read_capped_response(
     oversize_exc_factory: Callable[[], Exception] | None,
 ) -> tuple[bytes, str]:
     resp.raise_for_status()
-    if allowed_content_types is not None:
-        ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
-        if ctype and ctype not in allowed_content_types:
-            raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
+    ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+    if allowed_content_types is not None and ctype and ctype not in allowed_content_types:
+        raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
     chunks: list[bytes] = []
     total_bytes = 0
+    checked_headerless = False
     async for chunk in resp.aiter_bytes(chunk_size=65536):
         total_bytes += len(chunk)
         if total_bytes > max_bytes:
             raise oversize_exc_factory() if oversize_exc_factory else ValueError(f"Response exceeds the {max_bytes} byte limit.")
         chunks.append(chunk)
+        if allowed_content_types is not None and not ctype and not checked_headerless and total_bytes >= 12:
+            checked_headerless = True
+            if _looks_like_image_magic(b"".join(chunks)[:12]):
+                raise ValueError("Unsupported content type 'application/octet-stream'. Expected an HTML recipe page.")
     return b"".join(chunks), (resp.encoding or "utf-8")
 
 
@@ -246,8 +321,8 @@ async def fetch_public_bytes(
         nonlocal current_url, active_referer_fn
         async with httpx.AsyncClient(**client_kwargs) as client:
             for _ in range(max_redirects + 1):
+                _check_pre_dns_hop(current_url, allowed_ports)
                 orig_url, pinned_urls, host_header, ascii_sni = await resolver(current_url)
-                _validate_hop_port(orig_url, allowed_ports)
                 req_headers = {**headers, "Host": host_header}
                 if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
                     req_headers["Referer"] = safe_ref
