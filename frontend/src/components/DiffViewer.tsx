@@ -44,7 +44,7 @@ function DeltaMeta({ label, before, after, empty = '∅', capitalize = false }: 
   label: string; before: string; after: string; empty?: string; capitalize?: boolean;
 }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+    <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs text-amber-900">
       <span>{label}:</span>
       <span className={`${capitalize ? 'capitalize ' : ''}text-rose-700 line-through`}>{before || empty}</span>
       <ArrowRight className="h-2.5 w-2.5 text-ink-muted" />
@@ -132,7 +132,7 @@ function PrepTaskDiffSection({ prepTasks }: { prepTasks: PrepTaskDiff }) {
               {mod.bowl_color_changed && <DeltaMeta label="Bowl color" before={mod.bowl_color_changed.before} after={mod.bowl_color_changed.after} empty="Auto" capitalize />}
               {mod.schedule_changed && <DeltaMeta label="Prep timing" before={mod.schedule_changed.before} after={mod.schedule_changed.after} empty="Unscheduled" />}
               {mod.ingredient_ids_changed && (
-                <div className="mt-1 text-[11px] text-amber-900">
+                <div className="mt-1 text-2xs text-amber-900">
                   Linked ingredients updated
                   {mod.ingredient_ids_changed.added.length > 0 ? ` (+${mod.ingredient_ids_changed.added.length})` : ''}
                   {mod.ingredient_ids_changed.removed.length > 0 ? ` (-${mod.ingredient_ids_changed.removed.length})` : ''}

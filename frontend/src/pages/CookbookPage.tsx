@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed } from 'lucide-react';
+import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed, X } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
-import { Alert, Button } from '../components/ui';
+import { Alert, Button, buttonClasses, Card } from '../components/ui';
 import { errMsg } from '../utils/recipeHelpers';
 
 export function CookbookPage() {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState('');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -19,33 +20,48 @@ export function CookbookPage() {
 
   const trimmedQuery = debouncedQuery.trim();
   const { data: recipes = [], isPending, isFetching, error } = useQuery({
-    queryKey: queryKeys.recipes(trimmedQuery),
-    queryFn: ({ signal }) => api.listRecipes(trimmedQuery, '', signal),
+    queryKey: queryKeys.recipes(trimmedQuery, selectedTag),
+    queryFn: ({ signal }) => api.listRecipes(trimmedQuery, selectedTag, signal),
     placeholderData: keepPreviousData,
   });
 
   const errorText = error ? errMsg(error, 'Failed to load recipes') : null;
-  const hasFilters = Boolean(trimmedQuery);
+  const hasFilters = Boolean(trimmedQuery || selectedTag);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Your Cookbook</h1>
-          <p className="mt-1 text-sm text-ink-muted">Save recipes from anywhere, iterate versions with diffs, and cook alongside your local LLM.</p>
+          <p className="mt-1 text-sm text-ink-muted">Save recipes from anywhere, track versions with diffs, and cook with confidence.</p>
         </div>
-        <Link to="/import" className="inline-flex items-center justify-center gap-2 rounded-xl bg-terracotta px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-terracotta-dark">
-          <Plus className="h-4 w-4" /> Add Recipe
+        <Link to="/import" className={buttonClasses({ variant: 'primary', size: 'cta' })}>
+          <Plus className="h-4 w-4" aria-hidden="true" /> Add Recipe
         </Link>
       </div>
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-        <input
-          type="search" aria-label="Search recipes" value={query} onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search by recipe title, ingredient, or tag..."
-          className="w-full rounded-2xl border border-border-warm bg-white py-3 pl-10 pr-4 text-sm shadow-2xs focus:border-terracotta focus:outline-none"
-        />
+      <div className="space-y-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
+          <input
+            type="search" aria-label="Search recipes" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by recipe title, ingredient, or tag..."
+            className="w-full rounded-2xl border border-border-warm bg-white py-3 pl-10 pr-4 text-sm shadow-2xs focus:border-terracotta focus:outline-none"
+          />
+        </div>
+        {selectedTag && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-ink-muted">Filtered by tag:</span>
+            <button
+              type="button"
+              onClick={() => setSelectedTag('')}
+              className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2.5 py-0.5 font-medium text-terracotta-dark hover:bg-terracotta-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
+              aria-label={`Remove tag filter ${selectedTag}`}
+            >
+              #{selectedTag} <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
 
       {errorText && <Alert tone="error">{errorText}</Alert>}
@@ -55,20 +71,20 @@ export function CookbookPage() {
           {[1, 2, 3].map((n) => <div key={n} className="h-44 animate-pulse rounded-2xl border border-border-warm bg-white/70 p-5" />)}
         </div>
       ) : recipes.length === 0 && !errorText ? (
-        <div className="rounded-3xl border border-dashed border-border-muted bg-white/60 px-6 py-16 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta"><UtensilsCrossed className="h-6 w-6" /></div>
+        <Card tone="dashed" padding="lg" className="rounded-3xl py-16 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta"><UtensilsCrossed className="h-6 w-6" aria-hidden="true" /></div>
           <h2 className="font-display text-xl font-semibold text-ink">{hasFilters ? 'No matching recipes' : 'Your recipe notebook is empty'}</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-ink-muted">
-            {hasFilters ? 'No recipes match your current search.' : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
+            {hasFilters ? 'No recipes match your current filter.' : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
           </p>
           {hasFilters ? (
-            <Button variant="secondary" onClick={() => setQuery('')} className="mt-5">Clear search</Button>
+            <Button variant="secondary" onClick={() => { setQuery(''); setSelectedTag(''); }} className="mt-5">Clear filters</Button>
           ) : (
-            <Link to="/import" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-terracotta px-5 py-2.5 text-sm font-semibold text-white hover:bg-terracotta-dark">
-              <Plus className="h-4 w-4" /> Import Your First Recipe
+            <Link to="/import" className={buttonClasses({ variant: 'primary', size: 'cta', className: 'mt-5' })}>
+              <Plus className="h-4 w-4" aria-hidden="true" /> Import Your First Recipe
             </Link>
           )}
-        </div>
+        </Card>
       ) : (
         <div className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${isFetching ? 'opacity-60' : 'opacity-100'}`}>
           {recipes.map((recipe) => {
@@ -91,18 +107,31 @@ export function CookbookPage() {
                     {recipe.description && <p className="line-clamp-2 text-sm text-ink-muted">{recipe.description}</p>}
                     {recipe.tags.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
-                        {recipe.tags.slice(0, 4).map((t) => <span key={t} className="rounded-full bg-cream px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">#{t}</span>)}
+                        {recipe.tags.slice(0, 4).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedTag((cur) => (cur === t ? '' : t)); }}
+                            className={`rounded-full px-2.5 py-0.5 text-2xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${
+                              selectedTag === t
+                                ? 'bg-terracotta text-white'
+                                : 'bg-cream text-ink-muted hover:bg-terracotta-soft hover:text-terracotta-dark'
+                            }`}
+                          >
+                            #{t}
+                          </button>
+                        ))}
                       </div>
                     )}
                   </div>
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-sand pt-3 text-xs text-ink-muted">
                     <div className="flex items-center gap-3">
-                      {totalTime > 0 && <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> {totalTime}m</span>}
-                      <span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" /> {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}</span>
-                      <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" /> {recipe.notes_count}</span>
+                      {totalTime > 0 && <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" aria-hidden="true" /> {totalTime}m</span>}
+                      <span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" aria-hidden="true" /> {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}</span>
+                      <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" /> {recipe.notes_count}</span>
                     </div>
                     {recipe.latest_rating != null && (
-                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" /> {recipe.latest_rating}/5</span>
+                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden="true" /> {recipe.latest_rating}/5</span>
                     )}
                   </div>
                 </div>

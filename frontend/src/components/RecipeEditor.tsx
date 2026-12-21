@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
-import { BookOpen, ListChecks, Loader2, Sparkles } from 'lucide-react';
+import { BookOpen, ListChecks, Sparkles } from 'lucide-react';
+import { useLatestRef } from '../hooks/useLatestRef';
 import type { RecipeData, RecipeEditMode } from '../types/recipe';
 import { stripStepBowlRefs } from '../utils/prepBowls';
 import { errMsg, isAbortError } from '../utils/recipeHelpers';
@@ -15,7 +16,7 @@ import {
   type RecipeEditorFormValues,
 } from './editor/recipeEditorHelpers';
 import { StepListEditor } from './editor/StepListEditor';
-import { Alert, Button, Field, INPUT_WHITE_BASE_CLS, INPUT_WHITE_CLS } from './ui';
+import { Alert, Button, Field, INPUT_WHITE_BASE_CLS, INPUT_WHITE_CLS, SegmentedTabs, type TabItem } from './ui';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
@@ -32,10 +33,10 @@ interface RecipeEditorProps {
   onCancel?: () => void;
 }
 
-const MODE_TABS = [
-  { id: 'cookbook', label: 'Cookbook Prose', icon: BookOpen, activeCls: 'bg-terracotta text-white shadow-xs' },
-  { id: 'mise_en_place', label: 'Prepare & Bowls', icon: ListChecks, activeCls: 'bg-sage text-white shadow-xs' },
-] as const;
+const MODE_TABS: TabItem<RecipeEditMode>[] = [
+  { id: 'cookbook', label: 'Cookbook Prose', icon: <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />, activeClassName: 'bg-terracotta text-white shadow-xs' },
+  { id: 'mise_en_place', label: 'Prepare & Bowls', icon: <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />, activeClassName: 'bg-sage text-white shadow-xs' },
+];
 
 function EditorSyncFooter({
   hasSync, editedBothModes, syncOtherMode, onToggleSync, authoritativeMode, busy, syncingModes, submitting, submitLabel, onCancel,
@@ -61,8 +62,7 @@ function EditorSyncFooter({
       </div>
       <div className="flex items-center gap-3">
         {onCancel && <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>}
-        <Button type="submit" variant="primary" size="cta" disabled={busy}>
-          {syncingModes && <Loader2 className="h-4 w-4 animate-spin" />}
+        <Button type="submit" variant="primary" size="cta" disabled={busy} loading={syncingModes}>
           {buttonText}
         </Button>
       </div>
@@ -85,16 +85,13 @@ function EditorModePanel({
   return (
     <div className="space-y-4 rounded-2xl border border-border-warm bg-cream/70 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex rounded-xl border border-border-warm bg-white p-1">
-          {MODE_TABS.map(({ id: mId, label: tabLabel, icon: Icon, activeCls }) => (
-            <button
-              key={mId} type="button" aria-pressed={editMode === mId} onClick={() => onChangeEditMode(mId)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${editMode === mId ? activeCls : 'text-ink-muted hover:text-ink'}`}
-            >
-              <Icon className="h-3.5 w-3.5" />{tabLabel}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs
+          value={editMode}
+          onChange={onChangeEditMode}
+          surface="white"
+          ariaLabel="Recipe editor view mode"
+          items={MODE_TABS}
+        />
         <p className="text-xs text-ink-muted">
           {editMode === 'cookbook' ? 'Edit flowing cookbook steps — no bowl tags needed.' : 'Edit prep bowls and bowl-annotated cooking steps.'}
         </p>
@@ -132,8 +129,7 @@ export function RecipeEditor({
 }: RecipeEditorProps) {
   const syncAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
-  const onDraftChangeRef = useRef(onDraftChange);
-  onDraftChangeRef.current = onDraftChange;
+  const onDraftChangeRef = useLatestRef(onDraftChange);
 
   useEffect(() => {
     mountedRef.current = true;

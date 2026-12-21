@@ -38,9 +38,15 @@ export function IngredientsEditorSection({
                 {...register(`ingredients.${idx}.${col.field}`)}
               />
             ))}
-            <button type="button" onClick={() => remove(idx)} className="col-span-2 flex items-center justify-center rounded-lg text-ink-muted hover:bg-rose-50 hover:text-rose-700 sm:col-span-1" title="Remove ingredient" aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}>
-              <Trash2 className="h-4 w-4" />
-            </button>
+            <Button
+              variant="ghostDanger"
+              size="iconSm"
+              className="col-span-2 sm:col-span-1"
+              onClick={() => remove(idx)}
+              title="Remove ingredient"
+              aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}
+              icon={<Trash2 className="h-4 w-4" />}
+            />
           </div>
         ))}
       </div>

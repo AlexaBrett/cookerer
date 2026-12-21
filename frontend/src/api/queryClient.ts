@@ -14,7 +14,7 @@ export const queryKeys = {
   health: ['health'] as const,
   settings: ['settings'] as const,
   recipesAll: ['recipes'] as const,
-  recipes: (q: string) => ['recipes', q] as const,
+  recipes: (q: string, tag = '') => ['recipes', q, tag] as const,
   recipeRoot: ['recipe'] as const,
   recipeAll: (id: string) => ['recipe', id] as const,
   recipe: (id: string, versionId?: string) => ['recipe', id, versionId ?? 'current'] as const,

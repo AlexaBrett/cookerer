@@ -74,18 +74,23 @@ export function PrepTasksEditorSection({
                   <input
                     type="text" aria-label={`Prep task ${idx + 1}`}
                     placeholder="e.g. Finely mince 4 cloves of garlic and measure spices"
-                    className="min-w-0 flex-1 rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-sage focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus:outline-none"
                     {...register(`prepTasks.${idx}.text`)}
                   />
-                  <button type="button" onClick={() => remove(idx)} className="rounded-lg p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-700" title="Remove prep task" aria-label={`Remove prep task ${idx + 1}`}>
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <Button
+                    variant="ghostDanger"
+                    size="iconSm"
+                    onClick={() => remove(idx)}
+                    title="Remove prep task"
+                    aria-label={`Remove prep task ${idx + 1}`}
+                    icon={<Trash2 className="h-4 w-4" />}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pl-8">
                   <input
                     type="text" list={bowlSuggestionsId} maxLength={60} aria-label={`Prep bowl for task ${idx + 1}`}
                     placeholder="Prep bowl (e.g. Onion & Carrot, Whole Spices...)"
-                    className="min-w-[160px] flex-1 rounded-lg border border-border-warm bg-cream px-2.5 py-1 text-xs focus:border-sage focus:bg-white focus:outline-none sm:max-w-xs"
+                    className="min-w-[160px] flex-1 rounded-lg border border-border-warm bg-cream px-2.5 py-1 text-xs focus:border-terracotta focus:bg-white focus:outline-none sm:max-w-xs"
                     {...register(`prepTasks.${idx}.bowl`, { onChange: (e) => syncBowlOnNameChange(idx, e.target.value) })}
                   />
                   <div role="group" aria-label={`Bowl color for prep task ${idx + 1}`} className="flex items-center gap-1">
@@ -97,7 +102,7 @@ export function PrepTasksEditorSection({
                           key={colorId} type="button" disabled={!hasBowl} aria-label={`${swatchTheme.label} bowl color`} aria-pressed={selected}
                           title={hasBowl ? swatchTheme.label : 'Enter a bowl name to pick a color'}
                           onClick={() => syncBowlColor(idx, (selected ? '' : colorId) as PrepBowlColor)}
-                          className={`flex h-5 w-5 items-center justify-center rounded-full transition ${selected ? 'ring-2 ring-ink ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
+                          className={`flex h-5 w-5 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${selected ? 'ring-2 ring-ink ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
                         >
                           <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />
                         </button>

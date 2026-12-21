@@ -1,17 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 'react-hook-form';
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Info, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import type { SettingsUpdatePayload } from '../../api/client';
 import type { StatusMsg } from '../../hooks/useProviderTest';
-import type {
-  AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
-} from '../../types/recipe';
+import type { OllamaModelInfo, OpenAIModelInfo, SettingsOut } from '../../types/recipe';
 import {
   describeAudioTranscriptionMode,
   OPENAI_OFFICIAL_BASE_URL,
   resolveInitialProviderTab,
   type ProviderTabId,
 } from '../../utils/audioTranscriptionStatus';
-import { Alert, Badge, Button, Field, HoverCard, INPUT_BASE_CLS, INPUT_CLS } from '../ui';
+import { Alert, Badge, Button, Field, HoverCard, Input, INPUT_BASE_CLS, Select } from '../ui';
+import { PresetChipGroup } from './PresetChipGroup';
 
 export interface SettingsFormValues {
   providerTab: ProviderTabId;
@@ -84,15 +84,17 @@ export function toFormValues(s: SettingsOut): SettingsFormValues {
   };
 }
 
-function addIfNonEmpty(target: Record<string, string>, key: string, raw: string) {
+type StringSettingKey = Exclude<keyof SettingsUpdatePayload, 'llm_provider'>;
+
+function addIfNonEmpty(target: SettingsUpdatePayload, key: StringSettingKey, raw: string) {
   const trimmed = raw.trim();
   if (trimmed) target[key] = trimmed;
 }
 
-export function buildSettingsPayload(formData: SettingsFormValues): Record<string, string> {
+export function buildSettingsPayload(formData: SettingsFormValues): SettingsUpdatePayload {
   const whisperUrl = formData.whisperBaseUrl.trim();
   const backendProvider = formData.providerTab === 'chatgpt' ? 'openai_compatible' : formData.providerTab;
-  const payload: Record<string, string> = {
+  const payload: SettingsUpdatePayload = {
     llm_provider: backendProvider,
     whisper_base_url: whisperUrl,
   };
@@ -143,17 +145,19 @@ function DisconnectedModelIndicator({
     <HoverCard
       align="field"
       width="md"
-      triggerAriaLabel={connectionFailed ? 'Provider connection failed — view details' : 'Provider not connected — view details'}
-      trigger={<AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" />}
+      triggerAriaLabel={connectionFailed ? 'Provider connection failed — view details' : 'Provider not yet tested — view details'}
+      trigger={
+        connectionFailed
+          ? <AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" />
+          : <Info className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+      }
     >
       <div className="space-y-1.5">
         <p className="font-semibold text-ink">
-          {connectionFailed ? 'Provider connection failed' : 'Provider not connected'}
+          {connectionFailed ? 'Provider connection failed' : 'Provider not connected yet'}
         </p>
-        <p>
-          Models appear as a dropdown once this provider is connected. {connectHint}
-        </p>
-        <p className="border-t border-sand pt-1.5 text-[11px]">
+        <p>Models appear as a dropdown once this provider is connected. {connectHint}</p>
+        <p className="border-t border-sand pt-1.5 text-2xs">
           Until connected, you can still type any model name manually below.
         </p>
       </div>
@@ -183,17 +187,17 @@ export function ModelPickerField({
       }
     >
       {options.length > 0 && (
-        <select
+        <Select
           aria-label={selectAriaLabel}
           value={known ? value : '__custom__'}
           onChange={(e) => e.target.value !== '__custom__' && onSelectOption(e.target.value)}
-          className="mb-2 w-full rounded-xl border border-border-warm bg-white px-3.5 py-2.5 font-mono text-sm focus:border-terracotta focus:outline-none"
+          className="mb-2 px-3.5 py-2.5 font-mono"
         >
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           {!known && <option value="__custom__">Custom: {value.trim() || '(default)'}</option>}
-        </select>
+        </Select>
       )}
-      <input id={id} type="text" placeholder={placeholder} className={`${INPUT_CLS} font-mono`} required={required} {...registration} />
+      <Input id={id} type="text" placeholder={placeholder} className="font-mono" required={required} {...registration} />
     </Field>
   );
 }
@@ -241,6 +245,75 @@ interface ProviderPanelBase {
   saving: boolean;
 }
 
+export interface CloudProviderSpec {
+  keyFieldId: string;
+  keyLabel: string;
+  keyPlaceholder: string;
+  keyInputName: 'geminiApiKeyInput' | 'anthropicApiKeyInput' | 'openaiApiKeyInput';
+  keyHint: string;
+  modelFieldId: string;
+  modelLabel: string;
+  modelSelectAriaLabel: string;
+  modelName: 'geminiModel' | 'anthropicModel' | 'openaiModel';
+  modelPlaceholder: string;
+  connectHint: string;
+}
+
+export function CloudApiKeyProviderPanel({
+  spec, values, register, setValue, saving, keySet, testing, status, options, onTest, onClearKey,
+}: ProviderPanelBase & {
+  spec: CloudProviderSpec;
+  keySet: boolean;
+  testing: boolean;
+  status: StatusMsg;
+  options: { value: string; label: string }[];
+  onTest: () => void;
+  onClearKey: () => void;
+}) {
+  const keyInputValue = values[spec.keyInputName];
+  const modelValue = values[spec.modelName];
+  return (
+    <div className="space-y-4">
+      <ApiKeyRow
+        id={spec.keyFieldId}
+        label={spec.keyLabel}
+        keySet={keySet}
+        saving={saving}
+        placeholder={spec.keyPlaceholder}
+        registration={register(spec.keyInputName)}
+        onClear={onClearKey}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onTest}
+            disabled={testing || saving || (!keyInputValue.trim() && !keySet)}
+            icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}
+          >
+            Test &amp; Load Models
+          </Button>
+        }
+        hint={spec.keyHint}
+      />
+      <StatusBanner status={status} />
+      <ModelPickerField
+        id={spec.modelFieldId}
+        label={spec.modelLabel}
+        selectAriaLabel={spec.modelSelectAriaLabel}
+        value={modelValue}
+        onSelectOption={(v) => setValue(spec.modelName, v, { shouldDirty: true })}
+        registration={register(spec.modelName)}
+        placeholder={spec.modelPlaceholder}
+        required
+        testing={testing}
+        status={status}
+        connectHint={spec.connectHint}
+        options={options}
+      />
+    </div>
+  );
+}
+
 export function OllamaPanel({
   values, register, setValue, saving, testing, status, items, onTest,
 }: ProviderPanelBase & { testing: boolean; status: StatusMsg; items: OllamaModelInfo[]; onTest: () => void }) {
@@ -273,102 +346,6 @@ export function OllamaPanel({
   );
 }
 
-export function GeminiPanel({
-  values, register, setValue, saving, keySet, testing, status, items, onTest, onClearKey,
-}: ProviderPanelBase & { keySet: boolean; testing: boolean; status: StatusMsg; items: GeminiModelInfo[]; onTest: () => void; onClearKey: () => void }) {
-  return (
-    <div className="space-y-4">
-      <ApiKeyRow
-        id="gemini-api-key" label="Gemini API Key" keySet={keySet} saving={saving}
-        placeholder="AIza... (from Google AI Studio)" registration={register('geminiApiKeyInput')} onClear={onClearKey}
-        action={
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || (!values.geminiApiKeyInput.trim() && !keySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
-            Test &amp; Load Models
-          </Button>
-        }
-        hint="Stored server-side and never sent back to the browser. Includes built-in audio transcription for spoken Reels."
-      />
-      <StatusBanner status={status} />
-      <ModelPickerField
-        id="gemini-model" label="Active Gemini Model" selectAriaLabel="Select available Gemini model"
-        value={values.geminiModel} onSelectOption={(v) => setValue('geminiModel', v, { shouldDirty: true })} registration={register('geminiModel')}
-        placeholder="gemini-2.5-flash" required testing={testing} status={status}
-        connectHint="Enter your Gemini API key above and click Test & Load Models (or Save Settings)."
-        options={items.map((m) => ({
-          value: m.name,
-          label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
-        }))}
-      />
-    </div>
-  );
-}
-
-export function AnthropicPanel({
-  values, register, setValue, saving, keySet, testing, status, items, onTest, onClearKey,
-}: ProviderPanelBase & { keySet: boolean; testing: boolean; status: StatusMsg; items: AnthropicModelInfo[]; onTest: () => void; onClearKey: () => void }) {
-  return (
-    <div className="space-y-4">
-      <ApiKeyRow
-        id="anthropic-api-key" label="Anthropic API Key" keySet={keySet} saving={saving}
-        placeholder="sk-ant-... (from console.anthropic.com)" registration={register('anthropicApiKeyInput')} onClear={onClearKey}
-        action={
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || (!values.anthropicApiKeyInput.trim() && !keySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
-            Test &amp; Load Models
-          </Button>
-        }
-        hint="Stored server-side and never sent back to the browser. Uses Anthropic's Messages API with structured tool output."
-      />
-      <StatusBanner status={status} />
-      <ModelPickerField
-        id="anthropic-model" label="Active Claude Model" selectAriaLabel="Select available Claude model"
-        value={values.anthropicModel} onSelectOption={(v) => setValue('anthropicModel', v, { shouldDirty: true })} registration={register('anthropicModel')}
-        placeholder="claude-sonnet-4-5" required testing={testing} status={status}
-        connectHint="Enter your Anthropic API key above and click Test & Load Models (or Save Settings)."
-        options={items.map((m) => ({
-          value: m.name,
-          label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}`,
-        }))}
-      />
-    </div>
-  );
-}
-
-export function ChatGPTPanel({
-  values, register, setValue, saving, openaiApiKeySet, savedOpenaiBaseUrl, testing, status, items, onTest, onClearKey,
-}: ProviderPanelBase & {
-  openaiApiKeySet: boolean; savedOpenaiBaseUrl?: string; testing: boolean; status: StatusMsg;
-  items: OpenAIModelInfo[]; onTest: () => void; onClearKey: () => void;
-}) {
-  const savedIsOpenAI = toOrigin(savedOpenaiBaseUrl) === toOrigin(OPENAI_OFFICIAL_BASE_URL);
-  const keySet = openaiApiKeySet && savedIsOpenAI;
-
-  return (
-    <div className="space-y-4">
-      <ApiKeyRow
-        id="chatgpt-api-key" label="OpenAI API Key" keySet={keySet} saving={saving}
-        placeholder="sk-... (from platform.openai.com)" registration={register('openaiApiKeyInput')} onClear={onClearKey}
-        action={
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || (!values.openaiApiKeyInput.trim() && !keySet)} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
-            Test &amp; Load Models
-          </Button>
-        }
-        hint="Stored server-side and never sent back to the browser. Includes built-in Whisper audio transcription for spoken Reels."
-      />
-      <StatusBanner status={status} />
-      <ModelPickerField
-        id="chatgpt-model" label="Active ChatGPT Model" selectAriaLabel="Select available ChatGPT model"
-        value={values.openaiModel} onSelectOption={(v) => setValue('openaiModel', v, { shouldDirty: true })} registration={register('openaiModel')}
-        placeholder="gpt-4o-mini" required testing={testing} status={status}
-        connectHint="Enter your OpenAI API key above and click Test & Load Models (or Save Settings)."
-        options={items.map((m) => ({
-          value: m.name,
-          label: `${m.name}${m.owned_by ? ` (${m.owned_by})` : ''}`,
-        }))}
-      />
-    </div>
-  );
-}
-
 export function OpenAIPanel({
   values, register, setValue, saving, openaiApiKeySet, savedOpenaiBaseUrl, testing, status, items, onResetTest, onTest, onClearKey,
 }: ProviderPanelBase & {
@@ -381,34 +358,19 @@ export function OpenAIPanel({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1.5">
-        <span className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">Quick Presets</span>
-        <div className="flex flex-wrap gap-1.5">
-          {OPENAI_COMPAT_PRESETS.map((preset) => {
-            const active = values.openaiBaseUrl.trim().replace(/\/+$/, '').toLowerCase() === preset.url.toLowerCase();
-            return (
-              <button
-                key={preset.label}
-                type="button"
-                aria-pressed={active}
-                disabled={saving}
-                onClick={() => {
-                  const originChanged = toOrigin(values.openaiBaseUrl) !== toOrigin(preset.url);
-                  onResetTest();
-                  setValue('openaiBaseUrl', preset.url, { shouldDirty: true });
-                  if (originChanged) setValue('openaiApiKeyInput', '');
-                  if (preset.model) setValue('openaiModel', preset.model, { shouldDirty: true });
-                }}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                  active ? 'border-ink bg-ink text-white' : 'border-border-warm bg-cream text-ink-muted hover:border-terracotta/40 hover:text-ink'
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <PresetChipGroup
+        heading="Quick Presets"
+        presets={OPENAI_COMPAT_PRESETS}
+        currentUrl={values.openaiBaseUrl}
+        disabled={saving}
+        onSelect={(preset) => {
+          const originChanged = toOrigin(values.openaiBaseUrl) !== toOrigin(preset.url);
+          onResetTest();
+          setValue('openaiBaseUrl', preset.url, { shouldDirty: true });
+          if (originChanged) setValue('openaiApiKeyInput', '');
+          if (preset.model) setValue('openaiModel', preset.model, { shouldDirty: true });
+        }}
+      />
 
       <Field
         label="OpenAI-Compatible Base URL"
@@ -462,35 +424,19 @@ function WhisperCustomControls({
 
   return (
     <div id="whisper-custom-controls" className="space-y-4">
-      <div className="space-y-1.5">
-        <span className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">Transcription Presets</span>
-        <div className="flex flex-wrap gap-1.5">
-          {WHISPER_PRESETS.map((preset) => {
-            const normCur = values.whisperBaseUrl.trim().replace(/\/+$/, '').toLowerCase();
-            const active = normCur === preset.url.toLowerCase();
-            return (
-              <button
-                key={preset.label}
-                type="button"
-                aria-pressed={active}
-                disabled={saving}
-                onClick={() => {
-                  const originChanged = toOrigin(values.whisperBaseUrl) !== toOrigin(preset.url);
-                  onResetTest();
-                  setValue('whisperBaseUrl', preset.url, { shouldDirty: true });
-                  if (!preset.url || originChanged) setValue('whisperApiKeyInput', '');
-                  if (preset.model) setValue('whisperModel', preset.model, { shouldDirty: true });
-                }}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                  active ? 'border-ink bg-ink text-white' : 'border-border-warm bg-cream text-ink-muted hover:border-terracotta/40 hover:text-ink'
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <PresetChipGroup
+        heading="Transcription Presets"
+        presets={WHISPER_PRESETS}
+        currentUrl={values.whisperBaseUrl}
+        disabled={saving}
+        onSelect={(preset) => {
+          const originChanged = toOrigin(values.whisperBaseUrl) !== toOrigin(preset.url);
+          onResetTest();
+          setValue('whisperBaseUrl', preset.url, { shouldDirty: true });
+          if (!preset.url || originChanged) setValue('whisperApiKeyInput', '');
+          if (preset.model) setValue('whisperModel', preset.model, { shouldDirty: true });
+        }}
+      />
 
       <Field
         label="Custom Transcription Base URL"
@@ -568,9 +514,7 @@ export function WhisperSection(props: ProviderPanelBase & {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Mic className="h-5 w-5 text-sage" aria-hidden="true" />
-          <h2 className="font-display text-lg font-semibold text-ink">
-            Audio Transcription
-          </h2>
+          <h2 className="font-display text-lg font-semibold text-ink">Audio Transcription</h2>
           {summary.builtInLabel && <Badge tone="sage">{summary.builtInLabel}</Badge>}
         </div>
         {canCollapse && (

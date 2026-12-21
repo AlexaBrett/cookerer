@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Save, X } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
+import { useLatestRef } from '../hooks/useLatestRef';
 import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
 import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
 import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
@@ -20,10 +22,9 @@ import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
 import { CustomTimersBar, type HiddenStepTimerMeta } from './cook/CustomTimersBar';
 import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
-import { Button } from './ui';
+import { Button, useConfirm } from './ui';
 
 export type CookStage = 'prep' | 'cook';
-export type GeneratedMiseEnPlacePayload = GeneratedPrepPayload;
 
 export interface CookModeChatProps {
   messages: ChatMessageOut[];
@@ -33,6 +34,7 @@ export interface CookModeChatProps {
   isStreaming: boolean;
   error: string | null;
   onSend: (message: string, cookContext?: CookModeContext) => Promise<void>;
+  onStop?: () => void;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
   onSaveNote?: (content: string) => Promise<void>;
@@ -70,9 +72,6 @@ interface CookModeViewProps {
   onClose: () => void;
 }
 
-const FOCUSABLE_SEL =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 function derivePrepTasks(localPrepTasks: PrepTaskItem[], ingredients: IngredientItem[]): (PrepTaskItem & { derived: boolean })[] {
   if (localPrepTasks.length > 0) {
     return localPrepTasks.map((p) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '', derived: false }));
@@ -89,28 +88,12 @@ function derivePrepTasks(localPrepTasks: PrepTaskItem[], ingredients: Ingredient
     });
 }
 
-function trapTabKey(e: KeyboardEvent, dialog: HTMLElement) {
-  const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SEL)).filter((el) => !el.closest('[inert]'));
-  if (focusables.length === 0) return;
-  const [first, last] = [focusables[0], focusables[focusables.length - 1]];
-  if (!dialog.contains(document.activeElement)) {
-    e.preventDefault();
-    (e.shiftKey ? last : first).focus();
-  } else if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
-}
-
 function wrapLeaveCookAction<A extends unknown[]>(
   fn: ((...args: A) => void) | undefined,
-  confirmLeave: (cb: () => void) => void
+  confirmLeave: (cb: () => void) => Promise<void>
 ): ((...args: A) => void) | undefined {
   if (!fn) return undefined;
-  return (...args: A) => confirmLeave(() => fn(...args));
+  return (...args: A) => { void confirmLeave(() => fn(...args)); };
 }
 
 function getLeaveCookConfirmMsg(
@@ -294,12 +277,12 @@ export function CookModeView({
   recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
+  const confirm = useConfirm();
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(data.cookbook_steps ?? []);
   const [prepUnsaved, setPrepUnsaved] = useState(false);
-  const prepUnsavedRef = useRef(false);
-  prepUnsavedRef.current = prepUnsaved;
+  const prepUnsavedRef = useLatestRef(prepUnsaved);
   const versionKey = chat?.activeVersionId ?? String(versionNumber);
   const prevVersionKeyRef = useRef(versionKey);
   const [savingPrep, setSavingPrep] = useState(false);
@@ -311,8 +294,7 @@ export function CookModeView({
   const showChatDrawer = activePanel === 'chat';
   const showKitchenTools = activePanel === 'tools';
 
-  const activePanelRef = useRef<CookOverlayPanel>(null);
-  activePanelRef.current = activePanel;
+  const activePanelRef = useLatestRef(activePanel);
   const chatToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const kitchenToolsToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const chatDrawerRef = useRef<HTMLElement | null>(null);
@@ -338,39 +320,21 @@ export function CookModeView({
 
   useConsumePendingTimer(initialTimer, startCustomTimer, onConsumeInitialTimer);
 
-  const hasRunningTimerRef = useRef(false);
-  hasRunningTimerRef.current = hasRunningTimer;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const hasRunningTimerRef = useLatestRef(hasRunningTimer);
+  const onCloseRef = useLatestRef(onClose);
 
-  const requestClose = () => {
+  const requestClose = useCallback(async () => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'Exit Cook Mode?');
-    if (msg && !window.confirm(msg)) return;
+    if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Exit Cook Mode' }))) return;
     onCloseRef.current();
-  };
+  }, [confirm, hasRunningTimerRef, prepUnsavedRef, onCloseRef]);
 
-  useEffect(() => {
-    const prevFocused = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    dialogRef.current?.focus();
+  const handleDialogEscape = useCallback(() => {
+    if (activePanelRef.current) setActivePanel(null);
+    else void requestClose();
+  }, [activePanelRef, requestClose]);
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if (e.key === 'Escape' && !e.repeat) {
-        if (activePanelRef.current) setActivePanel(null);
-        else requestClose();
-      } else if (e.key === 'Tab' && dialogRef.current) {
-        trapTabKey(e, dialogRef.current);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-      prevFocused?.focus?.();
-    };
-  }, []);
+  useDialogFocusTrap(dialogRef, handleDialogEscape);
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -471,9 +435,9 @@ export function CookModeView({
     }
   };
 
-  const confirmAndLeaveForUpdate = (cb: () => void) => {
+  const confirmAndLeaveForUpdate = async (cb: () => void) => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current);
-    if (msg && !window.confirm(msg)) return;
+    if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Leave & Update' }))) return;
     cb();
   };
 
@@ -492,20 +456,13 @@ export function CookModeView({
       <div className="sr-only" role="status" aria-live="polite">{formatFinishedTimerAnnouncement(finishedTimerCount)}</div>
 
       <CookModeHeader
-        recipeTitle={recipeTitle} versionNumber={versionNumber} scaleFactor={scaleFactor} scaledServingsLabel={scaledServingsLabel}
-        stage={stage} onStageChange={onStageChange}
-        miseEnPlaceEnabled={miseEnPlaceEnabled} onToggleMiseEnPlace={onToggleMiseEnPlace}
-        useCookbookProse={useCookbookProse} wakeLockActive={wakeLockActive}
-        ringingTimerCount={ringingTimerCount} runningTimerCount={runningTimerCount} finishedTimerCount={finishedTimerCount}
-        onDismissAllRinging={dismissAllRinging} donePrepChecklist={donePrepChecklist} totalPrepChecklist={totalPrepChecklist}
-        doneStepsCount={doneStepsCount} localStepsCount={localSteps.length} activeStepsCount={activeSteps.length}
-        hasChat={Boolean(chat)} chatIsStreaming={Boolean(chat?.isStreaming)} chatMessageCount={chat?.messages.length ?? 0}
-        showChatDrawer={showChatDrawer} chatToggleBtnRef={chatToggleBtnRef}
-        onToggleChatDrawer={() => togglePanel('chat')}
-        showKitchenTools={showKitchenTools}
-        kitchenToolsToggleBtnRef={kitchenToolsToggleBtnRef}
-        onToggleKitchenTools={() => togglePanel('tools')}
-        onRequestClose={requestClose}
+        recipe={{ title: recipeTitle, versionNumber, scaleFactor, scaledServingsLabel }}
+        viewMode={{ stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive }}
+        timers={{ ringingCount: ringingTimerCount, runningCount: runningTimerCount, finishedCount: finishedTimerCount, onDismissAllRinging: dismissAllRinging }}
+        progress={{ donePrep: donePrepChecklist, totalPrep: totalPrepChecklist, doneSteps: doneStepsCount, localSteps: localSteps.length, activeSteps: activeSteps.length }}
+        chatDrawer={{ enabled: Boolean(chat), isStreaming: Boolean(chat?.isStreaming), messageCount: chat?.messages.length ?? 0, open: showChatDrawer, toggleBtnRef: chatToggleBtnRef, onToggle: () => togglePanel('chat') }}
+        kitchenTools={{ open: showKitchenTools, toggleBtnRef: kitchenToolsToggleBtnRef, onToggle: () => togglePanel('tools') }}
+        onRequestClose={() => void requestClose()}
       />
 
       {renderKitchenToolsBar(

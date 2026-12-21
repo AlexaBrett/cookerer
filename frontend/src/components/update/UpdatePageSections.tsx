@@ -78,15 +78,15 @@ export function UpdateDiffPreviewCard({
 export function UpdateSidebar({
   rightTab, onTabChange, messages, contextSummary, streamingText, streamingStatus, isStreaming, chatError,
   notes, activeVersionId, activeVersionNumber, nextVersionNumber, hasUnsavedChanges, draftingAi, savingVersion,
-  onSendChat, onClearChat, onApplySuggestion, onCancelDraft, onAddNote, onDeleteNote, onDraftFromNotes,
+  onSendChat, onStopChat, onClearChat, onApplySuggestion, onCancelDraft, onAddNote, onDeleteNote, onDraftFromNotes,
 }: {
   rightTab: 'chat' | 'notes'; onTabChange: (t: 'chat' | 'notes') => void;
   messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; streamingStatus?: string | null; isStreaming: boolean; chatError: string | null;
   notes: NoteOut[]; activeVersionId: string; activeVersionNumber: number; nextVersionNumber: number;
   hasUnsavedChanges: boolean; draftingAi: boolean; savingVersion: boolean;
-  onSendChat: (msg: string) => Promise<void>; onClearChat: () => Promise<void>;
+  onSendChat: (msg: string) => Promise<void>; onStopChat?: () => void; onClearChat: () => Promise<void>;
   onApplySuggestion: (instruction?: string) => void; onCancelDraft: () => void;
-  onAddNote: (payload: { content: string; version_id: string }) => Promise<void>;
+  onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>; onDraftFromNotes: () => void;
 }) {
   return (
@@ -111,6 +111,7 @@ export function UpdateSidebar({
               isStreaming={isStreaming}
               error={chatError}
               onSend={onSendChat}
+              onStop={onStopChat}
               onClear={onClearChat}
               onDraftFromChat={onApplySuggestion}
               showHeaderDraftButton={false}

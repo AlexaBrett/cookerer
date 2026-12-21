@@ -14,7 +14,7 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
 };
 
 const SIZE_CLASSES: Record<BadgeSize, string> = {
-  sm: 'rounded-full px-2 py-0.5 text-[11px]',
+  sm: 'rounded-full px-2 py-0.5 text-2xs',
   md: 'rounded-xl px-3 py-1.5 text-xs',
 };
 
@@ -58,7 +58,7 @@ export function BowlPill({ name, bowlLetter, theme, compact = false }: BowlPillP
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border font-medium ${
-        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+        compact ? 'px-1.5 py-0.5 text-2xs' : 'px-2 py-0.5 text-2xs'
       } ${theme.pill}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />

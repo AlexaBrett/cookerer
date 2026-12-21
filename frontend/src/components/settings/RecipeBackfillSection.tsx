@@ -95,7 +95,7 @@ function BackfillStatusBox({ state }: { state: BackfillProgress }) {
             <span className="truncate">
               {state.total > 0 ? `Processing ${Math.min(state.processed + 1, state.total)}/${state.total}: ${state.currentTitle}` : state.currentTitle}
             </span>
-            <span className="shrink-0 font-mono text-[11px] text-sage-dark">{state.updated} updated · {state.skipped} skipped</span>
+            <span className="shrink-0 font-mono text-2xs text-sage-dark">{state.updated} updated · {state.skipped} skipped</span>
           </div>
           {state.total > 0 && <ProgressBar label="Updating existing recipes" percent={(state.processed / state.total) * 100} height="sm" />}
         </>
@@ -107,7 +107,7 @@ function BackfillStatusBox({ state }: { state: BackfillProgress }) {
         </div>
       )}
       {state.errors.length > 0 && (
-        <ul className="space-y-0.5 text-[11px] text-rose-800">
+        <ul className="space-y-0.5 text-2xs text-rose-800">
           {state.errors.map((m, idx) => <li key={idx}>• {m}</li>)}
         </ul>
       )}
@@ -193,7 +193,7 @@ export function RecipeBackfillSection() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-xs font-semibold text-ink">Update Existing Recipes with Prep Bowls &amp; Cookbook Prose</p>
-            <p className="text-[11px] text-ink-muted">
+            <p className="text-2xs text-ink-muted">
               Runs your active AI provider over saved recipes to organize 1-bowl-per-card prep, add inline <code className="font-mono">(Bowl A)</code> references, and generate parity-verified Cookbook prose steps.
             </p>
           </div>

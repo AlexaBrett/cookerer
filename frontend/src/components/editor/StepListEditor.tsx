@@ -41,9 +41,15 @@ export function StepListEditor({
                 />
               </div>
             </div>
-            <button type="button" onClick={() => remove(idx)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-700" title="Remove step" aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}>
-              <Trash2 className="h-4 w-4" />
-            </button>
+            <Button
+              variant="ghostDanger"
+              size="iconSm"
+              className="mt-1"
+              onClick={() => remove(idx)}
+              title="Remove step"
+              aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}
+              icon={<Trash2 className="h-4 w-4" />}
+            />
           </div>
         ))}
       </div>

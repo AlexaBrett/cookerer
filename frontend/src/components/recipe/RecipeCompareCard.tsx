@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import { GitCompare, X } from 'lucide-react';
 import type { CompareVersionsOut, VersionSummaryOut } from '../../types/recipe';
 import { DiffViewer } from '../DiffViewer';
-import { Button, Card } from '../ui';
+import { Button, Card, Select } from '../ui';
 
 interface RecipeCompareCardProps {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -19,31 +19,33 @@ export function RecipeCompareCard({
   containerRef, versions, fromId, toId, isFetching, data, onChangePair, onClose,
 }: RecipeCompareCardProps) {
   const selectors = [
-    { label: 'From version', value: fromId, onChange: (v: string) => onChangePair(v, toId) },
-    { label: 'To version', value: toId, onChange: (v: string) => onChangePair(fromId, v) },
+    { label: 'From version', value: fromId, otherId: toId, onChange: (v: string) => onChangePair(v, toId) },
+    { label: 'To version', value: toId, otherId: fromId, onChange: (v: string) => onChangePair(fromId, v) },
   ];
 
   return (
     <Card ref={containerRef} shadow="md" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm pb-3">
         <div className="flex flex-wrap items-center gap-2">
-          <GitCompare className="h-4 w-4 text-terracotta" />
+          <GitCompare className="h-4 w-4 text-terracotta" aria-hidden="true" />
           <span className="font-display text-lg font-semibold">Compare Versions</span>
           {selectors.map((sel, i) => (
             <span key={sel.label} className="inline-flex items-center gap-2">
               {i === 1 && <span className="text-xs text-ink-muted">to</span>}
-              <select
+              <Select
+                surface="cream"
+                controlSize="sm"
                 aria-label={sel.label}
                 value={sel.value}
                 onChange={(e) => sel.onChange(e.target.value)}
-                className="rounded-lg border border-border-warm bg-cream px-2.5 py-1 font-mono text-xs"
+                className="w-auto font-mono"
               >
                 {versions.map((v) => (
-                  <option key={v.id} value={v.id}>
+                  <option key={v.id} value={v.id} disabled={versions.length > 1 && v.id === sel.otherId}>
                     v{v.version_number} {v.label ? `(${v.label})` : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
             </span>
           ))}
         </div>

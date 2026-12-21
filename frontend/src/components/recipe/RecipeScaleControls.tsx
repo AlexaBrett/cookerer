@@ -176,7 +176,7 @@ function ServingsStepper({
         icon={<Plus className="h-3 w-3" aria-hidden="true" />}
       />
       {draft.invalid && (
-        <span id={errorId} role="alert" className="ml-1 text-[11px] text-rose-700">
+        <span id={errorId} role="alert" className="ml-1 text-2xs text-rose-700">
           Enter {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
         </span>
       )}
@@ -208,7 +208,7 @@ function MultiplierInput({
         <span className="font-mono font-semibold text-ink">×</span>
       </label>
       {draft.invalid && (
-        <span id={errorId} role="alert" className="text-[11px] text-rose-700">
+        <span id={errorId} role="alert" className="text-2xs text-rose-700">
           Enter {MIN_SCALE_FACTOR}–{MAX_SCALE_FACTOR}×
         </span>
       )}

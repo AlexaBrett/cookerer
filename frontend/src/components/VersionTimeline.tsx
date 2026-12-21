@@ -41,7 +41,7 @@ export function VersionTimeline({
                 <span className="text-sm font-semibold text-ink">{ver.label || `Version ${ver.version_number}`}</span>
                 {isCurrent && <Badge tone="sage"><CheckCircle2 className="h-3 w-3" /> Active</Badge>}
               </button>
-              <span className="text-[11px] text-ink-muted">{new Date(ver.created_at).toLocaleDateString()}</span>
+              <span className="text-2xs text-ink-muted">{new Date(ver.created_at).toLocaleDateString()}</span>
             </div>
 
             {ver.change_summary && <p className="mt-1.5 text-xs text-ink-muted">{ver.change_summary}</p>}

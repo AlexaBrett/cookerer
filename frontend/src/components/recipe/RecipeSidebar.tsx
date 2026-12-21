@@ -16,7 +16,7 @@ interface RecipeSidebarProps {
   nextVersionNumber: number;
   chatProps: ComponentProps<typeof ChatPanel>;
   deletingVersionId: string | null;
-  onAddNote: (payload: { content: string; version_id: string }) => Promise<void>;
+  onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onDraftFromNotes: () => void;
   onSelectVersion: (versionId: string) => void;

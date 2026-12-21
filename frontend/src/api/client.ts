@@ -126,16 +126,26 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
   await consumeChatStream(resp.body, callbacks, signal);
 }
 
+export interface SettingsUpdatePayload {
+  llm_provider?: LLMProvider;
+  ollama_base_url?: string;
+  ollama_model?: string;
+  gemini_api_key?: string;
+  gemini_model?: string;
+  openai_base_url?: string;
+  openai_api_key?: string;
+  openai_model?: string;
+  anthropic_api_key?: string;
+  anthropic_model?: string;
+  whisper_base_url?: string;
+  whisper_api_key?: string;
+  whisper_model?: string;
+}
+
 export const api = {
   health: (signal?: AbortSignal) => get<HealthResponse>('/health', signal),
   getSettings: (signal?: AbortSignal) => get<SettingsOut>('/settings', signal),
-  updateSettings: (payload: {
-    llm_provider?: LLMProvider; ollama_base_url?: string; ollama_model?: string;
-    gemini_api_key?: string; gemini_model?: string;
-    openai_base_url?: string; openai_api_key?: string; openai_model?: string;
-    anthropic_api_key?: string; anthropic_model?: string;
-    whisper_base_url?: string; whisper_api_key?: string; whisper_model?: string;
-  }) => put<SettingsOut>('/settings', payload),
+  updateSettings: (payload: SettingsUpdatePayload) => put<SettingsOut>('/settings', payload),
   listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     get<{ base_url: string; models: OllamaModelInfo[] }>(baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models', signal),
   testGemini: (apiKey?: string, signal?: AbortSignal) =>

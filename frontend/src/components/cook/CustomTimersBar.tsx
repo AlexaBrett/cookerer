@@ -1,5 +1,6 @@
-import { BellOff, Clock, Pause, Play, RotateCcw, X } from 'lucide-react';
-import { formatSeconds, type CustomTimerMeta, type TimerState } from '../../hooks/useKitchenTimer';
+import { Clock } from 'lucide-react';
+import type { CustomTimerMeta, TimerState } from '../../hooks/useKitchenTimer';
+import { TimerControls } from './TimerControls';
 
 export interface HiddenStepTimerMeta {
   id: string;
@@ -39,58 +40,20 @@ export function CustomTimersBar({
         {items.map((meta) => {
           const state = timers[meta.id];
           if (!state) return null;
-          const running = state.endsAt !== null;
-          const minutes = meta.minutes;
-          const hoverCls = state.ringing ? 'hover:bg-white/25' : 'hover:bg-black/10';
-          const pillTone = state.ringing
-            ? 'animate-pulse border-emerald-400 bg-emerald-600 text-white'
-            : state.finished
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-              : running
-                ? 'border-terracotta/40 bg-terracotta-soft text-terracotta-dark'
-                : 'border-border-warm bg-cream text-ink';
           return (
-            <div key={meta.id} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs ${pillTone}`}>
-              <span title={meta.label} className="max-w-[140px] truncate font-medium">{meta.label}</span>
-              <span className="font-mono font-semibold">{formatSeconds(state.remainingSec)}</span>
-              {state.ringing ? (
-                <button
-                  type="button"
-                  onClick={() => onDismissRingingTimer(meta.id)}
-                  aria-label={`Silence ${meta.label} timer`}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-semibold hover:bg-white/30"
-                >
-                  <BellOff className="h-3.5 w-3.5" aria-hidden="true" /> Stop
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onToggleTimer(meta.id, minutes)}
-                  aria-label={running ? `Pause ${meta.label} timer` : `Start ${meta.label} timer`}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
-                >
-                  {running ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onResetTimer(meta.id, minutes)}
-                aria-label={`Reset ${meta.label} timer`}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {meta.removable && (
-                <button
-                  type="button"
-                  onClick={() => onRemoveTimer(meta.id)}
-                  aria-label={`Remove ${meta.label} timer`}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-lg ${hoverCls}`}
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
-            </div>
+            <TimerControls
+              key={meta.id}
+              id={meta.id}
+              label={meta.label}
+              ariaPrefix={meta.label}
+              minutes={meta.minutes}
+              timer={state}
+              size="sm"
+              onToggle={onToggleTimer}
+              onReset={onResetTimer}
+              onDismissRinging={onDismissRingingTimer}
+              onRemove={meta.removable ? onRemoveTimer : undefined}
+            />
           );
         })}
       </div>

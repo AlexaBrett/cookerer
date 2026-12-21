@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
+import { useLatestRef } from './useLatestRef';
 
 export interface StreamHandlers {
   onStart?: (userMessage: ChatMessageOut, summary: ChatContextSummary) => void;
@@ -17,8 +18,7 @@ export function useStreamingChat() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const messagesRef = useRef<ChatMessageOut[]>([]);
-  messagesRef.current = messages;
+  const messagesRef = useLatestRef(messages);
   const isStreamingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const optimisticSeqRef = useRef(0);
@@ -30,7 +30,7 @@ export function useStreamingChat() {
     setIsStreaming(false);
     setStreamingText('');
     setStreamingStatus(null);
-  }, []);
+  }, [isStreamingRef]);
 
   const reset = useCallback(() => {
     abort();
@@ -71,7 +71,7 @@ export function useStreamingChat() {
           created_at: new Date().toISOString(),
         },
       ]);
-      let confirmed = false;
+      let completed = false;
       let confirmedUserMsg: ChatMessageOut | undefined;
       let confirmedSummary: ChatContextSummary | undefined;
 
@@ -80,7 +80,6 @@ export function useStreamingChat() {
           {
             onStart: (userMsg, summary) => {
               if (controller.signal.aborted) return;
-              confirmed = true;
               confirmedUserMsg = userMsg;
               confirmedSummary = summary;
               setContextSummary(summary);
@@ -94,22 +93,24 @@ export function useStreamingChat() {
             },
             onDone: (assistantMsg) => {
               if (controller.signal.aborted) return;
+              completed = true;
               setMessages((prev) => [...prev, assistantMsg]);
               onAssistantDone?.(assistantMsg, confirmedUserMsg, confirmedSummary);
             },
             onError: (errText) => {
               if (controller.signal.aborted) return;
-              if (!confirmed) setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
               setError(errText);
             },
           },
           controller.signal
         );
       } finally {
-        if (!confirmed) {
-          setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        if (!completed) {
+          const dropIds = new Set<string>([optimisticId, ...(confirmedUserMsg ? [confirmedUserMsg.id] : [])]);
+          setMessages((prev) => prev.filter((m) => !dropIds.has(m.id)));
         }
         if (abortRef.current === controller) {
+          abortRef.current = null;
           isStreamingRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
@@ -117,7 +118,7 @@ export function useStreamingChat() {
         }
       }
     },
-    []
+    [isStreamingRef]
   );
 
   return {

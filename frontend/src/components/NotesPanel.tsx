@@ -82,7 +82,7 @@ export function NotesPanel({
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="p-0.5 text-amber-500 transition hover:scale-110">
+                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="rounded p-0.5 text-amber-500 transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta">
                   <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-border-muted'}`} />
                 </button>
               ))}
@@ -128,13 +128,16 @@ export function NotesPanel({
                   )}
                   {note.cooked_at && <span className="text-ink-muted">{note.cooked_at}</span>}
                 </div>
-                <button
-                  type="button" disabled={!!deletingIds[note.id]} onClick={() => void handleDelete(note.id)}
-                  className="rounded p-1 text-ink-muted transition hover:bg-rose-50 hover:text-rose-700 focus:opacity-100 disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-                  title="Delete note" aria-label="Delete note"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <Button
+                  variant="ghostDanger"
+                  size="iconXs"
+                  disabled={!!deletingIds[note.id]}
+                  onClick={() => void handleDelete(note.id)}
+                  className="focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+                  title="Delete note"
+                  aria-label="Delete note"
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                />
               </div>
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{note.content}</p>
             </article>

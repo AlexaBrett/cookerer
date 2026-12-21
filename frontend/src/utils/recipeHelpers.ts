@@ -1,4 +1,4 @@
-import type { ChatMessageOut, ChatTurn, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import type { ChatMessageOut, ChatTurn, IngredientItem, PrepTaskItem, RecipeData, StepItem, VersionSummaryOut } from '../types/recipe';
 
 export interface GeneratedPrepPayload {
   prep_tasks: PrepTaskItem[];
@@ -73,3 +73,7 @@ export const toChatTurns = (messages: ChatMessageOut[]): ChatTurn[] =>
     .slice(-20)
     .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 8000) }))
     .filter((t) => t.content.length > 0);
+
+export function computeNextVersionNumber(versions: VersionSummaryOut[] | undefined): number {
+  return versions?.length ? Math.max(...versions.map((v) => v.version_number), 0) + 1 : 2;
+}

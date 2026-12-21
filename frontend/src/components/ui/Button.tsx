@@ -17,6 +17,8 @@ export type ButtonVariant =
 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'cta' | 'lg' | 'icon' | 'iconLg' | 'iconSm' | 'iconXs';
 
+const FOCUS_RING_CLS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta';
+
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary: 'bg-terracotta text-white shadow-sm hover:bg-terracotta-dark',
   sage: 'bg-sage text-white shadow-sm hover:bg-sage-dark',
@@ -44,6 +46,18 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
   iconXs: 'p-1 rounded-md',
 };
 
+export function buttonClasses({
+  variant = 'secondary',
+  size = 'md',
+  className = '',
+}: {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+} = {}): string {
+  return `inline-flex items-center justify-center transition disabled:opacity-50 ${FOCUS_RING_CLS} ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`.trim();
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -70,10 +84,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center transition disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={buttonClasses({ variant, size, className })}
       {...rest}
     >
-      {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : icon}
+      {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" /> : icon}
       {children}
     </button>
   );

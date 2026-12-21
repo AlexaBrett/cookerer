@@ -4,7 +4,7 @@ import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-q
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
-import { Button, Card, MiseEnPlaceToggle } from './components/ui';
+import { Button, buttonClasses, Card, ConfirmProvider, MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
 import { ImportRecipePage } from './pages/ImportRecipePage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
@@ -76,7 +76,7 @@ function HeaderNav({
           <span className="sm:hidden">Cook</span>
         </Button>
       ) : (
-        <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition ${isImportPage ? 'bg-ink text-white' : 'bg-terracotta text-white hover:bg-terracotta-dark'}`}>
+        <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={buttonClasses({ variant: isImportPage ? 'dark' : 'primary', size: 'sm' })}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span className="sr-only sm:not-sr-only">Add Recipe</span>
         </Link>
@@ -150,7 +150,7 @@ function NotFoundPage() {
     <Card padding="lg" className="mx-auto max-w-md text-center">
       <h1 className="font-display text-2xl font-semibold text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-muted">The page you requested does not exist.</p>
-      <Link to="/" className="mt-4 inline-block rounded-xl bg-terracotta px-4 py-2 text-sm font-semibold text-white hover:bg-terracotta-dark">Back to Cookbook</Link>
+      <Link to="/" className={buttonClasses({ variant: 'primary', size: 'md', className: 'mt-4' })}>Back to Cookbook</Link>
     </Card>
   );
 }
@@ -158,18 +158,20 @@ function NotFoundPage() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<CookbookPage />} />
-            <Route path="/import" element={<ImportRecipePage />} />
-            <Route path="/recipes/:id" element={<RecipeDetailPage />} />
-            <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Layout>
-      </BrowserRouter>
+      <ConfirmProvider>
+        <BrowserRouter>
+          <Layout>
+            <Routes>
+              <Route path="/" element={<CookbookPage />} />
+              <Route path="/import" element={<ImportRecipePage />} />
+              <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+              <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Layout>
+        </BrowserRouter>
+      </ConfirmProvider>
     </QueryClientProvider>
   );
 }

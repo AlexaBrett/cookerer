@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, Bot, Check, Clock, NotebookPen, Send, Sparkles, Trash2, User } from 'lucide-react';
+import { Bot, Send, Sparkles, Square, Trash2, User } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
-import { formatTimerDurationLabel, isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../utils/chatActions';
-import { errMsg, getSafeExternalUrl } from '../utils/recipeHelpers';
-import { Alert, Button } from './ui';
+import { isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../utils/chatActions';
+import { getSafeExternalUrl } from '../utils/recipeHelpers';
+import { AssistantMessageActions } from './chat/ChatActionCards';
+import { Alert, Button, useConfirm } from './ui';
 
 interface ChatPanelProps {
   messages: ChatMessageOut[];
@@ -15,6 +16,7 @@ interface ChatPanelProps {
   isStreaming: boolean;
   error: string | null;
   onSend: (message: string) => Promise<void>;
+  onStop?: () => void;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
   onStartTimer?: (seconds: number, label: string) => void;
@@ -22,7 +24,6 @@ interface ChatPanelProps {
   savedNoteContents?: ReadonlySet<string>;
   activeVersionNumber?: number;
   showHeaderDraftButton?: boolean;
-  draftButtonLabel?: string;
   draftSuggestionTitle?: string;
   draftSuggestionActionLabel?: string;
   activeVersionId?: string;
@@ -83,108 +84,6 @@ function resolveVisibleAssistantText(
   return parsed.hadActionTag ? '' : rawContent;
 }
 
-function TimerActionButton({
-  action, disabled, onStart,
-}: {
-  action: ChatTimerAction; disabled: boolean; onStart: (seconds: number, label: string) => void;
-}) {
-  const [recentlyStarted, setRecentlyStarted] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
-  const dur = formatTimerDurationLabel(action.seconds);
-
-  useEffect(() => () => {
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-  }, []);
-
-  const handleClick = () => {
-    onStart(action.seconds, action.label);
-    setRecentlyStarted(true);
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-    resetTimerRef.current = window.setTimeout(() => setRecentlyStarted(false), 2500);
-  };
-
-  return (
-    <Button
-      variant={recentlyStarted ? 'softSage' : 'secondary'}
-      size="xs"
-      disabled={disabled}
-      onClick={handleClick}
-      icon={recentlyStarted ? <Check className="h-3 w-3 shrink-0 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 shrink-0 text-terracotta" aria-hidden="true" />}
-    >
-      {recentlyStarted ? `Started · ${dur} (${action.label})` : `Start ${dur} timer · ${action.label}`}
-    </Button>
-  );
-}
-
-function SaveNoteActionCard({
-  noteText, versionNumber, alreadySaved, disabled, onSaveNote,
-}: {
-  noteText: string; versionNumber?: number; alreadySaved: boolean; disabled: boolean; onSaveNote: (content: string) => Promise<void>;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [justSaved, setJustSaved] = useState(false);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
-  const verLabel = versionNumber ? `v${versionNumber}` : 'this version';
-  const isSaved = alreadySaved || justSaved;
-
-  const handleSave = async () => {
-    if (saving || isSaved) return;
-    setSaving(true);
-    setSaveErr(null);
-    try {
-      await onSaveNote(noteText);
-      setJustSaved(true);
-    } catch (err) {
-      setSaveErr(errMsg(err, 'Could not save note. Try again.'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="mt-2 rounded-xl border border-sage/30 bg-sage-soft/50 p-2.5">
-      <p title={noteText} className="line-clamp-3 text-xs leading-snug text-ink-soft">“{noteText}”</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button
-          variant={isSaved ? 'softSage' : 'sage'}
-          size="xs"
-          disabled={disabled || saving || isSaved}
-          onClick={() => void handleSave()}
-          icon={isSaved ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
-        >
-          {isSaved ? `Saved to ${verLabel} notes` : saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
-        </Button>
-        {saveErr && <span className="text-[11px] text-rose-700">{saveErr}</span>}
-      </div>
-    </div>
-  );
-}
-
-function DraftSuggestionCard({
-  title, actionLabel, suggestion, drafting, isStreaming, onDraft,
-}: {
-  title: string; actionLabel: string; suggestion: string; drafting: boolean; isStreaming: boolean; onDraft: (s: string) => void;
-}) {
-  return (
-    <div className="mt-2.5 rounded-xl border border-terracotta/25 bg-terracotta-soft/75 p-2.5">
-      <div className="flex items-start gap-1.5 text-[11px] font-semibold text-terracotta-dark">
-        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-terracotta" aria-hidden="true" />
-        <span>{title}</span>
-      </div>
-      <p title={suggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-ink-soft">{suggestion}</p>
-      <Button
-        variant="primary" size="sm" className="mt-2"
-        onClick={() => onDraft(suggestion)}
-        disabled={drafting || isStreaming}
-        icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
-      >
-        <span>{drafting ? 'Drafting...' : actionLabel}</span>
-        <ArrowRight className="h-3 w-3" aria-hidden="true" />
-      </Button>
-    </div>
-  );
-}
-
 function ChatAvatar({ role }: { role: 'user' | 'assistant' }) {
   if (role === 'user') {
     return (
@@ -197,58 +96,6 @@ function ChatAvatar({ role }: { role: 'user' | 'assistant' }) {
     <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
       <Bot className="h-3.5 w-3.5" aria-hidden="true" />
     </span>
-  );
-}
-
-function AssistantMessageActions({
-  messageId, activeVersionId, timerActions, noteAction, savedNoteContents, activeSuggestion, activeVersionNumber, draftSuggestionTitle,
-  draftSuggestionActionLabel, drafting, isStreaming, onStartTimer, onSaveNote, onDraftFromChat,
-}: {
-  messageId: string;
-  activeVersionId?: string;
-  timerActions: ChatTimerAction[];
-  noteAction: string | null;
-  savedNoteContents?: ReadonlySet<string>;
-  activeSuggestion: string | null;
-  activeVersionNumber?: number;
-  draftSuggestionTitle: string;
-  draftSuggestionActionLabel: string;
-  drafting: boolean;
-  isStreaming: boolean;
-  onStartTimer?: (seconds: number, label: string) => void;
-  onSaveNote?: (content: string) => Promise<void>;
-  onDraftFromChat?: (instruction?: string) => void;
-}) {
-  return (
-    <>
-      {timerActions.length > 0 && onStartTimer && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {timerActions.map((act) => (
-            <TimerActionButton key={`${act.seconds}-${act.label}`} action={act} disabled={isStreaming} onStart={onStartTimer} />
-          ))}
-        </div>
-      )}
-      {noteAction && onSaveNote && (
-        <SaveNoteActionCard
-          key={`${messageId}-${activeVersionId ?? ''}`}
-          noteText={noteAction}
-          versionNumber={activeVersionNumber}
-          alreadySaved={Boolean(savedNoteContents?.has(noteAction.trim()))}
-          disabled={isStreaming}
-          onSaveNote={onSaveNote}
-        />
-      )}
-      {activeSuggestion && onDraftFromChat && (
-        <DraftSuggestionCard
-          title={draftSuggestionTitle}
-          actionLabel={draftSuggestionActionLabel}
-          suggestion={activeSuggestion}
-          drafting={drafting}
-          isStreaming={isStreaming}
-          onDraft={onDraftFromChat}
-        />
-      )}
-    </>
   );
 }
 
@@ -374,7 +221,7 @@ function StreamingBubble({
       <div className="min-w-0 max-w-[85%] break-words rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
         {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">{streamingStatus || 'Thinking...'}</span>}
         {pendingLabel && (
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-[11px] font-medium text-terracotta-dark">
+          <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-2xs font-medium text-terracotta-dark">
             <Sparkles className="h-3 w-3 animate-pulse text-terracotta" aria-hidden="true" />
             <span>{pendingLabel}</span>
           </div>
@@ -386,13 +233,19 @@ function StreamingBubble({
 
 function ChatHeaderBar({
   contextSummary, contextStatusNote, hasMessages, canDraft, drafting, isStreaming,
-  draftButtonLabel, onDraftFromChat, clearDisabled, clearConfirmText, onClear,
+  onDraftFromChat, clearDisabled, clearConfirmText, onClear,
 }: {
   contextSummary: ChatContextSummary | null; contextStatusNote?: string;
   hasMessages: boolean; canDraft: boolean; drafting: boolean; isStreaming: boolean;
-  draftButtonLabel: string; onDraftFromChat?: (instruction?: string) => void;
+  onDraftFromChat?: (instruction?: string) => void;
   clearDisabled: boolean; clearConfirmText: string; onClear: () => Promise<void>;
 }) {
+  const confirm = useConfirm();
+  const handleClear = async () => {
+    if (await confirm({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' })) {
+      await onClear();
+    }
+  };
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3 py-2 text-xs">
       <div className="flex items-center gap-1.5 text-ink-muted">
@@ -412,12 +265,12 @@ function ChatHeaderBar({
         <div className="flex items-center gap-1.5">
           {canDraft && onDraftFromChat && (
             <Button variant="softTerracotta" size="xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} icon={<Sparkles className="h-3 w-3" />}>
-              {drafting ? 'Drafting...' : draftButtonLabel}
+              {drafting ? 'Drafting...' : 'Draft next version'}
             </Button>
           )}
           <Button
             variant="ghostDanger" size="iconXs"
-            onClick={() => window.confirm(clearConfirmText) && void onClear()}
+            onClick={() => void handleClear()}
             disabled={clearDisabled} title="Clear chat history" aria-label="Clear chat history"
             icon={<Trash2 className="h-3.5 w-3.5" />}
           />
@@ -428,9 +281,9 @@ function ChatHeaderBar({
 }
 
 export function ChatPanel({
-  messages, contextSummary, streamingText, streamingStatus, isStreaming, error, onSend, onClear, onDraftFromChat,
+  messages, contextSummary, streamingText, streamingStatus, isStreaming, error, onSend, onStop, onClear, onDraftFromChat,
   onStartTimer, onSaveNote, savedNoteContents, activeVersionNumber,
-  showHeaderDraftButton = true, draftButtonLabel = 'Draft next version',
+  showHeaderDraftButton = true,
   draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
   activeVersionId, latestVersionCreatedAt,
   drafting = false, inputDisabled = false, starterPrompts = STARTER_PROMPTS,
@@ -471,12 +324,12 @@ export function ChatPanel({
       <ChatHeaderBar
         contextSummary={contextSummary} contextStatusNote={contextStatusNote}
         hasMessages={messages.length > 0} canDraft={Boolean(showHeaderDraftButton && hasActiveDraftableChat)}
-        drafting={drafting} isStreaming={isStreaming} draftButtonLabel={draftButtonLabel}
+        drafting={drafting} isStreaming={isStreaming}
         onDraftFromChat={onDraftFromChat} clearDisabled={effectiveInputDisabled}
         clearConfirmText={clearConfirmText} onClear={onClear}
       />
 
-      <div ref={listRef} onScroll={handleScroll} role="log" aria-live="polite" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
+      <div ref={listRef} onScroll={handleScroll} aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && !isStreaming && !statusBanner ? (
           <div className="space-y-3 py-4">
             <p className="text-center text-xs text-ink-muted">{emptyStateText}</p>
@@ -485,7 +338,7 @@ export function ChatPanel({
                 <button
                   key={prompt} type="button" disabled={effectiveInputDisabled}
                   onClick={() => { pinnedToBottomRef.current = true; void onSend(prompt); }}
-                  className="rounded-xl border border-border-warm bg-white px-3.5 py-2.5 text-left text-xs font-medium text-ink transition hover:border-terracotta/50 hover:bg-terracotta-soft/40 disabled:opacity-50"
+                  className="rounded-xl border border-border-warm bg-white px-3.5 py-2.5 text-left text-xs font-medium text-ink transition hover:border-terracotta/50 hover:bg-terracotta-soft/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta disabled:opacity-50"
                 >
                   “{prompt}”
                 </button>
@@ -494,16 +347,18 @@ export function ChatPanel({
           </div>
         ) : (
           <>
-            {messages.map((msg) => (
-              <ChatMessageBubble
-                key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
-                savedNoteContents={savedNoteContents}
-                latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
-                onStartTimer={onStartTimer} onSaveNote={onSaveNote}
-                draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
-                drafting={drafting} isStreaming={isStreaming}
-              />
-            ))}
+            <div role="log" aria-live="polite" aria-relevant="additions" className="space-y-3">
+              {messages.map((msg) => (
+                <ChatMessageBubble
+                  key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
+                  savedNoteContents={savedNoteContents}
+                  latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
+                  onStartTimer={onStartTimer} onSaveNote={onSaveNote}
+                  draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
+                  drafting={drafting} isStreaming={isStreaming}
+                />
+              ))}
+            </div>
             {isStreaming && (
               <StreamingBubble
                 streamingText={streamingText}
@@ -524,7 +379,28 @@ export function ChatPanel({
           placeholder={placeholder} disabled={effectiveInputDisabled}
           className="flex-1 resize-none rounded-xl border border-border-warm bg-white px-3 py-2 text-sm focus:border-terracotta focus:outline-none disabled:opacity-50"
         />
-        <Button type="submit" variant="primary" size="iconLg" className="shrink-0" disabled={effectiveInputDisabled || !input.trim()} title="Send message" aria-label="Send message" icon={<Send className="h-4 w-4" />} />
+        {isStreaming && onStop ? (
+          <Button
+            variant="danger"
+            size="iconLg"
+            className="shrink-0"
+            onClick={onStop}
+            title="Stop response"
+            aria-label="Stop response"
+            icon={<Square className="h-3.5 w-3.5 fill-current" />}
+          />
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            size="iconLg"
+            className="shrink-0"
+            disabled={effectiveInputDisabled || !input.trim()}
+            title="Send message"
+            aria-label="Send message"
+            icon={<Send className="h-4 w-4" />}
+          />
+        )}
       </form>
     </div>
   );
