@@ -1,13 +1,11 @@
-"""Shared HTTP, SSE, error-parsing, and endpoint-validation helpers for LLM & Whisper clients."""
+"""Shared LLM error hierarchy, SSE framing, API key/model validators, and JSON HTTP helper."""
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
-from urllib.parse import unquote, urlparse
 
 import httpx
 
@@ -20,83 +18,6 @@ _SIMPLE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 class LLMError(Exception):
     """Unified provider-agnostic LLM error (all provider errors subclass this)."""
-
-
-def is_blocked_local_ip(ip_str: str) -> bool:
-    """Return True for link-local, metadata, multicast, or unspecified IP addresses."""
-    ip = ipaddress.ip_address(ip_str)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_link_local or ip.is_multicast or ip.is_unspecified
-
-
-def _check_not_blocked_ip(host: str, label: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if is_blocked_local_ip(host):
-        raise ValueError(f"Link-local, multicast, and unspecified IPs are not allowed for {label}.")
-    return True
-
-
-def _canonicalize_endpoint_host(hostname: str, label: str) -> str:
-    if _check_not_blocked_ip(hostname, label):
-        return f"[{hostname}]" if ":" in hostname else hostname
-    try:
-        host_part = hostname.encode("idna").decode("ascii")
-    except UnicodeError as exc:
-        raise ValueError(f"Invalid {label} hostname '{hostname}'.") from exc
-    if _check_not_blocked_ip(host_part, label) and ":" in host_part:
-        return f"[{host_part}]"
-    return host_part
-
-
-def _clean_endpoint_path(raw_path: str, label: str, strip_suffixes: tuple[str, ...]) -> str:
-    path = (raw_path or "").rstrip("/")
-    for seg in path.split("/"):
-        if not seg:
-            continue
-        decoded = unquote(seg)
-        if decoded in (".", "..") or "/" in decoded or "\\" in decoded:
-            raise ValueError(f"{label} path must not contain traversal or encoded slash segments.")
-    for suffix in strip_suffixes:
-        if path.lower().endswith(suffix):
-            return path[: -len(suffix)].rstrip("/")
-    return path
-
-
-def _check_endpoint_url_chars(cleaned: str, label: str) -> None:
-    if any(ch in cleaned for ch in ("?", "#", ";", "@", "\\")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError(f"{label} must not contain credentials, whitespace, backslashes, query strings, or fragments.")
-
-
-def validate_endpoint_base_url(
-    raw_url: str,
-    *,
-    label: str,
-    allow_path: bool = False,
-    strip_suffixes: tuple[str, ...] = (),
-    example: str = "",
-) -> str:
-    """Validate and canonicalize a local/LAN/cloud HTTP(S) base URL."""
-    cleaned = (raw_url or "").strip()
-    _check_endpoint_url_chars(cleaned, label)
-    parsed = urlparse(cleaned)
-    example_hint = f" (e.g. {example})" if example else ""
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"{label} must be a valid http:// or https:// URL{example_hint}.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"{label} must not contain credentials.")
-    if not allow_path and parsed.path not in ("", "/"):
-        raise ValueError(f"{label} should be an origin only{example_hint}.")
-    if parsed.port is not None and not (1 <= parsed.port <= 65535):
-        raise ValueError(f"{label} port must be between 1 and 65535.")
-
-    host_part = _canonicalize_endpoint_host(parsed.hostname, label)
-    path = _clean_endpoint_path(parsed.path or "", label, strip_suffixes) if allow_path else ""
-    port_suffix = f":{parsed.port}" if parsed.port is not None else ""
-    return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
 
 def validate_printable_api_key(raw_key: str, label: str = "API key", *, allow_empty: bool = False) -> str:

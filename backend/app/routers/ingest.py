@@ -4,6 +4,7 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException
 
+from app.config import read_effective_llm_config
 from app.schemas import (
     IngestParseRequest,
     IngestParseResponse,
@@ -30,7 +31,7 @@ async def generate_mise_en_place(recipe_id: str, payload: MiseEnPlaceGenerateReq
 @router.post("/recipes/sync-modes", response_model=ModeSyncResponse)
 async def sync_recipe_modes(payload: ModeSyncRequest):
     """Regenerate the opposite viewing mode from a user-edited RecipeData and verify parity."""
-    llm_cfg, _, _, _ = await asyncio.to_thread(ingest_service.read_ingest_configs)
+    llm_cfg = await asyncio.to_thread(read_effective_llm_config)
     try:
         synced, parity_verified, parity_notes = await mode_parity.sync_recipe_modes(
             llm_cfg, payload.data, payload.source_mode

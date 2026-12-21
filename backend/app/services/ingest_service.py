@@ -24,9 +24,6 @@ from app.schemas import (
     PrepTaskItem,
     RecipeData,
     StepItem,
-    ensure_item_ids,
-    get_bowl_letter_map,
-    sanitize_step_bowl_refs,
 )
 from app.services import (
     gemini_client,
@@ -38,12 +35,12 @@ from app.services import (
     whisper_client,
 )
 from app.services.context_builder import format_recipe_markdown
+from app.services.prep_planner import ensure_item_ids, get_bowl_letter_map, sanitize_step_bowl_refs
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
     JIT_PREP_RULES,
     PREP_BOWL_RULES,
-    sanitize_recipe_step_bowls,
 )
 from app.services.recipe_repo import load_recipe_and_version
 
@@ -271,7 +268,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
         prefix = social_method or ("jsonld" if jsonld_node else "")
         method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
         reconciled, _, _ = await mode_parity.verify_and_reconcile_modes(
-            llm_cfg, sanitize_recipe_step_bowls(ensure_item_ids(parsed)), original_source=raw_text, authoritative="both"
+            llm_cfg, parsed, original_source=raw_text, authoritative="both"
         )
         return await _build_response(method, reconciled.model_copy(update={"mode_sync_stale": ""}))
     except llm_client.LLMError as exc:

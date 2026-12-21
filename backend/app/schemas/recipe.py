@@ -6,19 +6,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
-from app.services.prep_planner import (
-    DEFAULT_PREP_TASK_MINUTES,
-    bowl_index_to_letter,
-    ensure_item_ids,
-    get_bowl_letter_map,
-    safe_during_step_budget_minutes,
-    sanitize_step_bowl_refs,
-)
-
 from .common import TrimmedStr, coerce_list, scalar_str
 
 __all__ = [
-    "DEFAULT_PREP_TASK_MINUTES",
     "IngredientItem",
     "ModeSyncStale",
     "PrepBowlColor",
@@ -26,11 +16,6 @@ __all__ = [
     "PrepTaskItem",
     "RecipeData",
     "StepItem",
-    "bowl_index_to_letter",
-    "ensure_item_ids",
-    "get_bowl_letter_map",
-    "safe_during_step_budget_minutes",
-    "sanitize_step_bowl_refs",
 ]
 
 

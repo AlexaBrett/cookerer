@@ -10,12 +10,12 @@ from sqlalchemy.orm import Session
 
 import app.db as db_module
 from app.config import (
-    LLMConfig,
     cookies_file_exists,
     get_effective_llm_config,
     get_effective_whisper_api_key,
     get_effective_whisper_config,
     normalize_provider,
+    read_effective_llm_config,
     settings,
 )
 from app.db import get_db
@@ -53,15 +53,21 @@ _PROVIDER_LABELS = {
 }
 
 
-def _read_effective_llm_config() -> LLMConfig:
-    with db_module.db_session() as db:
-        return get_effective_llm_config(db)
-
-
 def _read_effective_whisper_config() -> tuple[str, str, str]:
     with db_module.db_session() as db:
         url, model = get_effective_whisper_config(db)
         return url, model, get_effective_whisper_api_key(db)
+
+
+def _resolve_origin_scoped_key(
+    provided: str | None, saved_key: str, target_url: str, saved_url: str, validator: Callable[[str], str]
+) -> str:
+    cleaned = (provided or "").strip()
+    if cleaned:
+        return _validate_422(validator, cleaned)
+    if saved_key and _same_origin(target_url, saved_url):
+        return _validate_422(validator, saved_key)
+    return ""
 
 
 def _validate_422(fn: Callable[[str], str], value: str) -> str:
@@ -93,7 +99,7 @@ def liveness_check():
 
 @router.get("/health", response_model=HealthOut)
 async def health_check():
-    cfg = await asyncio.to_thread(_read_effective_llm_config)
+    cfg = await asyncio.to_thread(read_effective_llm_config)
     reachable, models, error = await llm_client.check_connection(cfg)
     active_model = cfg.active_model
     model_available = reachable and (
@@ -255,7 +261,7 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
 @router.get("/settings/models", response_model=OllamaModelsOut)
 async def list_ollama_models(base_url: str | None = None):
-    raw_target = base_url if base_url is not None else (await asyncio.to_thread(_read_effective_llm_config)).ollama_base_url
+    raw_target = base_url if base_url is not None else (await asyncio.to_thread(read_effective_llm_config)).ollama_base_url
     target_url = _validate_422(ollama_client.validate_ollama_base_url, raw_target)
     try:
         return OllamaModelsOut(base_url=target_url, models=await ollama_client.list_models(target_url))
@@ -267,7 +273,7 @@ async def list_ollama_models(base_url: str | None = None):
 async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).gemini_api_key
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).gemini_api_key
     if not target_key:
         raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
     target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
@@ -280,16 +286,16 @@ async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
 @router.post("/settings/openai/test", response_model=EndpointModelsTestOut)
 async def test_openai_connection(payload: EndpointTestRequest | None = None):
     """Test an OpenAI-compatible endpoint (POST keeps key out of URLs/logs; never forwards saved key to a different origin)."""
-    cfg = await asyncio.to_thread(_read_effective_llm_config)
+    cfg = await asyncio.to_thread(read_effective_llm_config)
     raw_url = payload.base_url.strip() if payload and payload.base_url else cfg.openai_base_url
     target_url = _validate_422(openai_compat_client.validate_openai_base_url, raw_url)
-    provided_key = payload.api_key.strip() if payload and payload.api_key else ""
-    if provided_key:
-        target_key = _validate_422(openai_compat_client.validate_api_key_format, provided_key)
-    elif cfg.openai_api_key and _same_origin(target_url, cfg.openai_base_url):
-        target_key = _validate_422(openai_compat_client.validate_api_key_format, cfg.openai_api_key)
-    else:
-        target_key = ""
+    target_key = _resolve_origin_scoped_key(
+        payload.api_key if payload else None,
+        cfg.openai_api_key,
+        target_url,
+        cfg.openai_base_url,
+        openai_compat_client.validate_api_key_format,
+    )
     try:
         return EndpointModelsTestOut(base_url=target_url, models=await openai_compat_client.list_models(target_url, target_key))
     except openai_compat_client.OpenAICompatError as exc:
@@ -300,7 +306,7 @@ async def test_openai_connection(payload: EndpointTestRequest | None = None):
 async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).anthropic_api_key
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).anthropic_api_key
     if not target_key:
         raise HTTPException(status_code=422, detail="Anthropic API key is not configured.")
     target_key = _validate_422(anthropic_client.validate_api_key_format, target_key)
@@ -319,13 +325,13 @@ async def test_whisper_connection(payload: EndpointTestRequest | None = None):
     if not raw_target:
         raise HTTPException(status_code=422, detail="Transcription base URL is not configured.")
     target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
-    cleaned_key = (payload.api_key if payload and payload.api_key else "").strip()
-    if cleaned_key:
-        target_key = _validate_422(whisper_client.validate_api_key_format, cleaned_key)
-    elif saved_key and _same_origin(target_url, saved_url):
-        target_key = _validate_422(whisper_client.validate_api_key_format, saved_key)
-    else:
-        target_key = ""
+    target_key = _resolve_origin_scoped_key(
+        payload.api_key if payload else None,
+        saved_key,
+        target_url,
+        saved_url,
+        whisper_client.validate_api_key_format,
+    )
     if target_key:
         reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
     else:

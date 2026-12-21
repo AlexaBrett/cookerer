@@ -7,8 +7,14 @@ from typing import Any
 
 import httpx
 
-from app.services.llm_http import is_blocked_local_ip, validate_endpoint_base_url, validate_printable_api_key
-from app.services.safe_http import err_detail, make_client_kwargs, request_pinned, resolve_pinned_endpoint
+from app.services.llm_http import validate_printable_api_key
+from app.services.safe_http import (
+    err_detail,
+    make_client_kwargs,
+    request_pinned,
+    resolve_pinned_endpoint,
+    validate_endpoint_base_url,
+)
 
 _AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
 
@@ -36,9 +42,7 @@ async def _ensure_whisper_host_safe(
     safe_url: str, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     try:
-        return await resolve_pinned_endpoint(
-            safe_url, is_blocked_ip=is_blocked_local_ip, service_label="Whisper", transport=transport
-        )
+        return await resolve_pinned_endpoint(safe_url, service_label="Whisper", transport=transport)
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
 

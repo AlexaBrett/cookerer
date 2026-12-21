@@ -311,30 +311,25 @@ class UpdateChatRequest(ChatRequest):
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
-LLMProviderLiteral = LLMProvider
-
-
 class LivenessOut(BaseModel):
     status: str = "ok"
 
 
-class LLMHealthInfo(BaseModel):
+class _HealthTargetBase(BaseModel):
+    model: str
+    reachable: bool
+    models_count: int
+    model_available: bool
+    error: str | None = None
+
+
+class LLMHealthInfo(_HealthTargetBase):
     provider: LLMProvider
     target: str
-    model: str
-    reachable: bool
-    models_count: int
-    model_available: bool
-    error: str | None = None
 
 
-class OllamaHealthInfo(BaseModel):
+class OllamaHealthInfo(_HealthTargetBase):
     base_url: str
-    model: str
-    reachable: bool
-    models_count: int
-    model_available: bool
-    error: str | None = None
 
 
 class HealthOut(BaseModel):
@@ -415,9 +410,3 @@ class ApiKeyTestRequest(BaseModel):
 class EndpointTestRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
-
-
-GeminiTestRequest = ApiKeyTestRequest
-AnthropicTestRequest = ApiKeyTestRequest
-OpenAITestRequest = EndpointTestRequest
-WhisperTestRequest = EndpointTestRequest

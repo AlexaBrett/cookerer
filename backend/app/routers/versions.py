@@ -18,28 +18,19 @@ from app.schemas import (
     VersionDeleteOut,
     VersionDetailOut,
     VersionSummaryOut,
-    ensure_item_ids,
 )
-from app.services import version_drafter
+from app.services import llm_client, version_drafter
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
-from app.services.recipe_repo import build_version_detail, build_version_summary, load_recipe_and_version
+from app.services.prep_planner import ensure_item_ids
+from app.services.recipe_repo import (
+    build_version_detail,
+    build_version_summary,
+    count_notes_by_version,
+    delete_version_and_relink,
+    load_recipe_and_version,
+)
 
 router = APIRouter(prefix="/recipes/{recipe_id}", tags=["versions"])
-
-
-def _relink_children_after_delete(
-    remaining: list[RecipeVersion], target_id: str, grandparent: RecipeVersion | None
-) -> None:
-    grandparent_data = RecipeData.model_validate(grandparent.data_json) if grandparent else None
-    for child in remaining:
-        if child.parent_version_id != target_id:
-            continue
-        child.parent_version_id = grandparent.id if grandparent else None
-        child.diff_from_parent_json = (
-            compute_recipe_diff(grandparent_data, RecipeData.model_validate(child.data_json)).model_dump()
-            if grandparent_data is not None
-            else None
-        )
 
 
 @router.get("/versions", response_model=list[VersionSummaryOut])
@@ -52,9 +43,7 @@ def list_versions(recipe_id: str, db: Session = Depends(get_db)):
     )
     if not recipe:
         raise HTTPException(status_code=404, detail="Recipe not found.")
-    notes_count: dict[str, int] = {}
-    for n in recipe.notes:
-        notes_count[n.version_id] = notes_count.get(n.version_id, 0) + 1
+    notes_count = count_notes_by_version(recipe.notes)
     return [build_version_summary(v, notes_count.get(v.id, 0)) for v in sorted(recipe.versions, key=lambda v: v.version_number)]
 
 
@@ -111,31 +100,7 @@ def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_
 
 @router.delete("/versions/{version_id}", response_model=VersionDeleteOut)
 def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
-    if not version_id.strip():
-        raise HTTPException(status_code=404, detail="Recipe version not found.")
-    locked = db.query(Recipe).filter(Recipe.id == recipe_id).update({Recipe.updated_at: utcnow()}, synchronize_session=False)
-    if not locked:
-        raise HTTPException(status_code=404, detail="Recipe not found.")
-    recipe, versions, target = load_recipe_and_version(db, recipe_id, version_id)
-    if len(versions) <= 1:
-        db.rollback()
-        raise HTTPException(status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead.")
-
-    by_id = {v.id: v for v in versions}
-    remaining = [v for v in versions if v.id != target.id]
-    grandparent = by_id.get(target.parent_version_id) if target.parent_version_id else None
-    _relink_children_after_delete(remaining, target.id, grandparent)
-
-    if recipe.current_version_id == target.id or recipe.current_version_id not in {v.id for v in remaining}:
-        fallback = grandparent if grandparent is not None else remaining[-1]
-        fb_data = RecipeData.model_validate(fallback.data_json)
-        recipe.current_version_id, recipe.title, recipe.description = fallback.id, fb_data.title, fb_data.description
-
-    recipe.updated_at = utcnow()
-    db.flush()
-    db.delete(target)
-    db.commit()
-    return VersionDeleteOut(deleted_version_id=version_id, current_version_id=recipe.current_version_id)
+    return delete_version_and_relink(db, recipe_id, version_id)
 
 
 @router.get("/compare", response_model=CompareVersionsOut)
@@ -184,4 +149,7 @@ def preview_version_diff(recipe_id: str, payload: DiffPreviewRequest, db: Sessio
 @router.post("/versions/draft", response_model=DraftVersionResponse)
 async def draft_next_version(recipe_id: str, payload: DraftVersionRequest):
     """Ask the active LLM to propose v(N+1) from cook notes/chat/instructions."""
-    return await version_drafter.draft_version(recipe_id, payload)
+    try:
+        return await version_drafter.draft_version(recipe_id, payload)
+    except llm_client.LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

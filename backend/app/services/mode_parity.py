@@ -5,8 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas import PrepTaskItem, RecipeData, StepItem, ensure_item_ids, sanitize_step_bowl_refs
+from app.schemas import PrepTaskItem, RecipeData, StepItem
 from app.services import llm_client
+from app.services.prep_planner import ensure_item_ids, sanitize_step_bowl_refs
 from app.services.context_builder import format_recipe_markdown
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,

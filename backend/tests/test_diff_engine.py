@@ -10,8 +10,8 @@ from app.schemas import (
     RecipeCreate,
     RecipeData,
     StepItem,
-    ensure_item_ids,
 )
+from app.services.prep_planner import ensure_item_ids
 from app.services.diff_engine import (
     compute_recipe_diff,
     compute_word_diff_tokens,
@@ -328,7 +328,8 @@ def test_ensure_item_ids_resolves_one_based_ingredient_refs_without_remapping_de
 
 
 def test_prep_task_bowls_coercion_diff_and_context_markdown():
-    from app.schemas import RecipeDiff, ensure_item_ids
+    from app.services.prep_planner import ensure_item_ids
+    from app.schemas import RecipeDiff
     from app.services.context_builder import format_recipe_markdown
 
     # Coerce color synonyms, unknown colors, collapse internal whitespace, ignore non-scalars, and truncate >60-char labels
@@ -455,7 +456,7 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
 
 
 def test_prep_as_you_go_time_budget_guardrail_and_diffs():
-    from app.schemas import ensure_item_ids, safe_during_step_budget_minutes
+    from app.services.prep_planner import ensure_item_ids, safe_during_step_budget_minutes
     from app.services.context_builder import format_recipe_markdown
 
     # Safety budget never allows prep in untimed or <5 min gaps, and preserves headroom
@@ -581,7 +582,7 @@ def test_prep_as_you_go_time_budget_guardrail_and_diffs():
 
 
 def test_bowl_letter_mapping_and_step_ref_sanitization():
-    from app.schemas import bowl_index_to_letter, get_bowl_letter_map, sanitize_step_bowl_refs
+    from app.services.prep_planner import bowl_index_to_letter, get_bowl_letter_map, sanitize_step_bowl_refs
 
     assert bowl_index_to_letter(0) == "A"
     assert bowl_index_to_letter(1) == "B"

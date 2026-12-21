@@ -118,7 +118,7 @@ def _extract_structured_content(data: dict[str, Any]) -> tuple[dict[str, Any] | 
     for block in blocks:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+        if block.get("type") == "tool_use" and block.get("name") == "emit_result" and isinstance(block.get("input"), dict):
             return block["input"], ""
         if block.get("type") == "text" and isinstance(block.get("text"), str):
             text_parts.append(block["text"])

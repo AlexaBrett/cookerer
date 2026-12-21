@@ -18,10 +18,6 @@ def coerce_opt_str(v: Any) -> str | None:
     return (str(v).strip() or None) if v is not None else None
 
 
-def coerce_optional_int(v: Any) -> Any:
-    return None if v is None or (isinstance(v, str) and not v.strip()) else v
-
-
 def validate_http_url(v: Any) -> str | None:
     if v is None or not (cleaned := str(v).strip()):
         return None
@@ -47,5 +43,4 @@ TrimmedStr = Annotated[str, BeforeValidator(coerce_str)]
 StrippedText = Annotated[str, BeforeValidator(strip_if_str)]
 OptStrippedText = Annotated[str | None, BeforeValidator(lambda v: None if v is None else strip_if_str(v))]
 OptTrimmedStr = Annotated[str | None, BeforeValidator(coerce_opt_str)]
-OptInt = Annotated[int | None, BeforeValidator(coerce_optional_int)]
 OptHttpUrl = Annotated[str | None, BeforeValidator(validate_http_url)]

@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 import httpx
 from pydantic import BaseModel
 
-from app.services.llm_http import LLMError, is_blocked_local_ip, validate_endpoint_base_url
+from app.services.llm_http import LLMError
 from app.services.safe_http import (
     err_detail,
     extract_json_block,
@@ -15,6 +15,7 @@ from app.services.safe_http import (
     request_pinned,
     resolve_pinned_endpoint,
     stream_pinned,
+    validate_endpoint_base_url,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -36,9 +37,7 @@ async def _ensure_ollama_host_safe(
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     """Resolve and pin hostname/alternate IP forms to block link-local/metadata/multicast targets."""
     try:
-        return await resolve_pinned_endpoint(
-            safe_url, is_blocked_ip=is_blocked_local_ip, service_label="Ollama", transport=transport
-        )
+        return await resolve_pinned_endpoint(safe_url, service_label="Ollama", transport=transport)
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
 
@@ -51,7 +50,7 @@ async def _prepare_request(
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
     pinned_bases, host_headers, extensions = await _ensure_ollama_host_safe(safe_url, transport=transport)
-    return safe_url, pinned_bases, host_headers, extensions, make_client_kwargs(timeout, transport, follow_redirects=False)
+    return safe_url, pinned_bases, host_headers, extensions, make_client_kwargs(timeout, transport)
 
 
 async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:

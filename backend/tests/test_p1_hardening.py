@@ -21,7 +21,6 @@ from app.services import (
     image_store,
     kitchen_math,
     llm_client,
-    llm_http,
     mode_parity,
     ollama_client,
     safe_http,
@@ -175,16 +174,14 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
     ]
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
     bases, hdrs, ext = await safe_http.resolve_pinned_endpoint(
-        "https://api.example.com:443/v1", is_blocked_ip=llm_http.is_blocked_local_ip, service_label="Endpoint"
+        "https://api.example.com:443/v1", service_label="Endpoint"
     )
     assert bases == ["https://127.0.0.1:443/v1", "https://[::1]:443/v1"]
     assert hdrs == {"Host": "api.example.com"}
     assert ext == {"sni_hostname": "api.example.com"}
 
     # IP literal omits sni_hostname
-    _, _, ip_ext = await safe_http.resolve_pinned_endpoint(
-        "http://127.0.0.1:11434", is_blocked_ip=llm_http.is_blocked_local_ip, service_label="Ollama"
-    )
+    _, _, ip_ext = await safe_http.resolve_pinned_endpoint("http://127.0.0.1:11434", service_label="Ollama")
     assert ip_ext == {}
 
     # Failover tries second pinned IP on ConnectError

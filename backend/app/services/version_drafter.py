@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import re
 
-from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 import app.db as db_module
@@ -17,18 +16,17 @@ from app.schemas import (
     RecipeData,
     RecipeDiff,
     StrippedText,
-    ensure_item_ids,
 )
 from app.services import llm_client, mode_parity
 from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown, strip_chat_action_tags
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.kitchen_math import compute_verified_kitchen_math
+from app.services.prep_planner import ensure_item_ids
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
     JIT_PREP_RULES,
     PREP_BOWL_RULES,
-    sanitize_recipe_step_bowls,
 )
 from app.services.recipe_repo import load_recipe_and_version
 
@@ -135,8 +133,9 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
         recipe, versions, base_ver = load_recipe_and_version(
             db, recipe_id, payload.base_version_id or None, include_notes=True, missing_version_detail="Base version not found."
         )
+        base_data = RecipeData.model_validate(base_ver.data_json)
         system_prompt, _ = build_recipe_system_prompt(
-            recipe, versions, recipe.notes if payload.include_notes else [], base_ver
+            recipe, versions, recipe.notes if payload.include_notes else [], base_ver, active_data=base_data
         )
         if payload.chat_history is not None:
             turns, heading = payload.chat_history[-10:], "\n\nRecent update chat discussion:\n"
@@ -155,7 +154,7 @@ def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):
         lines = [f"{t.role.upper()}: {c}" for t in turns if (c := strip_chat_action_tags(t.content))]
         chat_snippet = (heading + "\n".join(lines)) if lines else ""
         return (
-            base_ver.id, base_ver.version_number, RecipeData.model_validate(base_ver.data_json),
+            base_ver.id, base_ver.version_number, base_data,
             system_prompt, chat_snippet, get_effective_llm_config(db),
         )
 
@@ -193,18 +192,14 @@ async def draft_version(recipe_id: str, payload: DraftVersionRequest) -> DraftVe
         f"Instruction: {user_goal}{draft_snippet}{chat_snippet}\n"
     )
     verified_math = compute_verified_kitchen_math(user_goal, clean_draft or base_data)
-    try:
-        envelope = await llm_client.chat_structured(
-            config=llm_cfg,
-            messages=[{"role": "system", "content": system_prompt + verified_math}, {"role": "user", "content": draft_prompt}],
-            response_model=_DraftVersionEnvelope,
-            temperature=0.2,
-        )
-    except llm_client.LLMError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    envelope = await llm_client.chat_structured(
+        config=llm_cfg,
+        messages=[{"role": "system", "content": system_prompt + verified_math}, {"role": "user", "content": draft_prompt}],
+        response_model=_DraftVersionEnvelope,
+        temperature=0.2,
+    )
 
-    proposed = sanitize_recipe_step_bowls(ensure_item_ids(envelope.proposed_data))
-    proposed, _, _ = await mode_parity.verify_and_reconcile_modes(llm_cfg, proposed, authoritative="both")
+    proposed, _, _ = await mode_parity.verify_and_reconcile_modes(llm_cfg, envelope.proposed_data, authoritative="both")
     proposed = proposed.model_copy(update={"mode_sync_stale": ""})
     diff = compute_recipe_diff(base_data, proposed)
 

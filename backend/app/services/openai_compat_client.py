@@ -11,9 +11,7 @@ from pydantic import BaseModel
 from app.services.llm_http import (
     LLMError,
     extract_api_error_message,
-    is_blocked_local_ip,
     iter_sse_data,
-    validate_endpoint_base_url,
     validate_printable_api_key,
 )
 from app.services.safe_http import (
@@ -23,6 +21,7 @@ from app.services.safe_http import (
     request_pinned,
     resolve_pinned_endpoint,
     stream_pinned,
+    validate_endpoint_base_url,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -52,9 +51,7 @@ async def _ensure_host_safe(
     safe_url: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     try:
-        return await resolve_pinned_endpoint(
-            safe_url, is_blocked_ip=is_blocked_local_ip, service_label="Endpoint", transport=transport
-        )
+        return await resolve_pinned_endpoint(safe_url, service_label="Endpoint", transport=transport)
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
 
@@ -80,7 +77,7 @@ async def _prepare(
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
     pinned_bases, host_headers, extensions = await _ensure_host_safe(safe_url, transport=transport)
-    return safe_url, pinned_bases, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport, follow_redirects=False)
+    return safe_url, pinned_bases, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport)
 
 
 async def list_models(

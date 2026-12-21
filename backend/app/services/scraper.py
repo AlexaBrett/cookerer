@@ -11,8 +11,9 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from app.schemas import IngredientItem, RecipeData, StepItem, ensure_item_ids
+from app.schemas import IngredientItem, RecipeData, StepItem
 from app.services import safe_http
+from app.services.prep_planner import ensure_item_ids
 
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024  # 3 MB cap to prevent memory DoS
 MAX_EXTRACTED_CHARS = 16000

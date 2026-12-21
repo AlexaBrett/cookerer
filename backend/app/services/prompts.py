@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from app.schemas import RecipeData, get_bowl_letter_map, sanitize_step_bowl_refs
+from app.schemas import RecipeData
+from app.services.prep_planner import get_bowl_letter_map, sanitize_step_bowl_refs
 
 # Shared culinary prompt building blocks used across ingest, version drafting,
 # Mise en Place generation, and dual-mode parity sync.

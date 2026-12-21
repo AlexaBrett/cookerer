@@ -126,6 +126,14 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
     )
 
 
+def read_effective_llm_config() -> LLMConfig:
+    """Read effective LLM config in a short-lived DB session (for async route handlers)."""
+    import app.db as db_module
+
+    with db_module.db_session() as db:
+        return get_effective_llm_config(db)
+
+
 def get_effective_whisper_config(db: Session) -> tuple[str, str]:
     """Return (whisper_base_url, whisper_model). Explicit empty DB override disables Whisper."""
     ov = _load_overrides(db, ["whisper_base_url", "whisper_model"])
