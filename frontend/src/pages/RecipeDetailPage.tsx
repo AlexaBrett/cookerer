@@ -21,6 +21,7 @@ import { buildPrepAsYouGoPlan, groupInlinePrepTasks, groupPrepTasksByBowl } from
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { useSetRecipeHeaderActions } from '../utils/recipeHeaderContext';
 import { errMsg, getSafeExternalUrl, groupIngredients } from '../utils/recipeHelpers';
+import { clampScaleFactor, formatScaleFactor, isScaled, scaleRecipeData } from '../utils/recipeScaler';
 
 function readNavState(state: unknown) {
   const raw = state && typeof state === 'object' ? (state as Record<string, unknown>) : null;
@@ -90,13 +91,16 @@ function RecipeDetailError({ error }: { error: string | null }) {
 }
 
 function RecipeDetailLeftColumn({
-  detail, activeVer, parentVer, miseEnPlaceEnabled, useCookbookProse, showInlineDiff, showRawSource,
+  detail, activeVer, scaledData, scaleFactor, onScaleChange, parentVer, miseEnPlaceEnabled, useCookbookProse, showInlineDiff, showRawSource,
   safeSourceUrl, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups,
   thumbAction, generatingPrep, syncingModes,
   onSetActionError, onRunThumbAction, onAbortThumbnail, onGeneratePrep, onSyncStaleMode, onOpenCookMode, onDraftScaled, onToggleRawSource,
 }: {
   detail: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>;
   activeVer: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>['active_version'];
+  scaledData: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>['active_version']['data'];
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
   parentVer: VersionSummaryOut | null;
   miseEnPlaceEnabled: boolean;
   useCookbookProse: boolean;
@@ -119,7 +123,8 @@ function RecipeDetailLeftColumn({
   onDraftScaled: (instruction: string) => void;
   onToggleRawSource: () => void;
 }) {
-  const data = activeVer.data;
+  const baseData = activeVer.data;
+  const data = scaledData;
   return (
     <div className="space-y-6 lg:col-span-7">
       <RecipePhotoCard
@@ -138,7 +143,13 @@ function RecipeDetailLeftColumn({
         onRemove={() => void onRunThumbAction('remove', (sig) => api.deleteRecipeThumbnail(detail.id, sig), 'Could not remove recipe photo.')}
       />
 
-      <RecipeMetadataBar data={data} safeSourceUrl={safeSourceUrl} />
+      <RecipeMetadataBar
+        data={data}
+        baseServingsText={baseData.servings}
+        scaleFactor={scaleFactor}
+        onResetScale={() => onScaleChange(1)}
+        safeSourceUrl={safeSourceUrl}
+      />
 
       {showInlineDiff && activeVer.diff_from_parent && (
         <Card tone="terracotta">
@@ -152,8 +163,9 @@ function RecipeDetailLeftColumn({
       )}
 
       <RecipeIngredientsCard
-        ingredients={data.ingredients}
-        servings={data.servings}
+        baseServings={baseData.servings}
+        scaleFactor={scaleFactor}
+        onScaleChange={onScaleChange}
         totalCount={data.ingredients.length}
         groupedIngredients={groupedIngredients}
         ingredientBowls={prepBowlData.ingredientBowls}
@@ -166,6 +178,7 @@ function RecipeDetailLeftColumn({
           data={data}
           groups={prepBowlData.groups}
           hasBowls={prepBowlData.hasBowls}
+          scaleFactor={scaleFactor}
           generatingPrep={generatingPrep}
           syncingModes={syncingModes}
           onGenerate={onGeneratePrep}
@@ -176,6 +189,7 @@ function RecipeDetailLeftColumn({
 
       <RecipeMethodCard
         data={data}
+        scaleFactor={scaleFactor}
         miseEnPlaceEnabled={miseEnPlaceEnabled}
         useCookbookProse={useCookbookProse}
         bowlByLetter={prepBowlData.bowlByLetter}
@@ -228,6 +242,32 @@ function useRecipeQueries(
   return { recipeQuery, chatQuery, compareQuery };
 }
 
+function useScaledRecipeDerived(
+  activeVer: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>['active_version'] | undefined,
+  scaleFactor: number
+) {
+  const scaledData = useMemo(
+    () => (activeVer ? scaleRecipeData(activeVer.data, scaleFactor) : null),
+    [activeVer, scaleFactor]
+  );
+  const groupedIngredients = useMemo(() => (scaledData ? groupIngredients(scaledData.ingredients) : []), [scaledData]);
+  const prepBowlData = useMemo(() => groupPrepTasksByBowl(scaledData?.prep_tasks ?? [], scaledData?.ingredients), [scaledData]);
+  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(scaledData?.prep_tasks ?? [], scaledData?.steps ?? []), [scaledData]);
+  const upfrontInlineGroups = useMemo(() => groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId), [prepAsYouGoPlan]);
+  return { scaledData, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups };
+}
+
+function useRecipeScale(recipeId: string | undefined) {
+  const [scaleState, setScaleState] = useState<{ recipeId: string | undefined; factor: number }>({ recipeId, factor: 1 });
+  const scaleFactor = scaleState.recipeId === recipeId ? scaleState.factor : 1;
+  const setScaleFactor = useCallback(
+    (factor: number) => setScaleState({ recipeId, factor: clampScaleFactor(factor) }),
+    [recipeId]
+  );
+  const resetScale = useCallback(() => setScaleState({ recipeId, factor: 1 }), [recipeId]);
+  return { scaleFactor, setScaleFactor, resetScale };
+}
+
 export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -248,6 +288,7 @@ export function RecipeDetailPage() {
   const [showRawSource, setShowRawSource] = useState(false);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [compareState, setCompareState] = useState<{ recipeId: string | undefined; fromId: string; toId: string } | null>(null);
+  const { scaleFactor, setScaleFactor, resetScale } = useRecipeScale(id);
   const [pendingTimer, setPendingTimer] = useState<PendingKitchenTimer | null>(null);
   const pendingTimerSeqRef = useRef(0);
   const comparePair = compareState?.recipeId === id ? compareState : null;
@@ -271,8 +312,9 @@ export function RecipeDetailPage() {
   viewedVersionIdRef.current = viewedVersionId ?? activeVer?.id;
 
   const actions = useRecipeDetailActions({
-    id, detail, viewedVersionId, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
+    id, detail, viewedVersionId, scaleFactor, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
     rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState,
+    onResetScale: resetScale,
     onDeletedRecipe: () => navigate('/'),
   });
 
@@ -293,6 +335,7 @@ export function RecipeDetailPage() {
       chat.reset();
       actions.abortThumbnail();
       setVersionState({ recipeId: id, versionId: nav.versionId });
+      resetScale();
       setActionError(null);
       setCompareState(null);
       setPendingTimer(null);
@@ -306,7 +349,7 @@ export function RecipeDetailPage() {
       actions.thumbAbortRef.current?.abort();
       actions.thumbAbortRef.current = null;
     };
-  }, [id, actions.abortInFlightRecipeTasks, actions.abortThumbnail, actions.prepAbortRef, actions.syncAbortRef, actions.thumbAbortRef, chat.reset]);
+  }, [id, resetScale, actions.abortInFlightRecipeTasks, actions.abortThumbnail, actions.prepAbortRef, actions.syncAbortRef, actions.thumbAbortRef, chat.reset]);
 
   useEffect(() => {
     if (!chatQuery.data) return;
@@ -375,10 +418,8 @@ export function RecipeDetailPage() {
     () => (detail && activeVer?.parent_version_id ? detail.versions.find((v) => v.id === activeVer.parent_version_id) ?? null : null),
     [detail, activeVer]
   );
-  const groupedIngredients = useMemo(() => (activeVer ? groupIngredients(activeVer.data.ingredients) : []), [activeVer]);
-  const prepBowlData = useMemo(() => groupPrepTasksByBowl(activeVer?.data.prep_tasks ?? [], activeVer?.data.ingredients), [activeVer]);
-  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(activeVer?.data.prep_tasks ?? [], activeVer?.data.steps ?? []), [activeVer]);
-  const upfrontInlineGroups = useMemo(() => groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId), [prepAsYouGoPlan]);
+  const { scaledData, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups } =
+    useScaledRecipeDerived(activeVer, scaleFactor);
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
 
   const savedNoteContents = useMemo(
@@ -387,11 +428,12 @@ export function RecipeDetailPage() {
   );
 
   if (loading) return <RecipeDetailLoading />;
-  if (!detail || !activeVer) return <RecipeDetailError error={error} />;
+  if (!detail || !activeVer || !scaledData) return <RecipeDetailError error={error} />;
 
   const data = activeVer.data;
   const hasCookbookSteps = (data.cookbook_steps?.length ?? 0) > 0;
   const useCookbookProse = !miseEnPlaceEnabled && hasCookbookSteps;
+  const scaleStatusNote = isScaled(scaleFactor) ? `Scaled ${formatScaleFactor(scaleFactor)}` : undefined;
 
   const handleSaveNoteFromChat = async (content: string) => {
     if (!id) return;
@@ -432,6 +474,8 @@ export function RecipeDetailPage() {
           recipeTitle={data.title}
           versionNumber={activeVer.version_number}
           data={data}
+          scaleFactor={scaleFactor}
+          onScaleChange={setScaleFactor}
           stage={cookStage}
           onStageChange={changeCookStage}
           miseEnPlaceEnabled={miseEnPlaceEnabled}
@@ -454,7 +498,7 @@ export function RecipeDetailPage() {
           hasCookbookSteps={hasCookbookSteps}
           showInlineDiff={showInlineDiff}
           deletingRecipe={actions.deleteRecipeMutation.isPending}
-          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
+          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); resetScale(); setViewedVersionId(versionId); }}
           onOpenCookMode={() => openCookMode()}
           onOpenUpdatePage={() => openUpdatePage()}
           onToggleInlineDiff={() => setShowInlineDiff((v) => !v)}
@@ -481,6 +525,9 @@ export function RecipeDetailPage() {
           <RecipeDetailLeftColumn
             detail={detail}
             activeVer={activeVer}
+            scaledData={scaledData}
+            scaleFactor={scaleFactor}
+            onScaleChange={setScaleFactor}
             parentVer={parentVer}
             miseEnPlaceEnabled={miseEnPlaceEnabled}
             useCookbookProse={useCookbookProse}
@@ -510,12 +557,12 @@ export function RecipeDetailPage() {
             detail={detail}
             activeVer={activeVer}
             nextVersionNumber={nextVersionNumber}
-            chatProps={{ ...sharedChatProps, onStartTimer: handleStartTimerFromDetailChat }}
+            chatProps={{ ...sharedChatProps, contextStatusNote: scaleStatusNote, onStartTimer: handleStartTimerFromDetailChat }}
             deletingVersionId={resolveDeletingVersionId(actions.deleteVersionMutation)}
             onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await actions.invalidateRecipe(id, true); }}
             onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
             onDraftFromNotes={() => openUpdatePage('notes')}
-            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
+            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); resetScale(); setViewedVersionId(versionId); }}
             onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
             onDeleteVersion={handleDeleteVersion}
             onCompareVersions={(aId, bId) => {

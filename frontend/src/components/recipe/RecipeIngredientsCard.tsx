@@ -1,12 +1,25 @@
 import { useState } from 'react';
-import { Clock, ExternalLink, Scale, Users } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Clock, ExternalLink, RotateCcw, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
-import { KitchenToolsPanel } from '../cook/KitchenToolsPanel';
-import { BowlPill, Button, Card } from '../ui';
+import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
+import { UnitConverterCard } from '../cook/KitchenToolsPanel';
+import { Badge, BowlPill, Button, Card } from '../ui';
+import { RecipeScaleControls } from './RecipeScaleControls';
 
-export function RecipeMetadataBar({ data, safeSourceUrl }: { data: RecipeData; safeSourceUrl: string | null }) {
-  const hasMetadata = Boolean(data.servings || data.prep_time_minutes != null || data.cook_time_minutes != null || safeSourceUrl);
+interface RecipeMetadataBarProps {
+  data: RecipeData;
+  baseServingsText?: string;
+  scaleFactor: number;
+  onResetScale: () => void;
+  safeSourceUrl: string | null;
+}
+
+export function RecipeMetadataBar({
+  data, baseServingsText, scaleFactor, onResetScale, safeSourceUrl,
+}: RecipeMetadataBarProps) {
+  const scaled = isScaled(scaleFactor);
+  const hasMetadata = Boolean(data.servings || scaled || data.prep_time_minutes != null || data.cook_time_minutes != null || safeSourceUrl);
   if (!hasMetadata) return null;
 
   return (
@@ -14,7 +27,24 @@ export function RecipeMetadataBar({ data, safeSourceUrl }: { data: RecipeData; s
       {data.servings && (
         <span className="inline-flex items-center gap-1.5 text-ink">
           <Users className="h-4 w-4 text-terracotta" />
-          <strong>{data.servings}</strong>
+          <strong className={scaled ? 'text-terracotta-dark' : undefined}>{data.servings}</strong>
+          {scaled && baseServingsText && baseServingsText !== data.servings && (
+            <span className="text-xs text-ink-muted">(base: {baseServingsText})</span>
+          )}
+        </span>
+      )}
+      {scaled && (
+        <span className="inline-flex items-center gap-1.5">
+          <Badge tone="terracotta" mono>{formatScaleFactor(scaleFactor)} scaled</Badge>
+          <button
+            type="button"
+            onClick={onResetScale}
+            aria-label="Reset recipe scale to 1×"
+            className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink"
+            title="Reset to original 1× recipe"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" /> Reset
+          </button>
         </span>
       )}
       {data.prep_time_minutes != null && (
@@ -44,8 +74,9 @@ export function RecipeMetadataBar({ data, safeSourceUrl }: { data: RecipeData; s
 }
 
 interface RecipeIngredientsCardProps {
-  ingredients: IngredientItem[];
-  servings?: string;
+  baseServings?: string;
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
   totalCount: number;
   groupedIngredients: [string, IngredientItem[]][];
   ingredientBowls: Map<string, IngredientBowlBadge[]>;
@@ -53,10 +84,20 @@ interface RecipeIngredientsCardProps {
   onDraftScaled?: (instruction: string) => void;
 }
 
+type IngredientToolPanel = 'scale' | 'convert' | null;
+
+function resolveScaleButtonVariant(open: boolean, scaled: boolean) {
+  if (open) return 'softSage' as const;
+  return scaled ? 'softTerracotta' as const : 'secondary' as const;
+}
+
 export function RecipeIngredientsCard({
-  ingredients, servings, totalCount, groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
+  baseServings, scaleFactor, onScaleChange, totalCount,
+  groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
 }: RecipeIngredientsCardProps) {
-  const [showTools, setShowTools] = useState(false);
+  const [openTool, setOpenTool] = useState<IngredientToolPanel>(null);
+  const scaled = isScaled(scaleFactor);
+  const toggleTool = (tool: Exclude<IngredientToolPanel, null>) => setOpenTool((cur) => (cur === tool ? null : tool));
 
   return (
     <Card as="section" padding="lg" className="space-y-4">
@@ -65,24 +106,39 @@ export function RecipeIngredientsCard({
           <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>
           <span className="font-mono text-xs text-ink-muted">{totalCount} items</span>
         </div>
-        <Button
-          variant={showTools ? 'softSage' : 'secondary'}
-          size="xs"
-          aria-expanded={showTools}
-          onClick={() => setShowTools((v) => !v)}
-          icon={<Scale className="h-3.5 w-3.5" aria-hidden="true" />}
-        >
-          Scale &amp; Convert
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant={resolveScaleButtonVariant(openTool === 'scale', scaled)}
+            size="xs"
+            aria-expanded={openTool === 'scale'}
+            onClick={() => toggleTool('scale')}
+            icon={<ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            {scaled ? `Scale · ${formatScaleFactor(scaleFactor)}` : 'Scale'}
+          </Button>
+          <Button
+            variant={openTool === 'convert' ? 'softSage' : 'secondary'}
+            size="xs"
+            aria-expanded={openTool === 'convert'}
+            onClick={() => toggleTool('convert')}
+            icon={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            Unit Converter
+          </Button>
+        </div>
       </div>
-      {showTools && (
-        <KitchenToolsPanel
-          ingredients={ingredients}
-          servings={servings}
+
+      {openTool === 'scale' && (
+        <RecipeScaleControls
+          servings={baseServings}
+          scaleFactor={scaleFactor}
+          onScaleChange={onScaleChange}
           onDraftScaled={onDraftScaled}
-          onClose={() => setShowTools(false)}
         />
       )}
+
+      {openTool === 'convert' && <UnitConverterCard onClose={() => setOpenTool(null)} />}
+
       {groupedIngredients.map(([group, items]) => (
         <div key={group} className="space-y-2">
           {groupedIngredients.length > 1 && (
@@ -96,7 +152,7 @@ export function RecipeIngredientsCard({
                 <li key={ing.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span>
-                      {qty && <strong className="font-semibold text-ink">{qty} </strong>}
+                      {qty && <strong className={`font-semibold ${scaled ? 'text-terracotta-dark' : 'text-ink'}`}>{qty} </strong>}
                       <span className="text-ink">{ing.item}</span>
                     </span>
                     {miseEnPlaceEnabled && bowls.map((b) => (

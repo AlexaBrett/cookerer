@@ -37,7 +37,7 @@ export interface IngredientDensityOption {
 export const US_CUP_ML = 236.5882365;
 export const METRIC_CUP_ML = 250.0;
 
-// Aligned 1:1 with backend/app/services/kitchen_math.py (USDA FoodData Central & King Arthur Baking).
+// Aligned 1:1 with backend/app/services/kitchen_math/densities.py (USDA FoodData Central & King Arthur Baking).
 export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'water', label: 'Water', gramsPerCup: US_CUP_ML },
   { id: 'milk', label: 'Milk', gramsPerCup: 244 },
@@ -159,7 +159,7 @@ export function parseKitchenNumber(raw: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
-function formatFixedDecimal(val: number, decimals: number): string {
+export function formatFixedDecimal(val: number, decimals: number): string {
   const neg = val < 0;
   const [coeff, expStr] = String(Math.abs(val)).toLowerCase().split('e');
   const exp = expStr ? Number(expStr) : 0;

@@ -2,10 +2,12 @@ import type { ReactNode } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import type { IngredientItem, PrepTaskItem } from '../../types/recipe';
 import type { IngredientBowlBadge, PrepBowlGroup } from '../../utils/prepBowls';
+import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { PrepBowlGrid } from '../PrepBowlGrid';
-import { Alert, BowlPill, Button, Card, CheckRow, ProgressBar } from '../ui';
+import { Alert, Badge, BowlPill, Button, Card, CheckRow, ProgressBar } from '../ui';
 
 interface CookPrepStageProps {
+  scaleFactor?: number;
   prepPercent: number;
   prepError: string | null;
   savePrepButton: ReactNode;
@@ -26,11 +28,12 @@ interface CookPrepStageProps {
 }
 
 export function CookPrepStage({
-  prepPercent, prepError, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep,
+  scaleFactor = 1, prepPercent, prepError, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep,
   effectivePrepTasks, prepBowlGroups, hasBowls, checkedPrep, checkedIngredients,
   groupedIngredients, ingredientBowls, onTogglePrepTask, onToggleBowlTasks, onToggleIngredient,
   onStartCookSteps,
 }: CookPrepStageProps) {
+  const scaled = isScaled(scaleFactor);
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <Card tone="sageSolid">
@@ -69,7 +72,10 @@ export function CookPrepStage({
         </Card>
 
         <Card as="section" className="space-y-4">
-          <h4 className="font-display text-lg font-semibold text-ink">Gather &amp; Measure Ingredients</h4>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-display text-lg font-semibold text-ink">Gather &amp; Measure Ingredients</h4>
+            {scaled && <Badge tone="terracotta" mono>{formatScaleFactor(scaleFactor)}</Badge>}
+          </div>
           {groupedIngredients.map(([group, items]) => (
             <div key={group} className="space-y-2">
               {groupedIngredients.length > 1 && <h5 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{group}</h5>}
@@ -82,7 +88,7 @@ export function CookPrepStage({
                     <li key={ing.id}>
                       <CheckRow checked={done} onToggle={() => onToggleIngredient(ing.id)}>
                         <span className={`block text-base ${done ? 'line-through' : ''}`}>
-                          {qty && <strong className="font-semibold">{qty} </strong>}
+                          {qty && <strong className={`font-semibold ${scaled && !done ? 'text-terracotta-dark' : ''}`}>{qty} </strong>}
                           {ing.item}
                           {ing.notes && <span className="text-sm text-ink-muted"> — {ing.notes}</span>}
                         </span>

@@ -12,11 +12,13 @@ import {
   isAbortError,
   type GeneratedPrepPayload,
 } from '../utils/recipeHelpers';
+import { isScaled } from '../utils/recipeScaler';
 
 interface UseRecipeDetailActionsArgs {
   id: string | undefined;
   detail: RecipeDetailOut | null;
   viewedVersionId: string | undefined;
+  scaleFactor?: number;
   chat: ReturnType<typeof useStreamingChat>;
   mountedRef: MutableRefObject<boolean>;
   activeRecipeIdRef: MutableRefObject<string | undefined>;
@@ -26,12 +28,13 @@ interface UseRecipeDetailActionsArgs {
   setActionError: (err: string | null) => void;
   setShowInlineDiff: (show: boolean) => void;
   setCompareState: Dispatch<SetStateAction<{ recipeId: string | undefined; fromId: string; toId: string } | null>>;
+  onResetScale: () => void;
   onDeletedRecipe: () => void;
 }
 
 export function useRecipeDetailActions({
-  id, detail, viewedVersionId, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
-  rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onDeletedRecipe,
+  id, detail, viewedVersionId, scaleFactor = 1, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
+  rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onResetScale, onDeletedRecipe,
 }: UseRecipeDetailActionsArgs) {
   const queryClient = useQueryClient();
   const [generatingPrep, setGeneratingPrep] = useState(false);
@@ -73,7 +76,10 @@ export function useRecipeDetailActions({
     onSuccess: (_, { targetId, versionId }) => {
       const switchingKey = mountedRef.current && activeRecipeIdRef.current === targetId && rawViewedVersionIdRef.current !== versionId;
       void invalidateRecipe(targetId, true, switchingKey ? 'none' : 'active');
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) setViewedVersionId(versionId);
+      if (mountedRef.current && activeRecipeIdRef.current === targetId) {
+        if (switchingKey) onResetScale();
+        setViewedVersionId(versionId);
+      }
     },
     onError: (err, { targetId }) => {
       if (mountedRef.current && activeRecipeIdRef.current === targetId) setActionError(errMsg(err, 'Failed to set active version.'));
@@ -98,6 +104,7 @@ export function useRecipeDetailActions({
         if (deletingViewed) {
           abortInFlightRecipeTasks();
           setShowInlineDiff(false);
+          onResetScale();
           if (switchingKey) setViewedVersionId(nextViewedId);
         }
       }
@@ -255,7 +262,12 @@ export function useRecipeDetailActions({
       (handlers, sig) =>
         api.streamChat(
           targetId,
-          { message, version_id: detail.active_version.id, ...(cookContext ? { cook_context: cookContext } : {}) },
+          {
+            message,
+            version_id: detail.active_version.id,
+            ...(cookContext ? { cook_context: cookContext } : {}),
+            ...(isScaled(scaleFactor) ? { scale_factor: scaleFactor } : {}),
+          },
           handlers,
           sig
         ),
