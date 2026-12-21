@@ -163,7 +163,6 @@ function RecipeDetailLeftColumn({
       )}
 
       <RecipeIngredientsCard
-        ingredients={baseData.ingredients}
         baseServings={baseData.servings}
         scaleFactor={scaleFactor}
         onScaleChange={onScaleChange}
@@ -243,17 +242,6 @@ function useRecipeQueries(
   return { recipeQuery, chatQuery, compareQuery };
 }
 
-function useRecipeScaleState(recipeId: string | undefined, versionId: string | undefined) {
-  const [scaleState, setScaleState] = useState<{ versionKey: string; factor: number }>({ versionKey: '', factor: 1 });
-  const versionKey = `${recipeId ?? ''}:${versionId ?? ''}`;
-  const scaleFactor = scaleState.versionKey === versionKey ? scaleState.factor : 1;
-  const setScaleFactor = useCallback(
-    (factor: number) => setScaleState({ versionKey, factor: clampScaleFactor(factor) }),
-    [versionKey]
-  );
-  return { scaleFactor, setScaleFactor };
-}
-
 function useScaledRecipeDerived(
   activeVer: NonNullable<ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getRecipe>>>>['data']>['active_version'] | undefined,
   scaleFactor: number
@@ -289,6 +277,9 @@ export function RecipeDetailPage() {
   const [showRawSource, setShowRawSource] = useState(false);
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [compareState, setCompareState] = useState<{ recipeId: string | undefined; fromId: string; toId: string } | null>(null);
+  const [scaleFactor, setRawScaleFactor] = useState(1);
+  const setScaleFactor = useCallback((factor: number) => setRawScaleFactor(clampScaleFactor(factor)), []);
+  const resetScale = useCallback(() => setRawScaleFactor(1), []);
   const [pendingTimer, setPendingTimer] = useState<PendingKitchenTimer | null>(null);
   const pendingTimerSeqRef = useRef(0);
   const comparePair = compareState?.recipeId === id ? compareState : null;
@@ -310,11 +301,11 @@ export function RecipeDetailPage() {
   const detail = recipeQuery.data ?? null;
   const activeVer = detail?.active_version;
   viewedVersionIdRef.current = viewedVersionId ?? activeVer?.id;
-  const { scaleFactor, setScaleFactor } = useRecipeScaleState(id, activeVer?.id);
 
   const actions = useRecipeDetailActions({
     id, detail, viewedVersionId, scaleFactor, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
     rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState,
+    onResetScale: resetScale,
     onDeletedRecipe: () => navigate('/'),
   });
 
@@ -335,6 +326,7 @@ export function RecipeDetailPage() {
       chat.reset();
       actions.abortThumbnail();
       setVersionState({ recipeId: id, versionId: nav.versionId });
+      setRawScaleFactor(1);
       setActionError(null);
       setCompareState(null);
       setPendingTimer(null);
@@ -497,7 +489,7 @@ export function RecipeDetailPage() {
           hasCookbookSteps={hasCookbookSteps}
           showInlineDiff={showInlineDiff}
           deletingRecipe={actions.deleteRecipeMutation.isPending}
-          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
+          onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); resetScale(); setViewedVersionId(versionId); }}
           onOpenCookMode={() => openCookMode()}
           onOpenUpdatePage={() => openUpdatePage()}
           onToggleInlineDiff={() => setShowInlineDiff((v) => !v)}
@@ -561,8 +553,8 @@ export function RecipeDetailPage() {
             onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await actions.invalidateRecipe(id, true); }}
             onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
             onDraftFromNotes={() => openUpdatePage('notes')}
-            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); setViewedVersionId(versionId); }}
-            onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
+            onSelectVersion={(versionId) => { actions.abortInFlightRecipeTasks(); setActionError(null); setPendingTimer(null); resetScale(); setViewedVersionId(versionId); }}
+            onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); resetScale(); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
             onDeleteVersion={handleDeleteVersion}
             onCompareVersions={(aId, bId) => {
               const [fromId, toId] = orderComparePair(detail.versions, aId, bId);

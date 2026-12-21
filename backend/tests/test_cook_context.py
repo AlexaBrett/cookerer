@@ -208,24 +208,39 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
         servings="4 servings",
         ingredients=[
             {"amount": "300", "unit": "g", "item": "risotto rice"},
-            {"amount": "1 1/2", "unit": "cup", "item": "stock"},
+            {"amount": "1 1/2", "unit": "cup", "item": "stock", "notes": "about 350ml, plus 2 tbsp extra"},
+            {"amount": "2", "unit": "cans", "item": "chickpeas", "notes": "400g each"},
         ],
         steps=[{"text": "Simmer 18 minutes.", "timer_minutes": 18}],
     )
     assert format_live_scale_context(recipe_data, None) == ""
     assert format_live_scale_context(recipe_data, 1.0) == ""
+    assert format_live_scale_context(recipe_data, 1.00005) == ""
     assert format_live_scale_context(recipe_data, 25.0) == ""
 
     doubled = format_live_scale_context(recipe_data, 2.0)
     assert "Active Live Scale" in doubled
-    assert "**2×** (8 servings, scaled from 4)" in doubled
+    assert "**2×** (8 servings, scaled from 4 servings)" in doubled
     assert "- 600 g risotto rice" in doubled
-    assert "- 3 cup stock" in doubled
+    assert "- 3 cup stock — about 700ml, plus 4 tbsp extra" in doubled
+    assert "- 4 cans chickpeas — 400g each" in doubled
 
-    with pytest.raises(ValidationError):
-        ChatRequest(message="Hi", scale_factor=True)  # type: ignore[arg-type]
-    with pytest.raises(ValidationError):
-        ChatRequest(message="Hi", scale_factor=0.01)
+    # Range servings, non-serving yields, near-1 factor, and empty ingredients
+    range_recipe = RecipeData(title="Stew", servings="4-6 servings", ingredients=[], steps=[])
+    range_ctx = format_live_scale_context(range_recipe, 2.0)
+    assert "**2×** (8–12 servings, scaled from 4-6 servings)" in range_ctx
+    assert range_ctx.endswith(".") and not range_ctx.endswith(":")
+
+    cookie_recipe = RecipeData(title="Cookies", servings="Makes 12 cookies", ingredients=[], steps=[])
+    cookie_ctx = format_live_scale_context(cookie_recipe, 1.5)
+    assert "**1.5×** (Makes 18 cookies, scaled from Makes 12 cookies)" in cookie_ctx
+
+    near_one_ctx = format_live_scale_context(cookie_recipe, 1.01)
+    assert "**1.01×**" in near_one_ctx
+
+    for bad_scale in (True, False, 0, -1, 0.01, 20.1, float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValidationError):
+            ChatRequest(message="Hi", scale_factor=bad_scale)  # type: ignore[arg-type]
 
     created = client.post(
         "/api/recipes",
@@ -244,11 +259,18 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
 
     r_scaled = client.post(
         f"/api/recipes/{recipe_id}/chat",
-        json={"message": "Is my pan big enough?", "version_id": ver_id, "scale_factor": 2},
+        json={
+            "message": "Is my pan big enough?",
+            "version_id": ver_id,
+            "scale_factor": 2,
+            "cook_context": {"stage": "cook", "mode": "prepare_first", "current_step_number": 1},
+        },
     )
     assert r_scaled.status_code == 200
     assert "Active Live Scale" in captured[-1]
+    assert "Live Kitchen State" in captured[-1]
     assert "- 600 g risotto rice" in captured[-1]
+    assert "about 700ml" in captured[-1]
 
     r_unscaled = client.post(
         f"/api/recipes/{recipe_id}/chat",

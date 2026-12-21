@@ -4,26 +4,58 @@ import { formatKitchenNumber, parseKitchenNumber, scaleAmountText } from './kitc
 export const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
 export const MIN_SCALE_FACTOR = 0.1;
 export const MAX_SCALE_FACTOR = 20;
+const SCALE_EPS = 1e-4;
+const STEP_EPS = 1e-6;
 
-const NUM_TOKEN =
-  '(?:\\d+[ \\t]+\\d+/\\d+|\\d+-\\d+/\\d+|\\d+/\\d+|\\d+[ \\t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\\d+(?:\\.\\d+)?)';
+const BASE_NUM_TOKEN =
+  '(?:\\d+[ \\t]+\\d+/\\d+|\\d+-\\d+/\\d+|\\d+/\\d+|\\d+[ \\t]*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
+
+const RANGE_PARSE_RE = new RegExp(
+  `^(${BASE_NUM_TOKEN})(?:\\s*[-–—]\\s*|\\s+to\\s+)(${BASE_NUM_TOKEN})$`,
+  'i'
+);
 
 const INLINE_UNIT_PATTERN = [
-  'milligrams?', 'kilograms?', 'kilos?', 'grams?', 'mg', 'kg', 'g',
-  'fluid[ \\t]+ounces?', 'fl\\.?[ \\t]*oz', 'ounces?', 'oz', 'pounds?', 'lbs?', 'lb',
+  'milligrams?', 'kilograms?', 'kilos?', 'grams?', 'mg', 'kg', 'gr', 'g',
+  'fluid[ \\t]+ounces?', 'fl\\.?[ \\t]*oz', 'ounces?', 'oz', 'pounds?', 'lbs?',
   'millilitres?', 'milliliters?', 'ml', 'litres?', 'liters?', 'L',
-  'tablespoons?', 'tbsps?', 'tbsp', 'teaspoons?', 'tsps?', 'tsp',
-  'cups?', 'pints?', 'quarts?',
+  'tablespoons?', 'tbsps?', 'tbs', 'teaspoons?', 'tsps?',
+  'cups?', 'pints?', 'pts?', 'quarts?', 'qts?',
 ].join('|');
 
 const INLINE_MEASUREMENT_RE = new RegExp(
-  `(?<![\\w./-])(${NUM_TOKEN}(?:[ \\t]*(?:[-–—]|to)[ \\t]*${NUM_TOKEN})?)([ \\t]*)(${INLINE_UNIT_PATTERN})(?!\\w)(?!-)`,
+  `(?<![\\w.,-])(?<!\\d/)(${BASE_NUM_TOKEN})(?:([ \\t]*(?:[-–—]|to)[ \\t]*)(${BASE_NUM_TOKEN}))?([ \\t]*)(${INLINE_UNIT_PATTERN})\\.?(?!\\w)(?![-–—][a-zA-Z])`,
   'gi'
+);
+
+const FOLLOW_DUAL_UNIT_RE = new RegExp(
+  `^([ \\t]*[-–—][ \\t]*)(${BASE_NUM_TOKEN})([ \\t]*)(${INLINE_UNIT_PATTERN})\\.?(?!\\w)(?![-–—][a-zA-Z])`,
+  'i'
+);
+
+const FOLLOW_SLASH_UNIT_RE = new RegExp(
+  `^([ \\t]*/[ \\t]*)(${BASE_NUM_TOKEN})([ \\t]*)(${INLINE_UNIT_PATTERN})\\.?(?!\\w)(?![-–—][a-zA-Z])`,
+  'i'
 );
 
 const EXPLICIT_CULINARY_UNIT_RE = new RegExp(`^(?:${INLINE_UNIT_PATTERN})\\.?$`, 'i');
 const SKIP_RATE_PREFIX_RE = /\b(?:per|every)\s+$/i;
-const SKIP_PER_ITEM_SUFFIX_RE = /^\s*(?:at\s+a\s+time|each|per\b|apart)\b/i;
+const PROSE_LABEL_PREFIX_RE = /\b(?:step|part|bowl|stage)\s+$/i;
+const SKIP_PER_ITEM_SUFFIX_RE = /^\s*(?:at\s+a\s+time|each|apart)\b/i;
+const SKIP_PER_WORD_SUFFIX_RE =
+  /^\s+(?:[a-z][a-z'-]*\s+){0,4}per\s+(?:\d|(?:servings?|portions?|person|people|guests?|loaves?|loaf|batch(?:es)?|cakes?|pans?|tins?|sheets?|pies?|trays?|kg|g|lbs?|oz|l|ml|cups?|litres?|liters?)\b)/i;
+const SKIP_SLASH_RATE_RE = /^[ \t]*\/[ \t]*[a-z]/i;
+const SKIP_CONTAINER_SUFFIX_RE =
+  /^\s+(?:(?:loaf|cake|springform|bundt|muffin|pie|tart|roasting|baking)\s+)?(?:tin|pan|dish|pot|jug|jar|bowl|tray|mold|mould|casserole|skillet|dutch\s+oven)\b/i;
+
+const SERVINGS_TOKEN_RE = new RegExp(
+  `(?<![\\w.,-])(?<!\\d/)((?:${BASE_NUM_TOKEN}|\\.\\d+))(?:([ \\t]*(?:[-–—]|to)[ \\t]*)((?:${BASE_NUM_TOKEN}|\\.\\d+)))?(?:([ \\t]+)(servings?|portions?)\\b)?`,
+  'gi'
+);
+const SERVINGS_SKIP_UNIT_RE =
+  /^(?:[ \t]*(?:mg|g|gr|kg|oz|lbs?|ml|litres?|liters?|cups?|tbsp|tsp|cm|mm|in(?:ch(?:es)?)?|°[cf]?|deg|min(?:utes?)?|hrs?|hours?)\b|[-–—][a-zA-Z])/i;
+
+const MASS_UNIT_KEYS = new Set(['mg', 'milligram', 'milligrams', 'g', 'gr', 'gram', 'grams', 'kg', 'kilo', 'kilos', 'kilogram', 'kilograms', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'pound', 'pounds']);
 
 const SINGULAR_TO_PLURAL: Readonly<Record<string, string>> = {
   milligram: 'milligrams',
@@ -32,6 +64,7 @@ const SINGULAR_TO_PLURAL: Readonly<Record<string, string>> = {
   kilo: 'kilos',
   ounce: 'ounces',
   pound: 'pounds',
+  'fluid ounce': 'fluid ounces',
   millilitre: 'millilitres',
   milliliter: 'milliliters',
   litre: 'litres',
@@ -61,7 +94,7 @@ const PLURAL_TO_SINGULAR: Readonly<Record<string, string>> = Object.fromEntries(
 );
 
 export function isScaled(factor: number): boolean {
-  return Number.isFinite(factor) && factor > 0 && Math.abs(factor - 1) >= 1e-4;
+  return Number.isFinite(factor) && factor > 0 && Math.abs(factor - 1) >= SCALE_EPS;
 }
 
 export function clampScaleFactor(factor: number): number {
@@ -70,7 +103,13 @@ export function clampScaleFactor(factor: number): number {
 }
 
 export function formatScaleFactor(factor: number): string {
-  return `${formatKitchenNumber(factor, false)}×`;
+  if (!Number.isFinite(factor) || factor <= 0) return '1×';
+  const base = formatKitchenNumber(factor, false);
+  if (isScaled(factor) && base === '1') {
+    const exact = factor.toFixed(3).replace(/\.?0+$/, '');
+    return `${exact === '1' ? factor.toFixed(4).replace(/\.?0+$/, '') : exact}×`;
+  }
+  return `${base}×`;
 }
 
 function matchCase(source: string, target: string): string {
@@ -79,75 +118,201 @@ function matchCase(source: string, target: string): string {
   return target;
 }
 
-function inflectUnitWord(rawUnit: string, scaledUpperValue: number | null): string {
-  if (scaledUpperValue === null) return rawUnit;
-  const lower = rawUnit.toLowerCase();
-  const wantPlural = scaledUpperValue > 1 + 1e-6;
+function parseNumberNoCommas(raw: string): number | null {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (/^\.\d+$/.test(cleaned)) return Number(`0${cleaned}`);
+  return parseKitchenNumber(cleaned);
+}
+
+function parseUpperBound(rawAmount: string): number | null {
+  const s = rawAmount.trim();
+  if (/^\d+-\d+\/\d+$/.test(s)) return parseNumberNoCommas(s);
+  const rm = s.match(RANGE_PARSE_RE);
+  if (rm) {
+    const hi = parseNumberNoCommas(rm[2]);
+    return hi !== null && hi >= 0 ? hi : null;
+  }
+  const single = parseNumberNoCommas(s);
+  return single !== null && single >= 0 ? single : null;
+}
+
+function inflectUnitForDisplayAmount(rawUnit: string, scaledDisplayAmount: string): string {
+  const upper = parseUpperBound(scaledDisplayAmount);
+  if (upper === null) return rawUnit;
+  const lower = rawUnit.toLowerCase().replace(/\s+/g, ' ');
+  const wantPlural = upper > 1 + STEP_EPS;
   if (wantPlural && lower in SINGULAR_TO_PLURAL) return matchCase(rawUnit, SINGULAR_TO_PLURAL[lower]);
   if (!wantPlural && lower in PLURAL_TO_SINGULAR) return matchCase(rawUnit, PLURAL_TO_SINGULAR[lower]);
   return rawUnit;
 }
 
-function parseUpperBound(rawAmount: string): number | null {
-  const s = rawAmount.trim();
-  if (/^\d+-\d+\/\d+$/.test(s)) return parseKitchenNumber(s);
-  const rangeParts = s.split(/\s*(?:[-–—]|to)\s*/i);
-  if (rangeParts.length === 2) {
-    const hi = parseKitchenNumber(rangeParts[1]);
-    return hi !== null && hi >= 0 ? hi : null;
+function scaleCleanAmount(raw: string, factor: number, unit: string): string {
+  const normalized = raw.trim().replace(/,/g, '').replace(/^\.(?=\d)/, '0.');
+  return scaleAmountText(normalized, factor, unit);
+}
+
+function scaleRangeWithSep(loRaw: string, sep: string, hiRaw: string, factor: number, unit: string): string {
+  const lo = scaleCleanAmount(loRaw, factor, unit);
+  const hi = scaleCleanAmount(hiRaw, factor, unit);
+  const outSep = /to/i.test(sep) ? ' to ' : '–';
+  return `${lo}${outSep}${hi}`;
+}
+
+function isInsideParens(text: string, index: number): boolean {
+  let depth = 0;
+  for (let i = 0; i < index; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && depth > 0) depth--;
   }
-  const single = parseKitchenNumber(s);
-  return single !== null && single >= 0 ? single : null;
+  return depth > 0;
+}
+
+interface ServingsCandidate {
+  start: number;
+  end: number;
+  inParens: boolean;
+  replacement: string;
+}
+
+function buildServingsReplacement(m: RegExpExecArray, factor: number): string | null {
+  const [, rawA, sep, rawB, wordSpace, word] = m;
+  const numA = parseNumberNoCommas(rawA);
+  if (numA === null || numA <= 0) return null;
+  let scaledAmt: string;
+  if (rawB) {
+    const numB = parseNumberNoCommas(rawB);
+    if (numB === null || numB < numA) return null;
+    scaledAmt = `${formatKitchenNumber(numA * factor, false)}${/to/i.test(sep) ? ' to ' : '–'}${formatKitchenNumber(numB * factor, false)}`;
+  } else {
+    scaledAmt = formatKitchenNumber(numA * factor, false);
+  }
+  return word ? `${scaledAmt}${wordSpace ?? ' '}${inflectUnitForDisplayAmount(word, scaledAmt)}` : scaledAmt;
 }
 
 export function scaleServingsText(servings: string, factor: number): string {
-  if (!servings.trim() || !isScaled(factor)) return servings;
-  const rangeRe = /(\d+(?:\.\d+)?)\s*([-–—]|to)\s*(\d+(?:\.\d+)?)/i;
-  const rangeMatch = servings.match(rangeRe);
-  if (rangeMatch) {
-    const lo = Number(rangeMatch[1]);
-    const hi = Number(rangeMatch[3]);
-    if (Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi >= lo) {
-      const sep = rangeMatch[2].toLowerCase() === 'to' ? ' to ' : '–';
-      const scaled = `${formatKitchenNumber(lo * factor, false)}${sep}${formatKitchenNumber(hi * factor, false)}`;
-      return servings.replace(rangeRe, scaled);
-    }
+  if (!servings.trim() || !isScaled(factor) || servings.length > 500) return servings;
+  SERVINGS_TOKEN_RE.lastIndex = 0;
+  const candidates: ServingsCandidate[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = SERVINGS_TOKEN_RE.exec(servings)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (!m[5] && SERVINGS_SKIP_UNIT_RE.test(servings.slice(end, end + 24))) continue;
+    const replacement = buildServingsReplacement(m, factor);
+    if (!replacement) continue;
+    candidates.push({ start, end, inParens: isInsideParens(servings, start), replacement });
   }
-  const singleRe = /(\d+(?:\.\d+)?)(?:(\s+)(servings?|portions?)\b)?/i;
-  return servings.replace(singleRe, (full, rawNum: string, space?: string, word?: string) => {
-    const num = Number(rawNum);
-    if (!Number.isFinite(num) || num <= 0) return full;
-    const nextVal = num * factor;
-    const nextNum = formatKitchenNumber(nextVal, false);
-    return word ? `${nextNum}${space ?? ' '}${inflectUnitWord(word, nextVal)}` : nextNum;
-  });
+  const chosen = candidates.find((c) => !c.inParens) ?? candidates[0];
+  if (!chosen) return servings;
+  return servings.slice(0, chosen.start) + chosen.replacement + servings.slice(chosen.end);
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function collectMeasurementReplacements(text: string, factor: number): Array<{ start: number; end: number; value: string }> {
-  const replacements: Array<{ start: number; end: number; value: string }> = [];
+function unitDimension(rawUnit: string): 'mass' | 'volume' {
+  const key = rawUnit.trim().toLowerCase().replace(/\.$/, '').replace(/\s+/g, ' ');
+  return MASS_UNIT_KEYS.has(key) ? 'mass' : 'volume';
+}
+
+function isBlockedInlineUnit(rawUnit: string): boolean {
+  return rawUnit === 'l' || rawUnit === 'G';
+}
+
+function shouldSkipInlineContext(text: string, start: number, end: number): boolean {
+  const prefix = text.slice(Math.max(0, start - 16), start);
+  if (SKIP_RATE_PREFIX_RE.test(prefix)) return true;
+  const after = text.slice(end, end + 40);
+  return (
+    SKIP_PER_ITEM_SUFFIX_RE.test(after) ||
+    SKIP_PER_WORD_SUFFIX_RE.test(after) ||
+    SKIP_SLASH_RATE_RE.test(after) ||
+    SKIP_CONTAINER_SUFFIX_RE.test(after)
+  );
+}
+
+interface SpanReplacement {
+  start: number;
+  end: number;
+  value: string;
+}
+
+function formatScaledUnitPair(rawAmt: string, space: string, rawUnit: string, dot: string, factor: number): string {
+  const scaledAmt = scaleCleanAmount(rawAmt, factor, rawUnit);
+  const nextUnit = inflectUnitForDisplayAmount(rawUnit, scaledAmt);
+  return `${scaledAmt}${space}${nextUnit}${dot}`;
+}
+
+function tryPairedExtension(
+  text: string,
+  firstEnd: number,
+  firstUnit: string,
+  factor: number
+): { end: number; suffix: string; blockBoth: boolean } | null {
+  const tail = text.slice(firstEnd);
+  const slash = FOLLOW_SLASH_UNIT_RE.exec(tail);
+  if (slash) {
+    const [full, sep, amt2, sp2, unit2] = slash;
+    if (isBlockedInlineUnit(unit2)) return null;
+    const end = firstEnd + full.length;
+    if (unitDimension(firstUnit) !== unitDimension(unit2)) {
+      return { end, suffix: '', blockBoth: true };
+    }
+    const dot2 = full.endsWith('.') ? '.' : '';
+    return { end, suffix: `${sep}${formatScaledUnitPair(amt2, sp2, unit2, dot2, factor)}`, blockBoth: false };
+  }
+  const dual = FOLLOW_DUAL_UNIT_RE.exec(tail);
+  if (dual) {
+    const [full, sep, amt2, sp2, unit2] = dual;
+    if (isBlockedInlineUnit(unit2) || unitDimension(firstUnit) !== unitDimension(unit2)) return null;
+    const end = firstEnd + full.length;
+    const dot2 = full.endsWith('.') ? '.' : '';
+    return { end, suffix: `${sep}${formatScaledUnitPair(amt2, sp2, unit2, dot2, factor)}`, blockBoth: false };
+  }
+  return null;
+}
+
+function collectMeasurementReplacements(text: string, factor: number): { replacements: SpanReplacement[]; blocked: Array<{ start: number; end: number }> } {
+  const replacements: SpanReplacement[] = [];
+  const blocked: Array<{ start: number; end: number }> = [];
   INLINE_MEASUREMENT_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = INLINE_MEASUREMENT_RE.exec(text)) !== null) {
-    const [full, rawAmt, space, rawUnit] = m;
-    // Only allow uppercase "L" for single-letter litre to avoid false matches on lowercase "l".
-    if (rawUnit === 'l') continue;
+    const [full, rawA, sep, rawB, space, rawUnit] = m;
+    if (isBlockedInlineUnit(rawUnit)) continue;
     const start = m.index;
+    const end = start + full.length;
+    const dot = full.endsWith('.') ? '.' : '';
     const prefix = text.slice(Math.max(0, start - 16), start);
-    if (SKIP_RATE_PREFIX_RE.test(prefix)) continue;
-    const scaledAmt = scaleAmountText(rawAmt, factor, rawUnit);
-    if (scaledAmt === rawAmt) continue;
-    const upper = parseUpperBound(rawAmt);
-    const nextUnit = inflectUnitWord(rawUnit, upper !== null ? upper * factor : null);
-    replacements.push({ start, end: start + full.length, value: `${scaledAmt}${space}${nextUnit}` });
+
+    // Prevent "Bowl 1 — 200 g" or "Add bowl 1 to 200 ml" from scaling the label number.
+    if (rawB && PROSE_LABEL_PREFIX_RE.test(prefix)) {
+      if (shouldSkipInlineContext(text, start, end)) continue;
+      const rightStart = start + rawA.length + sep.length;
+      replacements.push({ start: rightStart, end, value: formatScaledUnitPair(rawB, space, rawUnit, dot, factor) });
+      continue;
+    }
+
+    const pair = !rawB ? tryPairedExtension(text, end, rawUnit, factor) : null;
+    const finalEnd = pair ? pair.end : end;
+    if (pair) INLINE_MEASUREMENT_RE.lastIndex = finalEnd;
+    if (pair?.blockBoth || shouldSkipInlineContext(text, start, finalEnd)) {
+      blocked.push({ start, end: finalEnd });
+      continue;
+    }
+
+    const scaledAmt = rawB ? scaleRangeWithSep(rawA, sep, rawB, factor, rawUnit) : scaleCleanAmount(rawA, factor, rawUnit);
+    const nextUnit = inflectUnitForDisplayAmount(rawUnit, scaledAmt);
+    const value = `${scaledAmt}${space}${nextUnit}${dot}${pair ? pair.suffix : ''}`;
+    if (value !== text.slice(start, finalEnd)) {
+      replacements.push({ start, end: finalEnd, value });
+    }
   }
-  return replacements;
+  return { replacements, blocked };
 }
 
-function applyReplacements(text: string, replacements: Array<{ start: number; end: number; value: string }>): string {
+function applyReplacements(text: string, replacements: SpanReplacement[]): string {
   if (replacements.length === 0) return text;
   const sorted = [...replacements].sort((a, b) => a.start - b.start);
   let out = '';
@@ -162,57 +327,62 @@ function applyReplacements(text: string, replacements: Array<{ start: number; en
 
 export function scaleInlineMeasurements(text: string, factor: number): string {
   if (!text || !isScaled(factor)) return text;
-  return applyReplacements(text, collectMeasurementReplacements(text, factor));
+  return applyReplacements(text, collectMeasurementReplacements(text, factor).replacements);
 }
 
 function overlapsExisting(start: number, end: number, spans: Array<{ start: number; end: number }>): boolean {
   return spans.some((s) => start < s.end && end > s.start);
 }
 
-function findLinkedCountReplacement(
+function isInlineHandledUnit(unit: string): boolean {
+  return Boolean(unit) && EXPLICIT_CULINARY_UNIT_RE.test(unit) && !isBlockedInlineUnit(unit);
+}
+
+function collectLinkedCountReplacements(
   text: string,
   ing: IngredientItem,
   factor: number,
-  existing: Array<{ start: number; end: number }>
-): { start: number; end: number; value: string } | null {
+  occupied: Array<{ start: number; end: number }>
+): SpanReplacement[] {
   const rawAmt = ing.amount.trim();
   const unit = ing.unit.trim();
   const item = ing.item.trim();
-  if (!rawAmt || !item || (unit && EXPLICIT_CULINARY_UNIT_RE.test(unit))) return null;
+  if (!rawAmt || !item || isInlineHandledUnit(unit)) return [];
   const upper = parseUpperBound(rawAmt);
-  if (upper === null || upper <= 0) return null;
+  if (upper === null || upper <= 0) return [];
+
+  const scaledAmt = scaleCleanAmount(rawAmt, factor, unit);
+  if (scaledAmt === rawAmt) return [];
 
   const amtEsc = escapeRegExp(rawAmt);
   const itemEsc = escapeRegExp(item);
   const pattern = unit
-    ? `(?<![\\w./-])(${amtEsc})([ \\t]+)(${escapeRegExp(unit)})([ \\t]+(?:of[ \\t]+)?${itemEsc})(?!\\w)`
-    : `(?<![\\w./-])(${amtEsc})([ \\t]+)(${itemEsc})(?!\\w)`;
-  const match = new RegExp(pattern, 'i').exec(text);
-  if (!match) return null;
-
-  const start = match.index;
-  const end = start + match[0].length;
-  if (overlapsExisting(start, end, existing)) return null;
-  const prefix = text.slice(Math.max(0, start - 16), start);
-  if (SKIP_RATE_PREFIX_RE.test(prefix) || SKIP_PER_ITEM_SUFFIX_RE.test(text.slice(end, end + 24))) return null;
-
-  const scaledAmt = scaleAmountText(rawAmt, factor, unit);
-  if (scaledAmt === rawAmt) return null;
-  if (unit) {
-    const nextUnit = inflectUnitWord(match[3], upper * factor);
-    return { start, end, value: `${scaledAmt}${match[2]}${nextUnit}${match[4]}` };
+    ? `(?<![\\w.,-])(?<!\\d/)(${amtEsc})([ \\t]+)(${escapeRegExp(unit)})([ \\t]+(?:of[ \\t]+)?${itemEsc})(?!\\w)(?!-)`
+    : `(?<![\\w.,-])(?<!\\d/)(${amtEsc})([ \\t]+)(${itemEsc})(?!\\w)(?!-)`;
+  const re = new RegExp(pattern, 'gi');
+  const found: SpanReplacement[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (overlapsExisting(start, end, occupied) || shouldSkipInlineContext(text, start, end)) continue;
+    const value = unit
+      ? `${scaledAmt}${match[2]}${inflectUnitForDisplayAmount(match[3], scaledAmt)}${match[4]}`
+      : `${scaledAmt}${match[2]}${match[3]}`;
+    found.push({ start, end, value });
+    occupied.push({ start, end });
   }
-  return { start, end, value: `${scaledAmt}${match[2]}${match[3]}` };
+  return found;
 }
 
 export function scalePrepTaskText(task: PrepTaskItem, ingredients: IngredientItem[], factor: number): string {
   if (!task.text || !isScaled(factor)) return task.text;
-  const replacements = collectMeasurementReplacements(task.text, factor);
+  const { replacements, blocked } = collectMeasurementReplacements(task.text, factor);
+  const occupied = [...replacements, ...blocked];
   const linkedIds = new Set(task.ingredient_ids ?? []);
   const linked = linkedIds.size > 0 ? ingredients.filter((i) => linkedIds.has(i.id)) : ingredients;
   for (const ing of linked) {
-    const rep = findLinkedCountReplacement(task.text, ing, factor, replacements);
-    if (rep) replacements.push(rep);
+    replacements.push(...collectLinkedCountReplacements(task.text, ing, factor, occupied));
   }
   return applyReplacements(task.text, replacements);
 }
@@ -220,19 +390,21 @@ export function scalePrepTaskText(task: PrepTaskItem, ingredients: IngredientIte
 export function scaleIngredientItem(ing: IngredientItem, factor: number): IngredientItem {
   if (!isScaled(factor)) return ing;
   const trimmedAmt = ing.amount.trim();
-  const upper = trimmedAmt ? parseUpperBound(trimmedAmt) : null;
+  const scaledAmt = trimmedAmt ? scaleCleanAmount(ing.amount, factor, ing.unit) : ing.amount;
+  const trimmedUnit = ing.unit.trim();
   return {
     ...ing,
-    amount: trimmedAmt ? scaleAmountText(ing.amount, factor, ing.unit) : ing.amount,
-    unit: ing.unit.trim() && upper !== null ? inflectUnitWord(ing.unit.trim(), upper * factor) : ing.unit,
+    amount: scaledAmt,
+    unit: trimmedUnit && trimmedAmt ? inflectUnitForDisplayAmount(trimmedUnit, scaledAmt) : ing.unit,
     notes: ing.notes ? scaleInlineMeasurements(ing.notes, factor) : ing.notes,
   };
 }
 
 export function stepTargetServings(current: number, delta: 1 | -1, min: number, max: number): number {
+  if (!Number.isFinite(current) || current <= 0) return min;
   const next = delta > 0
-    ? (current < 1 ? 1 : Math.floor(current + 1e-6) + 1)
-    : (current > 1 ? Math.ceil(current - 1e-6) - 1 : current / 2);
+    ? (current < 1 - STEP_EPS ? 1 : Math.floor(current + STEP_EPS) + 1)
+    : (current > 1 + STEP_EPS ? Math.ceil(current - STEP_EPS) - 1 : Math.abs(current - 1) <= STEP_EPS ? 0.5 : current / 2);
   return Math.min(max, Math.max(min, next));
 }
 

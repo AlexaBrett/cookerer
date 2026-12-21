@@ -3,7 +3,7 @@ import { ArrowLeftRight, ArrowUpDown, Clock, ExternalLink, RotateCcw, Users } fr
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
-import { KitchenToolsPanel } from '../cook/KitchenToolsPanel';
+import { UnitConverterCard } from '../cook/KitchenToolsPanel';
 import { Badge, BowlPill, Button, Card } from '../ui';
 import { RecipeScaleControls } from './RecipeScaleControls';
 
@@ -39,6 +39,7 @@ export function RecipeMetadataBar({
           <button
             type="button"
             onClick={onResetScale}
+            aria-label="Reset recipe scale to 1×"
             className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink"
             title="Reset to original 1× recipe"
           >
@@ -73,7 +74,6 @@ export function RecipeMetadataBar({
 }
 
 interface RecipeIngredientsCardProps {
-  ingredients: IngredientItem[];
   baseServings?: string;
   scaleFactor: number;
   onScaleChange: (factor: number) => void;
@@ -92,7 +92,7 @@ function resolveScaleButtonVariant(open: boolean, scaled: boolean) {
 }
 
 export function RecipeIngredientsCard({
-  ingredients, baseServings, scaleFactor, onScaleChange, totalCount,
+  baseServings, scaleFactor, onScaleChange, totalCount,
   groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
 }: RecipeIngredientsCardProps) {
   const [openTool, setOpenTool] = useState<IngredientToolPanel>(null);
@@ -137,14 +137,7 @@ export function RecipeIngredientsCard({
         />
       )}
 
-      {openTool === 'convert' && (
-        <KitchenToolsPanel
-          ingredients={ingredients}
-          servings={baseServings}
-          hideScaleTab
-          onClose={() => setOpenTool(null)}
-        />
-      )}
+      {openTool === 'convert' && <UnitConverterCard onClose={() => setOpenTool(null)} />}
 
       {groupedIngredients.map(([group, items]) => (
         <div key={group} className="space-y-2">

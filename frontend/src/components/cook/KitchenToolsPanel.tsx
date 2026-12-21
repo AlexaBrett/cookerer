@@ -20,7 +20,6 @@ interface KitchenToolsPanelProps {
   servings?: string;
   scaleFactor?: number;
   onScaleChange?: (factor: number) => void;
-  hideScaleTab?: boolean;
   onDraftScaled?: (instruction: string) => void;
   onClose?: () => void;
 }
@@ -163,30 +162,31 @@ function UnitConverterTab() {
   );
 }
 
-export function KitchenToolsPanel({
-  ingredients, servings, scaleFactor, onScaleChange, hideScaleTab = false, onDraftScaled, onClose,
-}: KitchenToolsPanelProps) {
-  const [tab, setTab] = useState<'scale' | 'convert'>(hideScaleTab ? 'convert' : 'scale');
-  const [localScale, setLocalScale] = useState(1);
-  const effectiveScale = scaleFactor ?? localScale;
-  const handleScaleChange = onScaleChange ?? setLocalScale;
-
-  if (hideScaleTab) {
-    return (
-      <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            <ArrowLeftRight className="h-4 w-4 text-sage" aria-hidden="true" />
-            <span>Unit Converter</span>
-          </div>
-          {onClose && (
-            <Button variant="ghost" size="iconXs" aria-label="Close unit converter" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
-          )}
+export function UnitConverterCard({ onClose }: { onClose?: () => void }) {
+  return (
+    <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          <ArrowLeftRight className="h-4 w-4 text-sage" aria-hidden="true" />
+          <span>Unit Converter</span>
         </div>
-        <UnitConverterTab />
-      </Card>
-    );
-  }
+        {onClose && (
+          <Button variant="ghost" size="iconXs" aria-label="Close unit converter" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
+        )}
+      </div>
+      <UnitConverterTab />
+    </Card>
+  );
+}
+
+export function KitchenToolsPanel({
+  ingredients, servings, scaleFactor, onScaleChange, onDraftScaled, onClose,
+}: KitchenToolsPanelProps) {
+  const [tab, setTab] = useState<'scale' | 'convert'>('scale');
+  const [localScale, setLocalScale] = useState(1);
+  const isControlled = onScaleChange !== undefined;
+  const effectiveScale = isControlled ? (scaleFactor ?? 1) : localScale;
+  const handleScaleChange = isControlled ? onScaleChange : setLocalScale;
 
   return (
     <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">

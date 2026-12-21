@@ -64,19 +64,22 @@ function HeaderTimerStatus({
 }
 
 function HeaderScaleBadge({
-  scaleFactor, scaledServingsLabel, onOpenTools,
+  scaleFactor, scaledServingsLabel, showKitchenTools, onOpenTools,
 }: {
-  scaleFactor: number; scaledServingsLabel?: string; onOpenTools: () => void;
+  scaleFactor: number; scaledServingsLabel?: string; showKitchenTools: boolean; onOpenTools: () => void;
 }) {
   if (!isScaled(scaleFactor)) return null;
+  const label = formatScaleFactor(scaleFactor);
   return (
     <button
       type="button"
+      aria-expanded={showKitchenTools}
+      aria-label={`Adjust recipe scale (currently ${label}${scaledServingsLabel ? `, ${scaledServingsLabel}` : ''})`}
       onClick={onOpenTools}
       title="Adjust or reset live recipe scale"
       className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta/15"
     >
-      {formatScaleFactor(scaleFactor)}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}
+      {label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}
     </button>
   );
 }
@@ -110,7 +113,12 @@ export function CookModeHeader({
           <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink">{recipeTitle}</h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span className="font-mono">v{versionNumber}</span>
-            <HeaderScaleBadge scaleFactor={scaleFactor} scaledServingsLabel={scaledServingsLabel} onOpenTools={onToggleKitchenTools} />
+            <HeaderScaleBadge
+              scaleFactor={scaleFactor}
+              scaledServingsLabel={scaledServingsLabel}
+              showKitchenTools={showKitchenTools}
+              onOpenTools={onToggleKitchenTools}
+            />
             {wakeLockActive && <Badge tone="amber"><Sun className="h-3 w-3" /> Screen awake</Badge>}
             <HeaderTimerStatus
               ringingTimerCount={ringingTimerCount} runningTimerCount={runningTimerCount}

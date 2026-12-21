@@ -28,12 +28,13 @@ interface UseRecipeDetailActionsArgs {
   setActionError: (err: string | null) => void;
   setShowInlineDiff: (show: boolean) => void;
   setCompareState: Dispatch<SetStateAction<{ recipeId: string | undefined; fromId: string; toId: string } | null>>;
+  onResetScale: () => void;
   onDeletedRecipe: () => void;
 }
 
 export function useRecipeDetailActions({
   id, detail, viewedVersionId, scaleFactor = 1, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
-  rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onDeletedRecipe,
+  rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onResetScale, onDeletedRecipe,
 }: UseRecipeDetailActionsArgs) {
   const queryClient = useQueryClient();
   const [generatingPrep, setGeneratingPrep] = useState(false);
@@ -100,6 +101,7 @@ export function useRecipeDetailActions({
         if (deletingViewed) {
           abortInFlightRecipeTasks();
           setShowInlineDiff(false);
+          onResetScale();
           if (switchingKey) setViewedVersionId(nextViewedId);
         }
       }
