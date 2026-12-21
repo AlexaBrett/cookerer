@@ -203,7 +203,10 @@ export const api = {
   clearChatHistory: (recipeId: string) => del(`/recipes/${enc(recipeId)}/chat`),
   streamChat: (
     recipeId: string,
-    payload: { message: string; version_id?: string; draft_data?: RecipeData | null; cook_context?: CookModeContext | null },
+    payload: {
+      message: string; version_id?: string; draft_data?: RecipeData | null;
+      cook_context?: CookModeContext | null; scale_factor?: number | null;
+    },
     callbacks: StreamChatCallbacks,
     signal?: AbortSignal
   ) =>

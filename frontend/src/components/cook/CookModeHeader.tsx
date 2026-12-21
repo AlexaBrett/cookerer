@@ -1,11 +1,14 @@
 import type { RefObject } from 'react';
 import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
+import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { Badge, Button, MiseEnPlaceToggle } from '../ui';
 import type { CookStage } from '../CookModeView';
 
 interface CookModeHeaderProps {
   recipeTitle: string;
   versionNumber: number;
+  scaleFactor?: number;
+  scaledServingsLabel?: string;
   stage: CookStage;
   onStageChange: (stage: CookStage) => void;
   miseEnPlaceEnabled: boolean;
@@ -60,8 +63,31 @@ function HeaderTimerStatus({
   );
 }
 
+function HeaderScaleBadge({
+  scaleFactor, scaledServingsLabel, onOpenTools,
+}: {
+  scaleFactor: number; scaledServingsLabel?: string; onOpenTools: () => void;
+}) {
+  if (!isScaled(scaleFactor)) return null;
+  return (
+    <button
+      type="button"
+      onClick={onOpenTools}
+      title="Adjust or reset live recipe scale"
+      className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta/15"
+    >
+      {formatScaleFactor(scaleFactor)}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}
+    </button>
+  );
+}
+
+function resolveToolsButtonVariant(showKitchenTools: boolean, scaled: boolean) {
+  if (showKitchenTools) return 'softSage' as const;
+  return scaled ? 'softTerracotta' as const : 'secondary' as const;
+}
+
 export function CookModeHeader({
-  recipeTitle, versionNumber, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
+  recipeTitle, versionNumber, scaleFactor = 1, scaledServingsLabel, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   useCookbookProse, wakeLockActive, ringingTimerCount, runningTimerCount, finishedTimerCount,
   onDismissAllRinging, donePrepChecklist, totalPrepChecklist, doneStepsCount, localStepsCount,
   activeStepsCount, hasChat, chatIsStreaming, chatMessageCount, showChatDrawer, chatToggleBtnRef,
@@ -69,6 +95,7 @@ export function CookModeHeader({
 }: CookModeHeaderProps) {
   const backToPrepare = miseEnPlaceEnabled && stage === 'cook';
   const backLabel = backToPrepare ? 'Back to Prepare' : 'Back to recipe';
+  const scaled = isScaled(scaleFactor);
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm bg-white px-4 py-2.5 sm:px-6">
@@ -83,6 +110,7 @@ export function CookModeHeader({
           <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink">{recipeTitle}</h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span className="font-mono">v{versionNumber}</span>
+            <HeaderScaleBadge scaleFactor={scaleFactor} scaledServingsLabel={scaledServingsLabel} onOpenTools={onToggleKitchenTools} />
             {wakeLockActive && <Badge tone="amber"><Sun className="h-3 w-3" /> Screen awake</Badge>}
             <HeaderTimerStatus
               ringingTimerCount={ringingTimerCount} runningTimerCount={runningTimerCount}
@@ -118,13 +146,13 @@ export function CookModeHeader({
       <div className="flex items-center gap-2">
         <Button
           ref={kitchenToolsToggleBtnRef}
-          variant={showKitchenTools ? 'softSage' : 'secondary'} size="sm" className="h-9"
+          variant={resolveToolsButtonVariant(showKitchenTools, scaled)} size="sm" className="h-9"
           title="Scale & Convert"
           aria-expanded={showKitchenTools} aria-label={showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert'}
           onClick={onToggleKitchenTools}
           icon={<Scale className="h-4 w-4" aria-hidden="true" />}
         >
-          <span className="hidden md:inline">Scale &amp; Convert</span>
+          <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
         </Button>
         {hasChat && (
           <Button

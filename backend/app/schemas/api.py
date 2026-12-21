@@ -295,6 +295,14 @@ class ChatRequest(BaseModel):
     version_id: str | None = None
     draft_data: RecipeData | None = None
     cook_context: CookModeContext | None = None
+    scale_factor: float | None = Field(default=None, ge=0.1, le=20.0)
+
+    @field_validator("scale_factor", mode="before")
+    @classmethod
+    def _reject_bool_scale(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError("scale_factor must be a number, not a boolean.")
+        return v
 
 
 class UpdateChatRequest(ChatRequest):

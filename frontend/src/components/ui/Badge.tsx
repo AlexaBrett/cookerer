@@ -22,6 +22,7 @@ interface BadgeProps {
   tone?: BadgeTone;
   size?: BadgeSize;
   mono?: boolean;
+  title?: string;
   className?: string;
   children: ReactNode;
 }
@@ -30,11 +31,13 @@ export function Badge({
   tone = 'neutral',
   size = 'sm',
   mono = false,
+  title,
   className = '',
   children,
 }: BadgeProps) {
   return (
     <span
+      title={title}
       className={`inline-flex items-center gap-1 border font-semibold ${SIZE_CLASSES[size]} ${
         mono ? 'font-mono' : ''
       } ${TONE_CLASSES[tone]} ${className}`}

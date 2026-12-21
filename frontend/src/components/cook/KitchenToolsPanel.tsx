@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeftRight, Scale, Sparkles, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeftRight, Scale, X } from 'lucide-react';
 import type { IngredientItem } from '../../types/recipe';
 import {
   convertKitchenValue,
@@ -8,118 +8,52 @@ import {
   INGREDIENT_DENSITIES,
   isCrossMassVolume,
   KITCHEN_UNIT_OPTIONS,
-  parseBaseServings,
   parseKitchenNumber,
-  scaleAmountText,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
+import { isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { RecipeScaleControls } from '../recipe/RecipeScaleControls';
 import { Button, Card, INPUT_CLS, SegmentedTabs } from '../ui';
-
-const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
 
 interface KitchenToolsPanelProps {
   ingredients: IngredientItem[];
   servings?: string;
+  scaleFactor?: number;
+  onScaleChange?: (factor: number) => void;
+  hideScaleTab?: boolean;
   onDraftScaled?: (instruction: string) => void;
   onClose?: () => void;
 }
 
 function RecipeScalerTab({
-  ingredients, servings, onDraftScaled,
+  ingredients, servings, scaleFactor, onScaleChange, onDraftScaled,
 }: {
-  ingredients: IngredientItem[]; servings?: string; onDraftScaled?: (instruction: string) => void;
+  ingredients: IngredientItem[];
+  servings?: string;
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
+  onDraftScaled?: (instruction: string) => void;
 }) {
-  const baseServings = parseBaseServings(servings);
-  const [factor, setFactor] = useState(1);
-  const [servingsInput, setServingsInput] = useState(baseServings ? String(baseServings) : '');
-  const [servingsInvalid, setServingsInvalid] = useState(false);
-
-  useEffect(() => {
-    setFactor(1);
-    setServingsInput(baseServings ? String(baseServings) : '');
-    setServingsInvalid(false);
-  }, [baseServings]);
-
-  const selectFactor = (next: number) => {
-    setFactor(next);
-    setServingsInvalid(false);
-    if (baseServings) setServingsInput(formatKitchenNumber(baseServings * next, false));
-  };
-
-  const minServings = baseServings ? baseServings * 0.1 : 0;
-  const maxServings = baseServings ? baseServings * 20 : 0;
-
-  const handleServingsChange = (raw: string) => {
-    setServingsInput(raw);
-    if (!baseServings) return;
-    const parsed = parseKitchenNumber(raw);
-    if (parsed !== null && parsed >= minServings - 1e-9 && parsed <= maxServings + 1e-9) {
-      setFactor(parsed / baseServings);
-      setServingsInvalid(false);
-    } else {
-      setServingsInvalid(true);
-    }
-  };
-
-  const factorLabel = `${formatKitchenNumber(factor, false)}×`;
-  const draftInstruction = baseServings
-    ? `Scale this recipe to ${formatKitchenNumber(baseServings * factor, false)} servings (${factorLabel}) and adjust ingredient quantities & servings accordingly.`
-    : `Scale this recipe by ${factorLabel} and adjust ingredient quantities accordingly.`;
+  const scaled = isScaled(scaleFactor);
+  const displayIngredients = scaled ? ingredients.map((ing) => scaleIngredientItem(ing, scaleFactor)) : ingredients;
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {SCALE_PRESETS.map((preset) => {
-            const active = Math.abs(factor - preset) < 0.01;
-            return (
-              <button
-                key={preset}
-                type="button"
-                aria-pressed={active}
-                onClick={() => selectFactor(preset)}
-                className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition ${
-                  active ? 'border-ink bg-ink text-white' : 'border-border-warm bg-cream text-ink-muted hover:text-ink'
-                }`}
-              >
-                {preset}×
-              </button>
-            );
-          })}
-        </div>
-        {baseServings && (
-          <div className="flex items-center gap-1.5 text-xs text-ink-muted">
-            <label className="inline-flex items-center gap-1.5">
-              <span>Servings:</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                aria-label="Target servings"
-                aria-invalid={servingsInvalid}
-                value={servingsInput}
-                onChange={(e) => handleServingsChange(e.target.value)}
-                className={`w-16 rounded-lg border px-2 py-1 text-center font-mono text-xs text-ink focus:bg-white focus:outline-none ${
-                  servingsInvalid ? 'border-rose-400 bg-rose-50' : 'border-border-warm bg-cream focus:border-terracotta'
-                }`}
-              />
-            </label>
-            {servingsInvalid && (
-              <span className="text-[11px] text-rose-700">
-                {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+      <RecipeScaleControls
+        servings={servings}
+        scaleFactor={scaleFactor}
+        onScaleChange={onScaleChange}
+        onDraftScaled={onDraftScaled}
+        compact
+      />
 
       <ul className="max-h-56 divide-y divide-sand overflow-y-auto rounded-xl border border-border-warm bg-cream/60 px-3 py-1 text-xs">
-        {ingredients.map((ing) => {
-          const scaledAmt = ing.amount.trim() ? scaleAmountText(ing.amount, factor, ing.unit) : '';
-          const qty = [scaledAmt, ing.unit].filter(Boolean).join(' ');
+        {displayIngredients.map((ing) => {
+          const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
           return (
             <li key={ing.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5">
               <span>
-                {qty && <strong className="font-mono font-semibold text-ink">{qty} </strong>}
+                {qty && <strong className={`font-mono font-semibold ${scaled ? 'text-terracotta-dark' : 'text-ink'}`}>{qty} </strong>}
                 <span className="text-ink">{ing.item}</span>
               </span>
               {ing.notes && <span className="text-right italic text-ink-muted">{ing.notes}</span>}
@@ -127,20 +61,6 @@ function RecipeScalerTab({
           );
         })}
       </ul>
-
-      {onDraftScaled && Math.abs(factor - 1) >= 0.015 && (
-        <div className="flex justify-end">
-          <Button
-            variant="softTerracotta"
-            size="xs"
-            disabled={servingsInvalid}
-            icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
-            onClick={() => onDraftScaled(draftInstruction)}
-          >
-            Draft {factorLabel} version
-          </Button>
-        </div>
-      )}
     </div>
   );
 }
@@ -243,8 +163,30 @@ function UnitConverterTab() {
   );
 }
 
-export function KitchenToolsPanel({ ingredients, servings, onDraftScaled, onClose }: KitchenToolsPanelProps) {
-  const [tab, setTab] = useState<'scale' | 'convert'>('scale');
+export function KitchenToolsPanel({
+  ingredients, servings, scaleFactor, onScaleChange, hideScaleTab = false, onDraftScaled, onClose,
+}: KitchenToolsPanelProps) {
+  const [tab, setTab] = useState<'scale' | 'convert'>(hideScaleTab ? 'convert' : 'scale');
+  const [localScale, setLocalScale] = useState(1);
+  const effectiveScale = scaleFactor ?? localScale;
+  const handleScaleChange = onScaleChange ?? setLocalScale;
+
+  if (hideScaleTab) {
+    return (
+      <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            <Scale className="h-4 w-4 text-sage" aria-hidden="true" />
+            <span>Unit Converter</span>
+          </div>
+          {onClose && (
+            <Button variant="ghost" size="iconXs" aria-label="Close unit converter" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
+          )}
+        </div>
+        <UnitConverterTab />
+      </Card>
+    );
+  }
 
   return (
     <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
@@ -267,7 +209,13 @@ export function KitchenToolsPanel({ ingredients, servings, onDraftScaled, onClos
       </div>
       {/* Keep both tabs mounted so switching between Scale & Convert preserves user input */}
       <div className={tab === 'scale' ? '' : 'hidden'}>
-        <RecipeScalerTab ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} />
+        <RecipeScalerTab
+          ingredients={ingredients}
+          servings={servings}
+          scaleFactor={effectiveScale}
+          onScaleChange={handleScaleChange}
+          onDraftScaled={onDraftScaled}
+        />
       </div>
       <div className={tab === 'convert' ? '' : 'hidden'}>
         <UnitConverterTab />

@@ -3,11 +3,13 @@ import { ListChecks, Sparkles } from 'lucide-react';
 import type { TimerState } from '../../hooks/useKitchenTimer';
 import type { IngredientItem, ModeSyncStale, PrepTaskItem, StepItem } from '../../types/recipe';
 import { formatPrepMinutes, type IngredientBowlBadge, type PrepAsYouGoPlan, type PrepBowlGroup } from '../../utils/prepBowls';
+import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { CheckablePrepTaskList } from '../InlinePrepList';
 import { Alert, Badge, BowlPill, Button, Card } from '../ui';
 import { CookStepCard } from './CookStepCard';
 
 interface CookStepsStageProps {
+  scaleFactor?: number;
   ingredients: IngredientItem[];
   activeSteps: StepItem[];
   effectivePrepTasks: PrepTaskItem[];
@@ -91,17 +93,25 @@ function UpfrontPrepCard({
 }
 
 export function CookStepsStage({
-  ingredients, activeSteps, effectivePrepTasks, miseEnPlaceEnabled, useCookbookProse, modeSyncStale,
+  scaleFactor = 1, ingredients, activeSteps, effectivePrepTasks, miseEnPlaceEnabled, useCookbookProse, modeSyncStale,
   prepUnsaved, prepError, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep,
   prepAsYouGoPlan, ingredientBowls, bowlByLetter, checkedPrep, checkedSteps, timers,
   onTogglePrepTask, onToggleStep, onToggleTimer, onResetTimer, onDismissRingingTimer,
 }: CookStepsStageProps) {
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
+  const scaled = isScaled(scaleFactor);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <div className="flex items-center justify-between">
-        <h3 className="font-display text-2xl font-semibold text-ink">Cooking Steps</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-display text-2xl font-semibold text-ink">Cooking Steps</h3>
+          {scaled && (
+            <Badge tone="terracotta" mono title="Inline measurements scaled; cooking times & temperatures unchanged">
+              {formatScaleFactor(scaleFactor)} · times unchanged
+            </Badge>
+          )}
+        </div>
         <Button variant="secondary" aria-expanded={showIngredientsDrawer} onClick={() => setShowIngredientsDrawer((v) => !v)}>
           {showIngredientsDrawer ? 'Hide Ingredients' : 'Quick Peek Ingredients'}
         </Button>
@@ -116,7 +126,7 @@ export function CookStepsStage({
               return (
                 <li key={ing.id} className="flex flex-wrap items-center gap-1.5 text-ink">
                   <span>
-                    <span className="font-semibold">{qty}</span> {ing.item}
+                    <span className={`font-semibold ${scaled ? 'text-terracotta-dark' : ''}`}>{qty}</span> {ing.item}
                     {ing.notes ? <span className="text-ink-muted"> ({ing.notes})</span> : null}
                   </span>
                   {miseEnPlaceEnabled && bowls.map((b) => <BowlPill key={b.key} name={b.name} bowlLetter={b.bowlLetter} theme={b.theme} compact />)}

@@ -6,6 +6,14 @@ import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientIte
 import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
 import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { errMsg, groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
+import {
+  formatScaleFactor,
+  isScaled,
+  scaleIngredientItem,
+  scaleInlineMeasurements,
+  scalePrepTaskText,
+  scaleServingsText,
+} from '../utils/recipeScaler';
 import { ChatPanel } from './ChatPanel';
 import { CookModeHeader } from './cook/CookModeHeader';
 import { CookPrepStage } from './cook/CookPrepStage';
@@ -46,6 +54,8 @@ interface CookModeViewProps {
   recipeTitle: string;
   versionNumber: number;
   data: RecipeData;
+  scaleFactor?: number;
+  onScaleChange?: (factor: number) => void;
   stage: CookStage;
   onStageChange: (nextStage: CookStage) => void;
   miseEnPlaceEnabled: boolean;
@@ -154,6 +164,8 @@ function renderKitchenToolsBar(
   open: boolean,
   ingredients: IngredientItem[],
   servings: string | undefined,
+  scaleFactor: number,
+  onScaleChange: ((factor: number) => void) | undefined,
   onDraftScaled: ((instruction: string) => void) | undefined,
   onClose: () => void
 ) {
@@ -161,7 +173,14 @@ function renderKitchenToolsBar(
   return (
     <div className="shrink-0 max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
       <div className="mx-auto max-w-3xl">
-        <KitchenToolsPanel ingredients={ingredients} servings={servings} onDraftScaled={onDraftScaled} onClose={onClose} />
+        <KitchenToolsPanel
+          ingredients={ingredients}
+          servings={servings}
+          scaleFactor={scaleFactor}
+          onScaleChange={onScaleChange}
+          onDraftScaled={onDraftScaled}
+          onClose={onClose}
+        />
       </div>
     </div>
   );
@@ -197,8 +216,43 @@ function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => v
   );
 }
 
+function useScaledCookData(
+  data: RecipeData,
+  localPrepTasks: PrepTaskItem[],
+  localSteps: StepItem[],
+  localCookbookSteps: StepItem[],
+  scaleFactor: number
+) {
+  const scaled = isScaled(scaleFactor);
+  const scaledIngredients = useMemo(
+    () => (scaled ? data.ingredients.map((i) => scaleIngredientItem(i, scaleFactor)) : data.ingredients),
+    [data.ingredients, scaled, scaleFactor]
+  );
+  const scaledLocalPrepTasks = useMemo(
+    () => (scaled ? localPrepTasks.map((t) => ({ ...t, text: scalePrepTaskText(t, data.ingredients, scaleFactor) })) : localPrepTasks),
+    [localPrepTasks, data.ingredients, scaled, scaleFactor]
+  );
+  const scaledLocalSteps = useMemo(
+    () => (scaled ? localSteps.map((s) => ({ ...s, text: scaleInlineMeasurements(s.text, scaleFactor) })) : localSteps),
+    [localSteps, scaled, scaleFactor]
+  );
+  const scaledCookbookSteps = useMemo(
+    () => (scaled ? localCookbookSteps.map((s) => ({ ...s, text: scaleInlineMeasurements(s.text, scaleFactor) })) : localCookbookSteps),
+    [localCookbookSteps, scaled, scaleFactor]
+  );
+  const scaledServingsLabel = useMemo(
+    () => (scaled && data.servings ? scaleServingsText(data.servings, scaleFactor) : ''),
+    [data.servings, scaled, scaleFactor]
+  );
+  return { scaled, scaledIngredients, scaledLocalPrepTasks, scaledLocalSteps, scaledCookbookSteps, scaledServingsLabel };
+}
+
+function appendScaleStatus(baseNote: string, scaled: boolean, scaleFactor: number): string {
+  return scaled ? `${baseNote} · Scaled ${formatScaleFactor(scaleFactor)}` : baseNote;
+}
+
 export function CookModeView({
-  recipeTitle, versionNumber, data, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
+  recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
@@ -284,13 +338,17 @@ export function CookModeView({
 
   useCookOverlayFocus(activePanel, dialogRef, chatDrawerRef, chatToggleBtnRef, kitchenToolsToggleBtnRef);
 
-  const effectivePrepTasks = useMemo(() => derivePrepTasks(localPrepTasks, data.ingredients), [localPrepTasks, data.ingredients]);
+  const {
+    scaled, scaledIngredients, scaledLocalPrepTasks, scaledLocalSteps, scaledCookbookSteps, scaledServingsLabel,
+  } = useScaledCookData(data, localPrepTasks, localSteps, localCookbookSteps, scaleFactor);
+
+  const effectivePrepTasks = useMemo(() => derivePrepTasks(scaledLocalPrepTasks, scaledIngredients), [scaledLocalPrepTasks, scaledIngredients]);
   const { hasBowls, groups: prepBowlGroups, ingredientBowls, bowlByLetter, taskToIngredientIds, ingredientToTaskIds } = useMemo(
-    () => groupPrepTasksByBowl(effectivePrepTasks, data.ingredients),
-    [effectivePrepTasks, data.ingredients]
+    () => groupPrepTasksByBowl(effectivePrepTasks, scaledIngredients),
+    [effectivePrepTasks, scaledIngredients]
   );
-  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(effectivePrepTasks, localSteps), [effectivePrepTasks, localSteps]);
-  const groupedIngredients = useMemo(() => groupIngredients(data.ingredients), [data.ingredients]);
+  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(effectivePrepTasks, scaledLocalSteps), [effectivePrepTasks, scaledLocalSteps]);
+  const groupedIngredients = useMemo(() => groupIngredients(scaledIngredients), [scaledIngredients]);
 
   const togglePrepTask = (taskId: string) =>
     setPrepChecklist((prev) => {
@@ -316,8 +374,8 @@ export function CookModeView({
   const donePrepChecklist = donePrepTasksCount + data.ingredients.filter((i) => prepChecklist.ingredients[i.id]).length;
   const prepPercent = totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
 
-  const useCookbookProse = !miseEnPlaceEnabled && localCookbookSteps.length > 0;
-  const activeSteps = useCookbookProse ? localCookbookSteps : localSteps;
+  const useCookbookProse = !miseEnPlaceEnabled && scaledCookbookSteps.length > 0;
+  const activeSteps = useCookbookProse ? scaledCookbookSteps : scaledLocalSteps;
   const liveCookContext = buildLiveCookContext({
     stage, miseEnPlaceEnabled, useCookbookProse,
     donePrepChecklist, totalPrepChecklist,
@@ -325,9 +383,11 @@ export function CookModeView({
     activeSteps, allTimerSteps, customTimers, checkedSteps, timers,
   });
   const doneStepsCount = liveCookContext.done_steps_count;
-  const cookChatStatusNote = buildCookChatStatusNote(liveCookContext, {
-    runningTimerCount, finishedTimerCount, ringingTimerCount,
-  });
+  const cookChatStatusNote = appendScaleStatus(
+    buildCookChatStatusNote(liveCookContext, { runningTimerCount, finishedTimerCount, ringingTimerCount }),
+    scaled,
+    scaleFactor
+  );
   const handleSendCookChat = (message: string) => (chat ? chat.onSend(message, liveCookContext) : Promise.resolve());
 
   const handleGeneratePrep = async () => {
@@ -387,7 +447,8 @@ export function CookModeView({
       <div className="sr-only" role="status" aria-live="polite">{formatFinishedTimerAnnouncement(finishedTimerCount)}</div>
 
       <CookModeHeader
-        recipeTitle={recipeTitle} versionNumber={versionNumber} stage={stage} onStageChange={onStageChange}
+        recipeTitle={recipeTitle} versionNumber={versionNumber} scaleFactor={scaleFactor} scaledServingsLabel={scaledServingsLabel}
+        stage={stage} onStageChange={onStageChange}
         miseEnPlaceEnabled={miseEnPlaceEnabled} onToggleMiseEnPlace={onToggleMiseEnPlace}
         useCookbookProse={useCookbookProse} wakeLockActive={wakeLockActive}
         ringingTimerCount={ringingTimerCount} runningTimerCount={runningTimerCount} finishedTimerCount={finishedTimerCount}
@@ -406,6 +467,8 @@ export function CookModeView({
         showKitchenTools,
         data.ingredients,
         data.servings,
+        scaleFactor,
+        onScaleChange,
         draftFromCookChat,
         () => setActivePanel(null)
       )}
@@ -422,6 +485,7 @@ export function CookModeView({
           />
           {miseEnPlaceEnabled && stage === 'prep' ? (
             <CookPrepStage
+              scaleFactor={scaleFactor}
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}
               canGeneratePrep={Boolean(onGenerateMiseEnPlace && localPrepTasks.length === 0)}
               generatingPrep={generatingPrep} onGeneratePrep={() => void handleGeneratePrep()}
@@ -433,7 +497,8 @@ export function CookModeView({
             />
           ) : (
             <CookStepsStage
-              ingredients={data.ingredients} activeSteps={activeSteps} effectivePrepTasks={effectivePrepTasks}
+              scaleFactor={scaleFactor}
+              ingredients={scaledIngredients} activeSteps={activeSteps} effectivePrepTasks={effectivePrepTasks}
               miseEnPlaceEnabled={miseEnPlaceEnabled} useCookbookProse={useCookbookProse}
               modeSyncStale={data.mode_sync_stale} prepUnsaved={prepUnsaved} prepError={prepError}
               savePrepButton={savePrepButton} canGeneratePrep={Boolean(onGenerateMiseEnPlace)}

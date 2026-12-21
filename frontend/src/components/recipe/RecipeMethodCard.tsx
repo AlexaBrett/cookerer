@@ -7,6 +7,7 @@ import {
   type PrepAsYouGoPlan,
   type PrepBowlGroup,
 } from '../../utils/prepBowls';
+import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { InlinePrepGroups, WhileRunningPrepCard } from '../InlinePrepList';
 import { PrepBowlGrid } from '../PrepBowlGrid';
 import { StepTextWithBowls } from '../StepTextWithBowls';
@@ -16,6 +17,7 @@ interface PrepareFirstCardProps {
   data: RecipeData;
   groups: PrepBowlGroup[];
   hasBowls: boolean;
+  scaleFactor?: number;
   generatingPrep: boolean;
   syncingModes: boolean;
   onGenerate: () => void;
@@ -24,14 +26,16 @@ interface PrepareFirstCardProps {
 }
 
 export function PrepareFirstCard({
-  data, groups, hasBowls, generatingPrep, syncingModes, onGenerate, onSyncFromCookbook, onOpenCookMode,
+  data, groups, hasBowls, scaleFactor = 1, generatingPrep, syncingModes, onGenerate, onSyncFromCookbook, onOpenCookMode,
 }: PrepareFirstCardProps) {
+  const scaled = isScaled(scaleFactor);
   return (
     <Card as="section" tone="sage" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ListChecks className="h-5 w-5 text-sage" />
           <h2 className="font-display text-lg font-semibold text-ink">Prepare First</h2>
+          {scaled && <Badge tone="terracotta" mono>{formatScaleFactor(scaleFactor)}</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -117,6 +121,7 @@ function MethodStepItem({
 
 interface RecipeMethodCardProps {
   data: RecipeData;
+  scaleFactor?: number;
   miseEnPlaceEnabled: boolean;
   useCookbookProse: boolean;
   bowlByLetter: Map<string, PrepBowlGroup>;
@@ -162,11 +167,12 @@ function PrepAsYouGoBanners({
 }
 
 export function RecipeMethodCard({
-  data, miseEnPlaceEnabled, useCookbookProse, bowlByLetter, prepAsYouGoPlan,
+  data, scaleFactor = 1, miseEnPlaceEnabled, useCookbookProse, bowlByLetter, prepAsYouGoPlan,
   upfrontInlineGroups, generatingPrep, syncingModes, onGenerate, onSyncFromPrep,
 }: RecipeMethodCardProps) {
   const activeSteps = useCookbookProse ? (data.cookbook_steps ?? []) : data.steps;
   const generateLabel = generatingPrep ? 'Generating...' : useCookbookProse ? 'Regenerate with AI' : 'Generate Cookbook Mode';
+  const scaled = isScaled(scaleFactor);
 
   return (
     <Card as="section" padding="lg" className="space-y-4">
@@ -174,6 +180,11 @@ export function RecipeMethodCard({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-xl font-semibold text-ink">Method</h2>
           {!miseEnPlaceEnabled && !useCookbookProse && <Badge tone="sage">Prep as You Go</Badge>}
+          {scaled && (
+            <Badge tone="terracotta" mono title="Inline measurements scaled; cooking times & temperatures unchanged">
+              {formatScaleFactor(scaleFactor)} · times unchanged
+            </Badge>
+          )}
         </div>
         {!miseEnPlaceEnabled && (
           <Button variant="softSage" size="xs" onClick={onGenerate} disabled={generatingPrep || syncingModes} icon={<Sparkles className="h-3.5 w-3.5" />}>

@@ -720,6 +720,17 @@ def _clean_inline(raw: str) -> str:
     return " ".join(raw.split())
 
 
+def _format_scaled_ingredients(recipe_data: RecipeData, factor: float) -> list[str]:
+    lines: list[str] = []
+    for ing in recipe_data.ingredients:
+        scaled_amt = _clean_inline(scale_amount_text(ing.amount, factor, ing.unit)) if ing.amount.strip() else ""
+        qty = " ".join(p for p in (scaled_amt, _clean_inline(ing.unit)) if p).strip()
+        item = _clean_inline(ing.item)
+        notes = _clean_inline(ing.notes)
+        lines.append(f"- {f'{qty} ' if qty else ''}{item}" + (f" — {notes}" if notes else ""))
+    return lines
+
+
 def _collect_scaling_lines(user_text: str, recipe_data: RecipeData) -> list[str]:
     base_servings: float | None = None
     if recipe_data.servings and (sm := _SERVINGS_NUM_RE.search(recipe_data.servings)):
@@ -728,14 +739,30 @@ def _collect_scaling_lines(user_text: str, recipe_data: RecipeData) -> list[str]
     if not req or not recipe_data.ingredients:
         return []
     factor, label = req
-    lines = [f"Scaled ingredients for **{label}**:"]
-    for ing in recipe_data.ingredients:
-        scaled_amt = _clean_inline(scale_amount_text(ing.amount, factor, ing.unit)) if ing.amount.strip() else ""
-        qty = " ".join(p for p in (scaled_amt, _clean_inline(ing.unit)) if p).strip()
-        item = _clean_inline(ing.item)
-        notes = _clean_inline(ing.notes)
-        lines.append(f"- {f'{qty} ' if qty else ''}{item}" + (f" — {notes}" if notes else ""))
-    return lines
+    return [f"Scaled ingredients for **{label}**:", *_format_scaled_ingredients(recipe_data, factor)]
+
+
+def format_live_scale_context(recipe_data: RecipeData, factor: float | None) -> str:
+    """Return a system-prompt block when the user is viewing/cooking a temporary scaled view."""
+    if not _valid_scale_factor(factor) or factor is None:
+        return ""
+    factor_label = f"{format_kitchen_number(factor, allow_fractions=False)}×"
+    servings_note = ""
+    if recipe_data.servings and (sm := _SERVINGS_NUM_RE.search(recipe_data.servings)):
+        base = parse_kitchen_number(sm.group(1))
+        if base and base > 0:
+            scaled_s = format_kitchen_number(base * factor, allow_fractions=False)
+            servings_note = f" ({scaled_s} servings, scaled from {format_kitchen_number(base, allow_fractions=False)})"
+    ing_lines = _format_scaled_ingredients(recipe_data, factor) if recipe_data.ingredients else []
+    body = ("\n" + "\n".join(ing_lines)) if ing_lines else ""
+    return (
+        "\n\n## Active Live Scale (Temporary View — Not Saved as a Version)\n"
+        f"The user is currently viewing/cooking this recipe scaled to **{factor_label}**{servings_note} "
+        "without creating a new version.\n"
+        "Use these exact scaled ingredient amounts when answering questions (cooking times and oven "
+        "temperatures are unchanged unless you advise adjusting them for batch size):"
+        f"{body}"
+    )
 
 
 def compute_verified_kitchen_math(user_text: str, recipe_data: RecipeData | None = None) -> str:

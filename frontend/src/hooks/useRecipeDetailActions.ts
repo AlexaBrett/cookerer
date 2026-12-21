@@ -12,11 +12,13 @@ import {
   isAbortError,
   type GeneratedPrepPayload,
 } from '../utils/recipeHelpers';
+import { isScaled } from '../utils/recipeScaler';
 
 interface UseRecipeDetailActionsArgs {
   id: string | undefined;
   detail: RecipeDetailOut | null;
   viewedVersionId: string | undefined;
+  scaleFactor?: number;
   chat: ReturnType<typeof useStreamingChat>;
   mountedRef: MutableRefObject<boolean>;
   activeRecipeIdRef: MutableRefObject<string | undefined>;
@@ -30,7 +32,7 @@ interface UseRecipeDetailActionsArgs {
 }
 
 export function useRecipeDetailActions({
-  id, detail, viewedVersionId, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
+  id, detail, viewedVersionId, scaleFactor = 1, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
   rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onDeletedRecipe,
 }: UseRecipeDetailActionsArgs) {
   const queryClient = useQueryClient();
@@ -255,7 +257,12 @@ export function useRecipeDetailActions({
       (handlers, sig) =>
         api.streamChat(
           targetId,
-          { message, version_id: detail.active_version.id, ...(cookContext ? { cook_context: cookContext } : {}) },
+          {
+            message,
+            version_id: detail.active_version.id,
+            ...(cookContext ? { cook_context: cookContext } : {}),
+            ...(isScaled(scaleFactor) ? { scale_factor: scaleFactor } : {}),
+          },
           handlers,
           sig
         ),

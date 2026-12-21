@@ -10,6 +10,8 @@ from app.main import create_app
 from app.schemas import ActiveTimerContext, ChatRequest, CookModeContext
 from app.services import ollama_client
 from app.services.context_builder import format_cook_context_block
+from app.services.kitchen_math import format_live_scale_context
+from app.schemas import RecipeData
 
 
 @pytest.fixture()
@@ -198,3 +200,71 @@ def test_chat_endpoint_injects_cook_context_only_on_non_isolated_turns(client: T
     assert r_update.status_code == 200
     assert len(captured) == 3
     assert "Live Kitchen State" not in captured[-1]
+
+
+def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: TestClient, monkeypatch):
+    recipe_data = RecipeData(
+        title="Scalable Risotto",
+        servings="4 servings",
+        ingredients=[
+            {"amount": "300", "unit": "g", "item": "risotto rice"},
+            {"amount": "1 1/2", "unit": "cup", "item": "stock"},
+        ],
+        steps=[{"text": "Simmer 18 minutes.", "timer_minutes": 18}],
+    )
+    assert format_live_scale_context(recipe_data, None) == ""
+    assert format_live_scale_context(recipe_data, 1.0) == ""
+    assert format_live_scale_context(recipe_data, 25.0) == ""
+
+    doubled = format_live_scale_context(recipe_data, 2.0)
+    assert "Active Live Scale" in doubled
+    assert "**2×** (8 servings, scaled from 4)" in doubled
+    assert "- 600 g risotto rice" in doubled
+    assert "- 3 cup stock" in doubled
+
+    with pytest.raises(ValidationError):
+        ChatRequest(message="Hi", scale_factor=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ChatRequest(message="Hi", scale_factor=0.01)
+
+    created = client.post(
+        "/api/recipes",
+        json={"source_type": "manual", "data": recipe_data.model_dump()},
+    ).json()
+    recipe_id = created["id"]
+    ver_id = created["active_version"]["id"]
+
+    captured: list[str] = []
+
+    async def fake_stream(base_url, model, messages, temperature=0.6):
+        captured.append(messages[0]["content"])
+        yield "Use a wider pan."
+
+    monkeypatch.setattr(ollama_client, "chat_stream", fake_stream)
+
+    r_scaled = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={"message": "Is my pan big enough?", "version_id": ver_id, "scale_factor": 2},
+    )
+    assert r_scaled.status_code == 200
+    assert "Active Live Scale" in captured[-1]
+    assert "- 600 g risotto rice" in captured[-1]
+
+    r_unscaled = client.post(
+        f"/api/recipes/{recipe_id}/chat",
+        json={"message": "Any tips?", "version_id": ver_id, "scale_factor": 1},
+    )
+    assert r_unscaled.status_code == 200
+    assert "Active Live Scale" not in captured[-1]
+
+    r_update = client.post(
+        f"/api/recipes/{recipe_id}/chat/update",
+        json={"message": "Tweak salt?", "version_id": ver_id, "scale_factor": 2, "history": []},
+    )
+    assert r_update.status_code == 200
+    assert "Active Live Scale" not in captured[-1]
+
+    detail = client.get(f"/api/recipes/{recipe_id}").json()
+    assert len(detail["versions"]) == 1
+    assert detail["active_version"]["data"]["servings"] == "4 servings"
+    assert detail["active_version"]["data"]["ingredients"][0]["amount"] == "300"
