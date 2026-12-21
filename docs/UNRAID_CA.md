@@ -9,8 +9,8 @@ Cookerer ships with a ready-to-use Unraid DockerMan v2 template at [`unraid/cook
    - Once public, GitHub Actions runs freely on pushes/PRs and raw URLs (`TemplateURL` and `Icon`) resolve without authentication.
 2. **Verify the GHCR package is Public:**
    - GitHub → **Packages** → `cookerer` → **Package settings** → confirm visibility is **Public** (`ghcr.io/alexabrett/cookerer:latest`).
-3. **Trigger a fresh image publish (if needed):**
-   - Run the **Build and Publish Docker Image** workflow from the **Actions** tab (or merge a commit to `main`) so `ghcr.io/alexabrett/cookerer:latest` reflects the latest release.
+3. **Publish a release (if needed):**
+   - Publish a SemVer GitHub Release tag (e.g. `v0.2.0`) — or run **Actions → Build and Publish Docker Image → Run workflow** with `channel: latest` on `main` — so `ghcr.io/alexabrett/cookerer:latest` reflects the latest release.
 
 ## 2. Test the Template Locally on Your Unraid Server
 
