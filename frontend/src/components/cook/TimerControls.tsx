@@ -15,8 +15,6 @@ interface TimerControlsProps {
   onRemove?: (id: string) => void;
 }
 
-const FOCUS_CLS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta';
-
 function resolveTone(timer: TimerState, running: boolean, large: boolean): string {
   if (timer.ringing) {
     return large
@@ -48,7 +46,7 @@ function TimerPrimaryAction({
         type="button"
         onClick={() => onDismissRinging(id)}
         aria-label={`Silence ${ariaPrefix} timer`}
-        className={`inline-flex h-9 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-semibold hover:bg-white/30 ${FOCUS_CLS}`}
+        className="inline-flex h-9 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-semibold hover:bg-white/30 focus-ring"
       >
         <BellOff className="h-3.5 w-3.5" aria-hidden="true" /> Stop
       </button>
@@ -74,8 +72,8 @@ export function TimerControls({
   const running = timer.endsAt !== null;
   const toneCls = resolveTone(timer, running, large);
   const btnCls = large
-    ? `flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-sand ${FOCUS_CLS}`
-    : `inline-flex h-9 w-9 items-center justify-center rounded-lg ${timer.ringing ? 'hover:bg-white/25' : 'hover:bg-black/10'} ${FOCUS_CLS}`;
+    ? 'flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm hover:bg-sand focus-ring'
+    : `inline-flex h-9 w-9 items-center justify-center rounded-lg focus-ring ${timer.ringing ? 'hover:bg-white/25' : 'hover:bg-black/10'}`;
 
   return (
     <div className={`inline-flex flex-wrap items-center rounded-xl border ${large ? 'gap-2.5 px-3.5 py-2' : 'gap-1.5 px-3 py-1 text-xs'} ${toneCls}`}>

@@ -49,7 +49,7 @@ function findLatestVersionCreatedAt(versions: VersionSummaryOut[] | undefined): 
 function RecipeRawSourceCard({ sourceRaw, open, onToggle }: { sourceRaw: string; open: boolean; onToggle: () => void }) {
   return (
     <Card tone="translucent" padding="none" className="px-5 py-3">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="text-xs font-semibold text-ink-muted hover:text-ink">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="rounded-sm text-xs font-semibold text-ink-muted hover:text-ink focus-ring">
         {open ? 'Hide original pasted source' : 'View original pasted source'}
       </button>
       {open && (
@@ -91,68 +91,63 @@ function RecipeDetailError({ error }: { error: string | null }) {
   );
 }
 
-function RecipeDetailLeftColumn({
-  detail, activeVer, scaledData, scaleFactor, onScaleChange, parentVer, miseEnPlaceEnabled, useCookbookProse, showInlineDiff, showRawSource,
-  safeSourceUrl, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups,
-  thumbAction, generatingPrep, syncingModes,
-  onSetActionError, onRunThumbAction, onAbortThumbnail, onGeneratePrep, onSyncStaleMode, onOpenCookMode, onDraftScaled, onToggleRawSource,
-}: {
+interface RecipeDetailLeftColumnProps {
   detail: RecipeDetailOut;
   activeVer: VersionDetailOut;
-  scaledData: RecipeData;
-  scaleFactor: number;
-  onScaleChange: (factor: number) => void;
   parentVer: VersionSummaryOut | null;
-  miseEnPlaceEnabled: boolean;
-  useCookbookProse: boolean;
-  showInlineDiff: boolean;
-  showRawSource: boolean;
   safeSourceUrl: string | null;
-  groupedIngredients: ReturnType<typeof groupIngredients>;
-  prepBowlData: ReturnType<typeof groupPrepTasksByBowl>;
-  prepAsYouGoPlan: ReturnType<typeof buildPrepAsYouGoPlan>;
-  upfrontInlineGroups: ReturnType<typeof groupInlinePrepTasks>;
-  thumbAction: ReturnType<typeof useRecipeDetailActions>['thumbAction'];
-  generatingPrep: boolean;
-  syncingModes: boolean;
-  onSetActionError: (msg: string | null) => void;
-  onRunThumbAction: ReturnType<typeof useRecipeDetailActions>['runThumbAction'];
-  onAbortThumbnail: () => void;
-  onGeneratePrep: () => void;
-  onSyncStaleMode: (source: 'cookbook' | 'mise_en_place') => void;
-  onOpenCookMode: () => void;
-  onDraftScaled: (instruction: string) => void;
-  onToggleRawSource: () => void;
-}) {
+  derived: {
+    scaledData: RecipeData;
+    groupedIngredients: ReturnType<typeof groupIngredients>;
+    prepBowlData: ReturnType<typeof groupPrepTasksByBowl>;
+    prepAsYouGoPlan: ReturnType<typeof buildPrepAsYouGoPlan>;
+    upfrontInlineGroups: ReturnType<typeof groupInlinePrepTasks>;
+  };
+  scale: { factor: number; onChange: (factor: number) => void; onDraft: (instruction: string) => void };
+  view: { miseEnPlaceEnabled: boolean; useCookbookProse: boolean; showInlineDiff: boolean; showRawSource: boolean; onToggleRawSource: () => void };
+  actions: {
+    thumbAction: ReturnType<typeof useRecipeDetailActions>['thumbAction'];
+    generatingPrep: boolean;
+    syncingModes: boolean;
+    onSetActionError: (msg: string | null) => void;
+    onRunThumbAction: ReturnType<typeof useRecipeDetailActions>['runThumbAction'];
+    onAbortThumbnail: () => void;
+    onGeneratePrep: () => void;
+    onSyncStaleMode: (source: 'cookbook' | 'mise_en_place') => void;
+    onOpenCookMode: () => void;
+  };
+}
+
+function RecipeDetailLeftColumn({ detail, activeVer, parentVer, safeSourceUrl, derived, scale, view, actions }: RecipeDetailLeftColumnProps) {
   const baseData = activeVer.data;
-  const data = scaledData;
+  const data = derived.scaledData;
   return (
     <div className="space-y-6 lg:col-span-7">
       <RecipePhotoCard
         imageUrl={detail.image_url ?? null}
         alt={data.title}
         resetKey={detail.id}
-        busyAction={thumbAction}
+        busyAction={actions.thumbAction}
         canFetchFromSource={Boolean(safeSourceUrl)}
         onUploadFile={(file) => {
-          if (file.size > 5 * 1024 * 1024) { onSetActionError('Photo must be 5 MB or smaller.'); return; }
-          void onRunThumbAction('upload', (sig) => api.uploadRecipeThumbnail(detail.id, file, sig), 'Could not upload recipe photo.');
+          if (file.size > 5 * 1024 * 1024) { actions.onSetActionError('Photo must be 5 MB or smaller.'); return; }
+          void actions.onRunThumbAction('upload', (sig) => api.uploadRecipeThumbnail(detail.id, file, sig), 'Could not upload recipe photo.');
         }}
-        onFetchFromSource={() => void onRunThumbAction('source', (sig) => api.fetchRecipeThumbnail(detail.id, {}, sig), 'Could not fetch recipe photo.')}
-        onFetchFromUrl={(url) => void onRunThumbAction('url', (sig) => api.fetchRecipeThumbnail(detail.id, { source_url: url }, sig), 'Could not fetch recipe photo.')}
-        onCancelUrlFetch={onAbortThumbnail}
-        onRemove={() => void onRunThumbAction('remove', (sig) => api.deleteRecipeThumbnail(detail.id, sig), 'Could not remove recipe photo.')}
+        onFetchFromSource={() => void actions.onRunThumbAction('source', (sig) => api.fetchRecipeThumbnail(detail.id, {}, sig), 'Could not fetch recipe photo.')}
+        onFetchFromUrl={(url) => void actions.onRunThumbAction('url', (sig) => api.fetchRecipeThumbnail(detail.id, { source_url: url }, sig), 'Could not fetch recipe photo.')}
+        onCancelUrlFetch={actions.onAbortThumbnail}
+        onRemove={() => void actions.onRunThumbAction('remove', (sig) => api.deleteRecipeThumbnail(detail.id, sig), 'Could not remove recipe photo.')}
       />
 
       <RecipeMetadataBar
         data={data}
         baseServingsText={baseData.servings}
-        scaleFactor={scaleFactor}
-        onResetScale={() => onScaleChange(1)}
+        scaleFactor={scale.factor}
+        onResetScale={() => scale.onChange(1)}
         safeSourceUrl={safeSourceUrl}
       />
 
-      {showInlineDiff && activeVer.diff_from_parent && (
+      {view.showInlineDiff && activeVer.diff_from_parent && (
         <Card tone="terracotta">
           <DiffViewer
             diff={activeVer.diff_from_parent}
@@ -165,44 +160,44 @@ function RecipeDetailLeftColumn({
 
       <RecipeIngredientsCard
         baseServings={baseData.servings}
-        scaleFactor={scaleFactor}
-        onScaleChange={onScaleChange}
+        scaleFactor={scale.factor}
+        onScaleChange={scale.onChange}
         totalCount={data.ingredients.length}
-        groupedIngredients={groupedIngredients}
-        ingredientBowls={prepBowlData.ingredientBowls}
-        miseEnPlaceEnabled={miseEnPlaceEnabled}
-        onDraftScaled={onDraftScaled}
+        groupedIngredients={derived.groupedIngredients}
+        ingredientBowls={derived.prepBowlData.ingredientBowls}
+        miseEnPlaceEnabled={view.miseEnPlaceEnabled}
+        onDraftScaled={scale.onDraft}
       />
 
-      {miseEnPlaceEnabled && (
+      {view.miseEnPlaceEnabled && (
         <PrepareFirstCard
           data={data}
-          groups={prepBowlData.groups}
-          hasBowls={prepBowlData.hasBowls}
-          scaleFactor={scaleFactor}
-          generatingPrep={generatingPrep}
-          syncingModes={syncingModes}
-          onGenerate={onGeneratePrep}
-          onSyncFromCookbook={() => onSyncStaleMode('cookbook')}
-          onOpenCookMode={onOpenCookMode}
+          groups={derived.prepBowlData.groups}
+          hasBowls={derived.prepBowlData.hasBowls}
+          scaleFactor={scale.factor}
+          generatingPrep={actions.generatingPrep}
+          syncingModes={actions.syncingModes}
+          onGenerate={actions.onGeneratePrep}
+          onSyncFromCookbook={() => actions.onSyncStaleMode('cookbook')}
+          onOpenCookMode={actions.onOpenCookMode}
         />
       )}
 
       <RecipeMethodCard
         data={data}
-        scaleFactor={scaleFactor}
-        miseEnPlaceEnabled={miseEnPlaceEnabled}
-        useCookbookProse={useCookbookProse}
-        bowlByLetter={prepBowlData.bowlByLetter}
-        prepAsYouGoPlan={prepAsYouGoPlan}
-        upfrontInlineGroups={upfrontInlineGroups}
-        generatingPrep={generatingPrep}
-        syncingModes={syncingModes}
-        onGenerate={onGeneratePrep}
-        onSyncFromPrep={() => onSyncStaleMode('mise_en_place')}
+        scaleFactor={scale.factor}
+        miseEnPlaceEnabled={view.miseEnPlaceEnabled}
+        useCookbookProse={view.useCookbookProse}
+        bowlByLetter={derived.prepBowlData.bowlByLetter}
+        prepAsYouGoPlan={derived.prepAsYouGoPlan}
+        upfrontInlineGroups={derived.upfrontInlineGroups}
+        generatingPrep={actions.generatingPrep}
+        syncingModes={actions.syncingModes}
+        onGenerate={actions.onGeneratePrep}
+        onSyncFromPrep={() => actions.onSyncStaleMode('mise_en_place')}
       />
 
-      {detail.source_raw && <RecipeRawSourceCard sourceRaw={detail.source_raw} open={showRawSource} onToggle={onToggleRawSource} />}
+      {detail.source_raw && <RecipeRawSourceCard sourceRaw={detail.source_raw} open={view.showRawSource} onToggle={view.onToggleRawSource} />}
     </div>
   );
 }
@@ -376,7 +371,7 @@ export function RecipeDetailPage() {
     navigate(`/recipes/${encodeURIComponent(id)}/update${qs ? `?${qs}` : ''}`, {
       state: trimmed ? { draftInstruction: trimmed } : undefined,
     });
-  }, [id, navigate]);
+  }, [id, navigate, viewedVersionIdRef]);
 
   const handleOpenCompare = (fromId: string, toId: string) => {
     setCompareState({ recipeId: id, fromId, toId });
@@ -384,7 +379,8 @@ export function RecipeDetailPage() {
   };
 
   const handleDeleteVersion = async (ver: VersionSummaryOut) => {
-    if (!id || actions.deleteVersionMutation.isPending) return;
+    const targetId = id;
+    if (!targetId || actions.deleteVersionMutation.isPending) return;
     const notesWarn = ver.notes_count > 0
       ? ` This will also delete ${ver.notes_count} cook note${ver.notes_count === 1 ? '' : 's'} attached to this version.` : '';
     const ok = await confirm({
@@ -393,21 +389,22 @@ export function RecipeDetailPage() {
       confirmLabel: 'Delete version',
       tone: 'danger',
     });
-    if (!ok) return;
+    if (!ok || !mountedRef.current || activeRecipeIdRef.current !== targetId || actions.deleteVersionMutation.isPending) return;
     setActionError(null);
-    actions.deleteVersionMutation.mutate({ targetId: id, ver });
+    actions.deleteVersionMutation.mutate({ targetId, ver });
   };
 
   const handleDeleteRecipe = async () => {
-    if (!id || !detail || actions.deleteRecipeMutation.isPending) return;
+    const targetId = id;
+    if (!targetId || !detail || actions.deleteRecipeMutation.isPending) return;
     const ok = await confirm({
       title: 'Delete recipe?',
       message: `Delete "${detail.title}" and all its versions & notes?`,
       confirmLabel: 'Delete recipe',
       tone: 'danger',
     });
-    if (!ok) return;
-    actions.deleteRecipeMutation.mutate(id);
+    if (!ok || !mountedRef.current || activeRecipeIdRef.current !== targetId || actions.deleteRecipeMutation.isPending) return;
+    actions.deleteRecipeMutation.mutate(targetId);
   };
 
   const loading = recipeQuery.isPending;
@@ -533,30 +530,22 @@ export function RecipeDetailPage() {
           <RecipeDetailLeftColumn
             detail={detail}
             activeVer={activeVer}
-            scaledData={scaledData}
-            scaleFactor={scaleFactor}
-            onScaleChange={setScaleFactor}
             parentVer={parentVer}
-            miseEnPlaceEnabled={miseEnPlaceEnabled}
-            useCookbookProse={useCookbookProse}
-            showInlineDiff={showInlineDiff}
-            showRawSource={showRawSource}
             safeSourceUrl={safeSourceUrl}
-            groupedIngredients={groupedIngredients}
-            prepBowlData={prepBowlData}
-            prepAsYouGoPlan={prepAsYouGoPlan}
-            upfrontInlineGroups={upfrontInlineGroups}
-            thumbAction={actions.thumbAction}
-            generatingPrep={actions.generatingPrep}
-            syncingModes={actions.syncingModes}
-            onSetActionError={setActionError}
-            onRunThumbAction={actions.runThumbAction}
-            onAbortThumbnail={actions.abortThumbnail}
-            onGeneratePrep={() => void actions.handleGenerateAndSaveMiseEnPlace()}
-            onSyncStaleMode={(src) => void actions.handleSyncStaleMode(src)}
-            onOpenCookMode={() => openCookMode()}
-            onDraftScaled={(instruction) => openUpdatePage('scale', instruction)}
-            onToggleRawSource={() => setShowRawSource((v) => !v)}
+            derived={{ scaledData, groupedIngredients, prepBowlData, prepAsYouGoPlan, upfrontInlineGroups }}
+            scale={{ factor: scaleFactor, onChange: setScaleFactor, onDraft: (instruction) => openUpdatePage('scale', instruction) }}
+            view={{ miseEnPlaceEnabled, useCookbookProse, showInlineDiff, showRawSource, onToggleRawSource: () => setShowRawSource((v) => !v) }}
+            actions={{
+              thumbAction: actions.thumbAction,
+              generatingPrep: actions.generatingPrep,
+              syncingModes: actions.syncingModes,
+              onSetActionError: setActionError,
+              onRunThumbAction: actions.runThumbAction,
+              onAbortThumbnail: actions.abortThumbnail,
+              onGeneratePrep: () => void actions.handleGenerateAndSaveMiseEnPlace(),
+              onSyncStaleMode: (src) => void actions.handleSyncStaleMode(src),
+              onOpenCookMode: () => openCookMode(),
+            }}
           />
 
           <RecipeSidebar

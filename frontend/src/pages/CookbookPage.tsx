@@ -1,17 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed, X } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
-import { Alert, Button, buttonClasses, Card } from '../components/ui';
+import { Alert, Badge, Button, buttonClasses, Card } from '../components/ui';
 import { errMsg } from '../utils/recipeHelpers';
 
 export function CookbookPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [selectedTag, setSelectedTag] = useState('');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const selectedTag = searchParams.get('tag') ?? '';
+
+  const setSelectedTag = (next: string) => {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      if (next) params.set('tag', next);
+      else params.delete('tag');
+      return params;
+    }, { replace: true });
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), query ? 150 : 0);
@@ -55,7 +65,7 @@ export function CookbookPage() {
             <button
               type="button"
               onClick={() => setSelectedTag('')}
-              className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2.5 py-0.5 font-medium text-terracotta-dark hover:bg-terracotta-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
+              className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2.5 py-0.5 font-medium text-terracotta-dark hover:bg-terracotta-tint focus-ring"
               aria-label={`Remove tag filter ${selectedTag}`}
             >
               #{selectedTag} <X className="h-3 w-3" aria-hidden="true" />
@@ -91,28 +101,34 @@ export function CookbookPage() {
             const totalTime = (recipe.prep_time_minutes ?? 0) + (recipe.cook_time_minutes ?? 0);
             const showCover = Boolean(recipe.image_url && !failedImages[recipe.image_url]);
             return (
-              <Link key={recipe.id} to={`/recipes/${recipe.id}`} className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-border-warm bg-white shadow-2xs transition hover:-translate-y-0.5 hover:border-terracotta/45 hover:shadow-md">
+              <article key={recipe.id} className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border-warm bg-white shadow-2xs transition hover:-translate-y-0.5 hover:border-terracotta/45 hover:shadow-md">
                 {showCover && recipe.image_url && (
                   <div className="relative h-40 w-full overflow-hidden bg-sand">
                     <img src={recipe.image_url} alt="" loading="lazy" onError={() => setFailedImages((prev) => (recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev))} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
-                    <span className="absolute right-3 top-3 rounded-md border border-white/60 bg-cream/90 px-2 py-0.5 font-mono text-xs font-semibold text-terracotta shadow-xs backdrop-blur-xs">v{recipe.current_version_number}</span>
+                    <Badge tone="terracotta" mono className="absolute right-3 top-3 border-white/60 bg-cream/90 shadow-xs backdrop-blur-xs">v{recipe.current_version_number}</Badge>
                   </div>
                 )}
                 <div className="flex flex-1 flex-col justify-between p-5">
                   <div>
                     <div className="mb-2 flex items-start justify-between gap-2">
-                      <h2 className="font-display text-lg font-semibold leading-snug text-ink transition group-hover:text-terracotta">{recipe.title}</h2>
-                      {!showCover && <span className="shrink-0 rounded-md border border-border-warm bg-cream px-2 py-0.5 font-mono text-xs font-semibold text-terracotta">v{recipe.current_version_number}</span>}
+                      <h2 className="font-display text-lg font-semibold leading-snug text-ink transition group-hover:text-terracotta">
+                        <Link to={`/recipes/${recipe.id}`} className="rounded-sm focus-ring after:absolute after:inset-0">
+                          {recipe.title}
+                        </Link>
+                      </h2>
+                      {!showCover && <Badge tone="terracotta" mono className="shrink-0">v{recipe.current_version_number}</Badge>}
                     </div>
                     {recipe.description && <p className="line-clamp-2 text-sm text-ink-muted">{recipe.description}</p>}
                     {recipe.tags.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-1.5">
+                      <div className="relative z-10 mt-3 flex flex-wrap gap-1.5">
                         {recipe.tags.slice(0, 4).map((t) => (
                           <button
                             key={t}
                             type="button"
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedTag((cur) => (cur === t ? '' : t)); }}
-                            className={`rounded-full px-2.5 py-0.5 text-2xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${
+                            aria-pressed={selectedTag === t}
+                            aria-label={`Filter by tag ${t}`}
+                            onClick={() => setSelectedTag(selectedTag === t ? '' : t)}
+                            className={`rounded-full px-2.5 py-0.5 text-2xs font-medium transition focus-ring ${
                               selectedTag === t
                                 ? 'bg-terracotta text-white'
                                 : 'bg-cream text-ink-muted hover:bg-terracotta-soft hover:text-terracotta-dark'
@@ -135,7 +151,7 @@ export function CookbookPage() {
                     )}
                   </div>
                 </div>
-              </Link>
+              </article>
             );
           })}
         </div>

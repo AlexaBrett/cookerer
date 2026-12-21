@@ -62,7 +62,7 @@ function HeaderNav({
   return (
     <nav className="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
       {llmStatus && !llmStatus.healthy && (
-        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${llmStatus.pill}`}>
+        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-ring ${llmStatus.pill}`}>
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
           <span className="hidden md:inline">{llmStatus.label}</span>
         </Link>
@@ -86,7 +86,7 @@ function HeaderNav({
         to="/settings" aria-current={isSettingsPage ? 'page' : undefined}
         aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
         title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition focus-ring ${
           isSettingsPage ? 'border-ink bg-ink text-white' : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink'
         }`}
       >
@@ -124,7 +124,7 @@ function Layout({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen bg-cream">
         <header className="sticky top-0 z-30 border-b border-border-warm bg-cream/92 backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6">
-            <Link to="/" aria-label="Cookerer — Cookbook home" className="group flex shrink-0 items-center gap-2.5 rounded-xl py-0.5 pr-1 transition">
+            <Link to="/" aria-label="Cookerer — Cookbook home" className="group flex shrink-0 items-center gap-2.5 rounded-xl py-0.5 pr-1 transition focus-ring">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-terracotta text-white shadow-xs transition group-hover:bg-terracotta-dark">
                 <ChefHat className="h-5 w-5" />
               </span>
@@ -158,8 +158,8 @@ function NotFoundPage() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ConfirmProvider>
-        <BrowserRouter>
+      <BrowserRouter>
+        <ConfirmProvider>
           <Layout>
             <Routes>
               <Route path="/" element={<CookbookPage />} />
@@ -170,8 +170,8 @@ export default function App() {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Layout>
-        </BrowserRouter>
-      </ConfirmProvider>
+        </ConfirmProvider>
+      </BrowserRouter>
     </QueryClientProvider>
   );
 }

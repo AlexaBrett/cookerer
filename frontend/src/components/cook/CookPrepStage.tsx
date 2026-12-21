@@ -4,7 +4,7 @@ import type { IngredientItem, PrepTaskItem } from '../../types/recipe';
 import type { IngredientBowlBadge, PrepBowlGroup } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { PrepBowlGrid } from '../PrepBowlGrid';
-import { Alert, Badge, BowlPill, Button, Card, CheckRow, ProgressBar } from '../ui';
+import { Alert, Badge, BowlPill, Button, Card, CheckRow, EmptyState, ProgressBar } from '../ui';
 
 interface CookPrepStageProps {
   scaleFactor?: number;
@@ -63,9 +63,9 @@ export function CookPrepStage({
             </div>
           </div>
           {effectivePrepTasks.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border-warm p-4 text-sm text-ink-muted">
+            <EmptyState className="p-4 text-sm">
               No separate prep tasks listed. Check off your ingredients on the right, or click <strong>Generate with AI</strong> to build a color-coded prep bowl checklist.
-            </p>
+            </EmptyState>
           ) : (
             <PrepBowlGrid groups={prepBowlGroups} hasBowls={hasBowls} tasks={effectivePrepTasks} checkedMap={checkedPrep} onToggleTask={onTogglePrepTask} onToggleBowl={onToggleBowlTasks} />
           )}

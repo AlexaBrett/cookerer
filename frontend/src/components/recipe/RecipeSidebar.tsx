@@ -34,6 +34,7 @@ export function RecipeSidebar({
       <Card padding="sm" className="sticky top-20 flex flex-col lg:max-h-[calc(100vh-6rem)]">
         <SegmentedTabs
           className="mb-4 shrink-0"
+          ariaLabel="Recipe panels"
           value={activeTab}
           onChange={onTabChange}
           items={[

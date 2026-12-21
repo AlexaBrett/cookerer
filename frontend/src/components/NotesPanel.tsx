@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Calendar, Sparkles, Star, Trash2 } from 'lucide-react';
 import type { NoteOut } from '../types/recipe';
 import { errMsg } from '../utils/recipeHelpers';
-import { Alert, Button, SegmentedTabs } from './ui';
+import { Alert, Button, EmptyState, SegmentedTabs, Textarea } from './ui';
 
 interface NotesPanelProps {
   notes: NoteOut[];
@@ -73,16 +73,15 @@ export function NotesPanel({
           </span>
           <span className="text-ink-muted">AI reads all version notes</span>
         </div>
-        <textarea
+        <Textarea
           rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.target.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
-          className="w-full rounded-lg border border-border-warm bg-white px-3 py-2 text-sm focus:border-terracotta focus:outline-none"
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="rounded p-0.5 text-amber-500 transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta">
+                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="rounded p-0.5 text-amber-500 transition hover:scale-110 focus-ring">
                   <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-border-muted'}`} />
                 </button>
               ))}
@@ -98,7 +97,7 @@ export function NotesPanel({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
-          size="sm" value={filterMode} onChange={setFilterMode}
+          size="sm" value={filterMode} onChange={setFilterMode} ariaLabel="Filter cook notes"
           items={[{ id: 'all', label: `All versions (${notes.length})` }, { id: 'current', label: `Only v${activeVersionNumber}` }]}
         />
         {notes.length > 0 && (
@@ -110,9 +109,9 @@ export function NotesPanel({
 
       <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         {visibleNotes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border-warm px-4 py-6 text-center text-xs text-ink-muted">
+          <EmptyState className="py-6 text-center">
             No cook notes yet. Add notes after cooking so both you and your AI chef remember what to adjust next time.
-          </p>
+          </EmptyState>
         ) : (
           visibleNotes.map((note) => (
             <article key={note.id} className="group rounded-xl border border-border-warm bg-white p-3.5 shadow-xs">

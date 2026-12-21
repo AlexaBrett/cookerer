@@ -6,7 +6,7 @@ import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 import { isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../utils/chatActions';
 import { getSafeExternalUrl } from '../utils/recipeHelpers';
 import { AssistantMessageActions } from './chat/ChatActionCards';
-import { Alert, Button, useConfirm } from './ui';
+import { Alert, Button, Textarea, useConfirm } from './ui';
 
 interface ChatPanelProps {
   messages: ChatMessageOut[];
@@ -15,7 +15,7 @@ interface ChatPanelProps {
   streamingStatus?: string | null;
   isStreaming: boolean;
   error: string | null;
-  onSend: (message: string) => Promise<void>;
+  onSend: (message: string) => Promise<boolean | void>;
   onStop?: () => void;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
@@ -241,10 +241,15 @@ function ChatHeaderBar({
   clearDisabled: boolean; clearConfirmText: string; onClear: () => Promise<void>;
 }) {
   const confirm = useConfirm();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const handleClear = async () => {
-    if (await confirm({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' })) {
-      await onClear();
-    }
+    if (clearDisabled) return;
+    const ok = await confirm({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' });
+    if (ok && mountedRef.current) await onClear();
   };
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3 py-2 text-xs">
@@ -295,10 +300,21 @@ export function ChatPanel({
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const mountedRef = useRef(true);
   const effectiveInputDisabled = isStreaming || inputDisabled;
   const hasActiveDraftableChat = messages.some(
     (m) => !m.id.startsWith('temp-') && isChatDraftActionActive(m, activeVersionId, latestVersionCreatedAt)
   );
+  const latestAssistantAnnouncement = (() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant' || isStreaming) return '';
+    return parseChatMessage(last.content, false).displayText;
+  })();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -316,7 +332,10 @@ export function ChatPanel({
     if (!trimmed || effectiveInputDisabled) return;
     pinnedToBottomRef.current = true;
     setInput('');
-    await onSend(trimmed);
+    const completed = await onSend(trimmed);
+    if (completed === false && mountedRef.current) {
+      setInput((cur) => cur || trimmed);
+    }
   };
 
   return (
@@ -328,8 +347,9 @@ export function ChatPanel({
         onDraftFromChat={onDraftFromChat} clearDisabled={effectiveInputDisabled}
         clearConfirmText={clearConfirmText} onClear={onClear}
       />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{latestAssistantAnnouncement}</div>
 
-      <div ref={listRef} onScroll={handleScroll} aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
+      <div ref={listRef} onScroll={handleScroll} role="log" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && !isStreaming && !statusBanner ? (
           <div className="space-y-3 py-4">
             <p className="text-center text-xs text-ink-muted">{emptyStateText}</p>
@@ -338,7 +358,7 @@ export function ChatPanel({
                 <button
                   key={prompt} type="button" disabled={effectiveInputDisabled}
                   onClick={() => { pinnedToBottomRef.current = true; void onSend(prompt); }}
-                  className="rounded-xl border border-border-warm bg-white px-3.5 py-2.5 text-left text-xs font-medium text-ink transition hover:border-terracotta/50 hover:bg-terracotta-soft/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta disabled:opacity-50"
+                  className="rounded-xl border border-border-warm bg-white px-3.5 py-2.5 text-left text-xs font-medium text-ink transition hover:border-terracotta/50 hover:bg-terracotta-soft/40 focus-ring disabled:opacity-50"
                 >
                   “{prompt}”
                 </button>
@@ -347,18 +367,16 @@ export function ChatPanel({
           </div>
         ) : (
           <>
-            <div role="log" aria-live="polite" aria-relevant="additions" className="space-y-3">
-              {messages.map((msg) => (
-                <ChatMessageBubble
-                  key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
-                  savedNoteContents={savedNoteContents}
-                  latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
-                  onStartTimer={onStartTimer} onSaveNote={onSaveNote}
-                  draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
-                  drafting={drafting} isStreaming={isStreaming}
-                />
-              ))}
-            </div>
+            {messages.map((msg) => (
+              <ChatMessageBubble
+                key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
+                savedNoteContents={savedNoteContents}
+                latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
+                onStartTimer={onStartTimer} onSaveNote={onSaveNote}
+                draftSuggestionTitle={draftSuggestionTitle} draftSuggestionActionLabel={draftSuggestionActionLabel}
+                drafting={drafting} isStreaming={isStreaming}
+              />
+            ))}
             {isStreaming && (
               <StreamingBubble
                 streamingText={streamingText}
@@ -373,11 +391,11 @@ export function ChatPanel({
       </div>
 
       <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-border-warm pt-3">
-        <textarea
+        <Textarea
           rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); } }}
           placeholder={placeholder} disabled={effectiveInputDisabled}
-          className="flex-1 resize-none rounded-xl border border-border-warm bg-white px-3 py-2 text-sm focus:border-terracotta focus:outline-none disabled:opacity-50"
+          className="flex-1 resize-none"
         />
         {isStreaming && onStop ? (
           <Button

@@ -11,7 +11,7 @@ import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { InlinePrepGroups, WhileRunningPrepCard } from '../InlinePrepList';
 import { PrepBowlGrid } from '../PrepBowlGrid';
 import { StepTextWithBowls } from '../StepTextWithBowls';
-import { Alert, Badge, Button, Card } from '../ui';
+import { Alert, Badge, Button, Card, EmptyState } from '../ui';
 
 interface PrepareFirstCardProps {
   data: RecipeData;
@@ -143,9 +143,9 @@ function PrepAsYouGoBanners({
   return (
     <>
       {data.prep_tasks.length === 0 && (
-        <p className="rounded-xl border border-dashed border-sage/30 bg-sage-soft/40 px-3.5 py-2.5 text-xs text-sage-dark">
+        <EmptyState tone="sage" className="px-3.5 py-2.5">
           Click <strong>Generate Cookbook Mode</strong> to create flowing cookbook prose verified against your Prep Bowls.
-        </p>
+        </EmptyState>
       )}
       {upfrontInlineGroups.length > 0 && (
         <div className="space-y-2.5 rounded-xl border border-sage/30 bg-sage-soft/65 p-4">

@@ -35,7 +35,7 @@ export function CookStepCard({
         <button
           type="button" aria-pressed={done} aria-label={`Mark step ${idx + 1} ${done ? 'not done' : 'done'}`}
           onClick={onToggleStep}
-          className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${
+          className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm font-bold transition focus-ring ${
             done ? 'border-sage bg-sage text-white' : 'border-terracotta text-terracotta hover:bg-terracotta-soft'
           }`}
         >

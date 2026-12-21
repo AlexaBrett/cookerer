@@ -52,3 +52,23 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
     </Tag>
   );
 });
+
+export function EmptyState({
+  tone = 'neutral',
+  className = '',
+  children,
+}: {
+  tone?: 'neutral' | 'sage';
+  className?: string;
+  children: ReactNode;
+}) {
+  const toneCls =
+    tone === 'sage'
+      ? 'border-sage/30 bg-sage-soft/40 text-sage-dark'
+      : 'border-border-warm bg-white text-ink-muted';
+  return (
+    <p className={`rounded-xl border border-dashed px-4 py-3 text-xs ${toneCls} ${className}`.trim()}>
+      {children}
+    </p>
+  );
+}

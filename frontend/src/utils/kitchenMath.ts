@@ -305,11 +305,3 @@ export function scaleAmountText(rawAmount: string, factor: number, unit = ''): s
   const num = parseKitchenNumber(s);
   return num !== null && num >= 0 ? formatKitchenNumber(num * factor, allowFractions) : rawAmount;
 }
-
-export function parseBaseServings(servings: string | undefined): number | null {
-  if (!servings) return null;
-  const m = servings.match(/(\d+(?:\.\d+)?)/);
-  if (!m) return null;
-  const val = Number(m[1]);
-  return Number.isFinite(val) && val > 0 ? val : null;
-}

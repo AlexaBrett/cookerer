@@ -22,7 +22,7 @@ export function UpdatePageHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="space-y-1.5">
-        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-ink-muted hover:text-ink focus-ring">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Recipe
         </button>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -84,7 +84,7 @@ export function UpdateSidebar({
   messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; streamingStatus?: string | null; isStreaming: boolean; chatError: string | null;
   notes: NoteOut[]; activeVersionId: string; activeVersionNumber: number; nextVersionNumber: number;
   hasUnsavedChanges: boolean; draftingAi: boolean; savingVersion: boolean;
-  onSendChat: (msg: string) => Promise<void>; onStopChat?: () => void; onClearChat: () => Promise<void>;
+  onSendChat: (msg: string) => Promise<boolean | void>; onStopChat?: () => void; onClearChat: () => Promise<void>;
   onApplySuggestion: (instruction?: string) => void; onCancelDraft: () => void;
   onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>; onDraftFromNotes: () => void;
@@ -94,6 +94,7 @@ export function UpdateSidebar({
       <Card padding="sm" className="sticky top-20 flex flex-col lg:h-[calc(100vh-6rem)]">
         <SegmentedTabs
           className="mb-3 shrink-0"
+          ariaLabel="Update panels"
           value={rightTab}
           onChange={onTabChange}
           items={[

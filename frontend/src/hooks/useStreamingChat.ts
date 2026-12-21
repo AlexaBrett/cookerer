@@ -48,7 +48,7 @@ export function useStreamingChat() {
       message: string,
       streamFn: (handlers: StreamHandlers, signal: AbortSignal) => Promise<void>,
       onAssistantDone?: (msg: ChatMessageOut, userMsg?: ChatMessageOut, summary?: ChatContextSummary) => void
-    ) => {
+    ): Promise<boolean> => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -117,6 +117,7 @@ export function useStreamingChat() {
           setStreamingStatus(null);
         }
       }
+      return completed;
     },
     [isStreamingRef]
   );

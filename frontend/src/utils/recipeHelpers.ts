@@ -77,3 +77,26 @@ export const toChatTurns = (messages: ChatMessageOut[]): ChatTurn[] =>
 export function computeNextVersionNumber(versions: VersionSummaryOut[] | undefined): number {
   return versions?.length ? Math.max(...versions.map((v) => v.version_number), 0) + 1 : 2;
 }
+
+export function fmtIngredient(ing: IngredientItem): string {
+  const qty = [ing.amount, ing.unit].filter(Boolean).join(' ').trim();
+  const base = qty ? `${qty} ${ing.item}` : ing.item;
+  return ing.notes ? `${base} (${ing.notes})` : base;
+}
+
+export function sumDiffStats(stats: Record<string, number>, prefixes: string[]): number {
+  return prefixes.reduce(
+    (acc, p) =>
+      acc +
+      (stats[`${p}_added`] ?? 0) +
+      (stats[`${p}_removed`] ?? 0) +
+      (stats[`${p}_modified`] ?? 0) +
+      (stats[`${p}_reordered`] ?? 0),
+    0
+  );
+}
+
+export function resolveToolToggleVariant(open: boolean, scaled: boolean) {
+  if (open) return 'softSage' as const;
+  return scaled ? 'softTerracotta' as const : 'secondary' as const;
+}

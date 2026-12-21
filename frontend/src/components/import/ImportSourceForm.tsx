@@ -26,8 +26,9 @@ export function ImportModeTabs({ mode, onSelect }: { mode: ImportMode; onSelect:
       size="lg"
       tone="dark"
       surface="white"
+      layout="grid"
       ariaLabel="Import mode"
-      className="grid grid-cols-3 gap-2"
+      className="grid-cols-3"
     />
   );
 }
@@ -68,11 +69,12 @@ export function ImportSourceForm({
               <Textarea
                 id="paste-recipe-text"
                 surface="cream"
+                controlSize="lg"
                 rows={10}
                 value={rawText}
                 onChange={(e) => onChangeRawText(e.target.value)}
                 placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
-                className="p-3.5 leading-relaxed"
+                className="leading-relaxed"
                 required
               />
             </Field>
@@ -96,12 +98,12 @@ export function ImportSourceForm({
             >
               <Input
                 id="scrape-recipe-url"
+                controlSize="lg"
                 type="text"
                 inputMode="url"
                 value={scrapeUrl}
                 onChange={(e) => onChangeScrapeUrl(e.target.value)}
                 placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
-                className="px-3.5 py-3"
                 required
               />
             </Field>
@@ -125,7 +127,7 @@ export function ImportSourceForm({
         {parseError && <Alert tone="error">{parseError}</Alert>}
 
         <div className="flex items-center justify-between pt-1">
-          <button type="button" onClick={onSwitchManual} className="text-xs font-medium text-ink-muted underline hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta">
+          <button type="button" onClick={onSwitchManual} className="rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
             Skip AI &amp; enter manually
           </button>
           <Button type="submit" variant="primary" size="cta" loading={parsing} disabled={parsing || !canSubmit} icon={<Sparkles className="h-4 w-4" />}>

@@ -5,7 +5,6 @@ import {
   formatKitchenNumber,
   formatUnitLabel,
   isCrossMassVolume,
-  parseBaseServings,
   parseKitchenNumber,
   scaleAmountText,
 } from '../src/utils/kitchenMath.ts';
@@ -104,7 +103,7 @@ test('convertKitchenValue handles weight, US/UK volume, temperature, and calibra
   assert.equal(tinyL?.formatted, '0.00493');
 });
 
-test('scaleAmountText and parseBaseServings scale cleanly across ranges, "to", and hyphenated fractions', () => {
+test('scaleAmountText scales cleanly across ranges, "to", and hyphenated fractions', () => {
   assert.equal(scaleAmountText('1 1/2', 2), '3');
   assert.equal(scaleAmountText('1-1/2', 2), '3');
   assert.equal(scaleAmountText('2-3', 1.5), '3–4 1/2');
@@ -114,8 +113,4 @@ test('scaleAmountText and parseBaseServings scale cleanly across ranges, "to", a
   assert.equal(scaleAmountText('0.22', 0.5, 'kg'), '0.11');
   assert.equal(scaleAmountText('1.5', 1.5, 'g'), '2.25');
   assert.equal(scaleAmountText('1 1/2', 1.5, 'cup'), '2 1/4');
-
-  assert.equal(parseBaseServings('4 servings'), 4);
-  assert.equal(parseBaseServings('4-6'), 4);
-  assert.equal(parseBaseServings(''), null);
 });

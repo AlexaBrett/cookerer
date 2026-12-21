@@ -114,6 +114,7 @@ function ActiveProviderPanel({
   if (values.providerTab === 'gemini') {
     return (
       <CloudApiKeyProviderPanel
+        key="gemini"
         spec={GEMINI_SPEC} values={values} register={register} setValue={setValue} saving={saving}
         keySet={Boolean(settings?.gemini_api_key_set)} testing={geminiTest.testing} status={geminiTest.status}
         options={geminiTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}` }))}
@@ -125,6 +126,7 @@ function ActiveProviderPanel({
   if (values.providerTab === 'anthropic') {
     return (
       <CloudApiKeyProviderPanel
+        key="anthropic"
         spec={ANTHROPIC_SPEC} values={values} register={register} setValue={setValue} saving={saving}
         keySet={Boolean(settings?.anthropic_api_key_set)} testing={anthropicTest.testing} status={anthropicTest.status}
         options={anthropicTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}` }))}
@@ -136,6 +138,7 @@ function ActiveProviderPanel({
   if (values.providerTab === 'chatgpt') {
     return (
       <CloudApiKeyProviderPanel
+        key="chatgpt"
         spec={CHATGPT_SPEC} values={values} register={register} setValue={setValue} saving={saving}
         keySet={Boolean(settings?.openai_api_key_set) && toOrigin(settings?.openai_base_url) === toOrigin(OPENAI_OFFICIAL_BASE_URL)}
         testing={openaiTest.testing} status={openaiTest.status}
@@ -339,15 +342,21 @@ export function SettingsPage() {
 
   const saving = saveMutation.isPending || clearKeyMutation.isPending;
 
+  const savingRef = useLatestRef(saving);
+
   const requestClearKey = async (field: ClearKeyTarget) => {
-    if (saving) return;
+    if (savingRef.current) return;
+    const label = field === 'openai_api_key' && values.providerTab === 'chatgpt'
+      ? 'OpenAI API key'
+      : CLEAR_KEY_LABELS[field];
     const ok = await confirm({
       title: 'Clear saved API key?',
-      message: `Remove the saved ${CLEAR_KEY_LABELS[field]} from Cookerer?`,
+      message: `Remove the saved ${label} from Cookerer?`,
       confirmLabel: 'Clear key',
       tone: 'danger',
     });
-    if (ok) clearKeyMutation.mutate(field);
+    if (!ok || !mountedRef.current || savingRef.current) return;
+    clearKeyMutation.mutate(field);
   };
 
   const handleSelectProvider = (tabId: ProviderTabId) => {
@@ -404,9 +413,10 @@ export function SettingsPage() {
               value={values.providerTab}
               onChange={handleSelectProvider}
               tone="dark"
+              layout="grid"
               disabled={saving || settings === null}
               ariaLabelledBy="ai-provider-heading"
-              className="grid grid-cols-2 gap-1.5 sm:grid-cols-5"
+              className="grid-cols-2 sm:grid-cols-5"
             />
           </div>
 

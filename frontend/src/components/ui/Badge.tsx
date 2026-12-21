@@ -57,8 +57,8 @@ interface BowlPillProps {
 export function BowlPill({ name, bowlLetter, theme, compact = false }: BowlPillProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border font-medium ${
-        compact ? 'px-1.5 py-0.5 text-2xs' : 'px-2 py-0.5 text-2xs'
+      className={`inline-flex items-center gap-1 rounded-full border py-0.5 text-2xs font-medium ${
+        compact ? 'px-1.5' : 'px-2'
       } ${theme.pill}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />

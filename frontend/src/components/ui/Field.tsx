@@ -17,33 +17,48 @@ export const INPUT_WHITE_CLS = `${INPUT_WHITE_BASE_CLS} px-3 py-2 text-sm`;
 export const LABEL_CLS = 'mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted';
 
 type ControlSurface = 'cream' | 'white';
-type ControlSize = 'sm' | 'md';
+type ControlSize = 'sm' | 'md' | 'lg';
 
-function controlClasses(surface: ControlSurface, size: ControlSize, className: string): string {
-  const base = surface === 'white' ? INPUT_WHITE_BASE_CLS : INPUT_BASE_CLS;
-  const pad = size === 'sm' ? 'rounded-lg px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm';
-  return `${base} ${pad} ${className}`.trim();
+interface SharedControlProps {
+  surface?: ControlSurface;
+  controlSize?: ControlSize;
+  fullWidth?: boolean;
+}
+
+const CONTROL_SURFACE_CLS: Record<ControlSurface, string> = {
+  cream: 'border-border-warm bg-cream text-ink focus:border-terracotta focus:bg-white',
+  white: 'border-border-warm bg-white text-ink focus:border-terracotta',
+};
+
+const CONTROL_SIZE_CLS: Record<ControlSize, string> = {
+  sm: 'rounded-lg px-2.5 py-1.5 text-xs',
+  md: 'rounded-xl px-3 py-2 text-sm',
+  lg: 'rounded-xl px-3.5 py-3 text-sm',
+};
+
+function controlClasses(surface: ControlSurface, size: ControlSize, fullWidth: boolean, className: string): string {
+  return `${fullWidth ? 'w-full' : 'w-auto'} border focus:outline-none disabled:opacity-50 ${CONTROL_SURFACE_CLS[surface]} ${CONTROL_SIZE_CLS[size]} ${className}`.trim();
 }
 
 export const Input = forwardRef<
   HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement> & { surface?: ControlSurface; controlSize?: ControlSize }
->(function Input({ surface = 'cream', controlSize = 'md', className = '', ...rest }, ref) {
-  return <input ref={ref} className={controlClasses(surface, controlSize, className)} {...rest} />;
+  InputHTMLAttributes<HTMLInputElement> & SharedControlProps
+>(function Input({ surface = 'cream', controlSize = 'md', fullWidth = true, className = '', ...rest }, ref) {
+  return <input ref={ref} className={controlClasses(surface, controlSize, fullWidth, className)} {...rest} />;
 });
 
 export const Select = forwardRef<
   HTMLSelectElement,
-  SelectHTMLAttributes<HTMLSelectElement> & { surface?: ControlSurface; controlSize?: ControlSize }
->(function Select({ surface = 'white', controlSize = 'md', className = '', ...rest }, ref) {
-  return <select ref={ref} className={controlClasses(surface, controlSize, className)} {...rest} />;
+  SelectHTMLAttributes<HTMLSelectElement> & SharedControlProps
+>(function Select({ surface = 'white', controlSize = 'md', fullWidth = true, className = '', ...rest }, ref) {
+  return <select ref={ref} className={controlClasses(surface, controlSize, fullWidth, className)} {...rest} />;
 });
 
 export const Textarea = forwardRef<
   HTMLTextAreaElement,
-  TextareaHTMLAttributes<HTMLTextAreaElement> & { surface?: ControlSurface; controlSize?: ControlSize }
->(function Textarea({ surface = 'white', controlSize = 'md', className = '', ...rest }, ref) {
-  return <textarea ref={ref} className={controlClasses(surface, controlSize, className)} {...rest} />;
+  TextareaHTMLAttributes<HTMLTextAreaElement> & SharedControlProps
+>(function Textarea({ surface = 'white', controlSize = 'md', fullWidth = true, className = '', ...rest }, ref) {
+  return <textarea ref={ref} className={controlClasses(surface, controlSize, fullWidth, className)} {...rest} />;
 });
 
 interface FieldProps {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeftRight, ArrowUpDown, Clock, ExternalLink, RotateCcw, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
+import { resolveToolToggleVariant } from '../../utils/recipeHelpers';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { UnitConverterCard } from '../cook/KitchenToolsPanel';
 import { Badge, BowlPill, Button, Card } from '../ui';
@@ -86,11 +87,6 @@ interface RecipeIngredientsCardProps {
 
 type IngredientToolPanel = 'scale' | 'convert' | null;
 
-function resolveScaleButtonVariant(open: boolean, scaled: boolean) {
-  if (open) return 'softSage' as const;
-  return scaled ? 'softTerracotta' as const : 'secondary' as const;
-}
-
 export function RecipeIngredientsCard({
   baseServings, scaleFactor, onScaleChange, totalCount,
   groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
@@ -108,7 +104,7 @@ export function RecipeIngredientsCard({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
-            variant={resolveScaleButtonVariant(openTool === 'scale', scaled)}
+            variant={resolveToolToggleVariant(openTool === 'scale', scaled)}
             size="xs"
             aria-expanded={openTool === 'scale'}
             onClick={() => toggleTool('scale')}

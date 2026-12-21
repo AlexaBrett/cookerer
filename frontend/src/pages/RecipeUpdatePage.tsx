@@ -225,6 +225,7 @@ export function RecipeUpdatePage() {
   }, [chat.contextSummary, detail, activeVer]);
 
   const handleBackToRecipe = async () => {
+    const targetId = id;
     if (draft.hasUnsavedChanges && !savingVersion) {
       const ok = await confirm({
         title: 'Discard unsaved draft?',
@@ -232,15 +233,15 @@ export function RecipeUpdatePage() {
         confirmLabel: 'Discard & go back',
         tone: 'danger',
       });
-      if (!ok) return;
+      if (!ok || !mountedRef.current || activeRecipeIdRef.current !== targetId) return;
     }
-    navigate(id ? `/recipes/${encodeURIComponent(id)}` : '/');
+    navigate(targetId ? `/recipes/${encodeURIComponent(targetId)}` : '/');
   };
 
-  const handleSendChat = async (message: string) => {
-    if (!id || !activeVer || draft.draftingAi || savingVersion) return;
+  const handleSendChat = async (message: string): Promise<boolean> => {
+    if (!id || !activeVer || draft.draftingAi || savingVersion) return false;
     const historyForApi = toChatTurns(chat.messagesRef.current);
-    await chat.sendTurn(
+    return chat.sendTurn(
       id,
       activeVer.id,
       message,
@@ -280,13 +281,14 @@ export function RecipeUpdatePage() {
   };
 
   const handleResetDraft = async () => {
+    const targetId = id;
     const ok = await confirm({
       title: `Reset draft to v${activeVer.version_number}?`,
       message: `Reset your working draft back to v${activeVer.version_number}?`,
       confirmLabel: 'Reset draft',
       tone: 'danger',
     });
-    if (!ok) return;
+    if (!ok || !mountedRef.current || activeRecipeIdRef.current !== targetId) return;
     abortAllInFlight();
     draft.resetDraftSeed(activeVer.data);
   };

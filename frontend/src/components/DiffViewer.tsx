@@ -1,6 +1,7 @@
 import { ArrowRight, Clock, Minus, Plus, RefreshCw } from 'lucide-react';
-import type { IngredientItem, PrepTaskDiff, RecipeDiff, StepDiff, TextDiffToken } from '../types/recipe';
+import type { PrepTaskDiff, RecipeDiff, StepDiff, TextDiffToken } from '../types/recipe';
 import { getBowlTheme, hashBowlName } from '../utils/prepBowls';
+import { fmtIngredient, sumDiffStats } from '../utils/recipeHelpers';
 import { Badge, BowlPill } from './ui';
 
 interface DiffViewerProps {
@@ -10,14 +11,6 @@ interface DiffViewerProps {
   changeSummary?: string;
   compact?: boolean;
 }
-
-const fmtIngredient = (ing: IngredientItem) => {
-  const main = [[ing.amount, ing.unit].filter(Boolean).join(' '), ing.item].filter(Boolean).join(' ');
-  return ing.notes ? `${main} (${ing.notes})` : main;
-};
-
-const sumDiffStats = (s: Record<string, number>, prefixes: string[]) =>
-  prefixes.reduce((n, p) => n + (s[`${p}_added`] ?? 0) + (s[`${p}_removed`] ?? 0) + (s[`${p}_modified`] ?? 0) + (s[`${p}_reordered`] ?? 0), 0);
 
 function TokenLine({ tokens }: { tokens: TextDiffToken[] }) {
   return (

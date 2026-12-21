@@ -35,3 +35,10 @@ body {
 @utility font-display {
   font-family: var(--font-serif);
 }
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--color-terracotta);
+    outline-offset: 2px;
+  }
+}

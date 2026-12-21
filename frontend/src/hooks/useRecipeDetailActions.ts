@@ -252,10 +252,10 @@ export function useRecipeDetailActions({
     }
   };
 
-  const handleSendChat = async (message: string, cookContext?: CookModeContext) => {
-    if (!id || !detail) return;
+  const handleSendChat = async (message: string, cookContext?: CookModeContext): Promise<boolean> => {
+    if (!id || !detail) return false;
     const targetId = id;
-    await chat.sendTurn(
+    const completed = await chat.sendTurn(
       targetId,
       detail.active_version.id,
       message,
@@ -286,6 +286,7 @@ export function useRecipeDetailActions({
       }
     );
     void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
+    return completed;
   };
 
   const handleClearChat = async () => {

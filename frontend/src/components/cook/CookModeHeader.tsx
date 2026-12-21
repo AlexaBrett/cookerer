@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
+import { resolveToolToggleVariant } from '../../utils/recipeHelpers';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { Badge, Button, MiseEnPlaceToggle, SegmentedTabs } from '../ui';
 import type { CookStage } from '../CookModeView';
@@ -59,7 +60,7 @@ function HeaderTimerStatus({
       <button
         type="button"
         onClick={() => { onDismissAllRinging(); onOpenCookStage(); }}
-        className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-600 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-700"
+        className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-600 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-700 focus-ring"
       >
         <BellOff className="h-3 w-3" /> Silence ({ringingTimerCount} done!)
       </button>
@@ -68,7 +69,7 @@ function HeaderTimerStatus({
   if (runningTimerCount === 0 && finishedTimerCount === 0) return null;
   const doneCls = finishedTimerCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-terracotta/30 bg-terracotta-soft text-terracotta';
   return (
-    <button type="button" onClick={onOpenCookStage} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${doneCls}`}>
+    <button type="button" onClick={onOpenCookStage} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono focus-ring ${doneCls}`}>
       <Clock className="h-3 w-3" />
       {finishedTimerCount > 0 ? `${finishedTimerCount} timer done!` : `${runningTimerCount} running`}
     </button>
@@ -89,16 +90,11 @@ function HeaderScaleBadge({
       aria-label={`Adjust recipe scale (currently ${label}${scaledServingsLabel ? `, ${scaledServingsLabel}` : ''})`}
       onClick={onOpenTools}
       title="Adjust or reset live recipe scale"
-      className="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-2xs font-semibold text-terracotta-dark hover:bg-terracotta-tint"
+      className="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-2xs font-semibold text-terracotta-dark hover:bg-terracotta-tint focus-ring"
     >
       <span className="truncate">{label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}</span>
     </button>
   );
-}
-
-function resolveToolsButtonVariant(showKitchenTools: boolean, scaled: boolean) {
-  if (showKitchenTools) return 'softSage' as const;
-  return scaled ? 'softTerracotta' as const : 'secondary' as const;
 }
 
 function resolveToolsAriaLabel(scaled: boolean, scaleFactor: number, open: boolean): string {
@@ -175,7 +171,7 @@ export function CookModeHeader({
       <div className="flex items-center gap-2">
         <Button
           ref={kitchenTools.toggleBtnRef}
-          variant={resolveToolsButtonVariant(kitchenTools.open, scaled)} size="sm" className="h-9"
+          variant={resolveToolToggleVariant(kitchenTools.open, scaled)} size="sm" className="h-9"
           title="Scale & Convert"
           aria-expanded={kitchenTools.open}
           aria-label={resolveToolsAriaLabel(scaled, scaleFactor, kitchenTools.open)}

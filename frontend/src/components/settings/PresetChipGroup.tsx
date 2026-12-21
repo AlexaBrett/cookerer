@@ -27,7 +27,7 @@ export function PresetChipGroup({ heading, presets, currentUrl, disabled = false
               aria-pressed={active}
               disabled={disabled}
               onClick={() => onSelect(preset)}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta disabled:opacity-50 ${
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition focus-ring disabled:opacity-50 ${
                 active
                   ? 'border-ink bg-ink text-white'
                   : 'border-border-warm bg-cream text-ink-muted hover:border-terracotta/40 hover:text-ink'

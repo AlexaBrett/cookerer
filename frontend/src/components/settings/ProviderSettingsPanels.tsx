@@ -10,7 +10,7 @@ import {
   resolveInitialProviderTab,
   type ProviderTabId,
 } from '../../utils/audioTranscriptionStatus';
-import { Alert, Badge, Button, Field, HoverCard, Input, INPUT_BASE_CLS, Select } from '../ui';
+import { Alert, Badge, Button, Field, HoverCard, Input, Select } from '../ui';
 import { PresetChipGroup } from './PresetChipGroup';
 
 export interface SettingsFormValues {
@@ -52,8 +52,6 @@ const WHISPER_PRESETS = [
   { label: 'OpenAI Whisper', url: 'https://api.openai.com/v1', model: 'whisper-1' },
   { label: 'Local Whisper (Speaches)', url: 'http://192.168.1.50:8001', model: 'Systran/faster-whisper-small' },
 ] as const;
-
-const URL_INPUT_CLS = `${INPUT_BASE_CLS} min-w-0 flex-1 px-3.5 py-2.5 font-mono text-sm`;
 
 export function toOrigin(raw: string | undefined): string {
   try {
@@ -218,17 +216,17 @@ function ApiKeyRow({
         <div className="flex items-center gap-2">
           <Badge tone={keySet ? 'emerald' : optional ? 'neutral' : 'amber'}>{keySet ? 'API key saved' : 'No key saved'}</Badge>
           {keySet && (
-            <Button variant="textDanger" size="xs" onClick={onClear} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
+            <Button variant="ghostDanger" size="xs" className="text-rose-700" onClick={onClear} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
               Clear key
             </Button>
           )}
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <input
+        <Input
           id={id} type="password" autoComplete="new-password" required={!optional && !keySet}
           placeholder={keySet ? 'Saved (enter a new key only to replace it)' : placeholder}
-          className={URL_INPUT_CLS}
+          className="min-w-0 flex-1 font-mono"
           {...registration}
         />
         {action}
@@ -325,7 +323,7 @@ export function OllamaPanel({
         hint={<>On Unraid: use your server LAN IP (e.g. <code className="font-mono">http://192.168.1.x:11434</code>) or container name (<code className="font-mono">http://ollama:11434</code>).</>}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
-          <input id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className={URL_INPUT_CLS} required {...register('baseUrl')} />
+          <Input id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className="min-w-0 flex-1 font-mono" required {...register('baseUrl')} />
           <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !values.baseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
             Test &amp; Refresh
           </Button>
@@ -378,7 +376,7 @@ export function OpenAIPanel({
         hint={<>Works with OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp, LocalAI, and LiteLLM (include <code className="font-mono">/v1</code>).</>}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
-          <input id="openai-base-url" type="url" placeholder="https://openrouter.ai/api/v1" className={URL_INPUT_CLS} required {...register('openaiBaseUrl')} />
+          <Input id="openai-base-url" type="url" placeholder="https://openrouter.ai/api/v1" className="min-w-0 flex-1 font-mono" required {...register('openaiBaseUrl')} />
           <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !values.openaiBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
             Test &amp; Load Models
           </Button>
@@ -444,11 +442,11 @@ function WhisperCustomControls({
         hint={<>Leave blank for automatic / captions-only, or point to Groq, OpenAI, or a local <code className="font-mono">speaches</code> / <code className="font-mono">faster-whisper-server</code> container.</>}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
-          <input
+          <Input
             id="whisper-base-url"
             type="url"
             placeholder="Leave blank for automatic / captions-only"
-            className={URL_INPUT_CLS}
+            className="min-w-0 flex-1 font-mono"
             {...register('whisperBaseUrl', {
               onChange: (e) => {
                 if (!e.target.value.trim()) {
@@ -531,13 +529,7 @@ export function WhisperSection(props: ProviderPanelBase & {
         )}
       </div>
 
-      <p className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-        summary.tone === 'sage'
-          ? 'border-sage/30 bg-sage-soft/50 text-sage-deep'
-          : 'border-border-warm bg-cream text-ink-muted'
-      }`}>
-        {summary.text}
-      </p>
+      <Alert tone={summary.tone === 'sage' ? 'sage' : 'info'} size="sm">{summary.text}</Alert>
 
       {isExpanded && <WhisperCustomControls {...props} onKeepExpanded={() => setOverrideOpen(true)} />}
     </div>

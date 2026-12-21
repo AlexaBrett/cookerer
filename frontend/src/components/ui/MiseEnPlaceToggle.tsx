@@ -28,7 +28,7 @@ export function MiseEnPlaceToggle({
           ? 'Mise en Place On — prep bowls first & (Bowl A) tags in steps. Click to switch to Cookbook mode.'
           : 'Cookbook mode — flowing cookbook-style steps without bowl tags. Click to enable Mise en Place.'
       }
-      className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta sm:px-3 ${
+      className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-ring sm:px-3 ${
         enabled
           ? 'border-sage/30 bg-sage-soft text-sage-dark hover:bg-sage-tint'
           : offSurface

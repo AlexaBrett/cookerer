@@ -35,10 +35,11 @@ export function RecipeCompareCard({
               <Select
                 surface="cream"
                 controlSize="sm"
+                fullWidth={false}
                 aria-label={sel.label}
                 value={sel.value}
                 onChange={(e) => sel.onChange(e.target.value)}
-                className="w-auto font-mono"
+                className="font-mono"
               >
                 {versions.map((v) => (
                   <option key={v.id} value={v.id} disabled={versions.length > 1 && v.id === sel.otherId}>

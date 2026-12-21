@@ -33,7 +33,7 @@ export interface CookModeChatProps {
   streamingStatus?: string | null;
   isStreaming: boolean;
   error: string | null;
-  onSend: (message: string, cookContext?: CookModeContext) => Promise<void>;
+  onSend: (message: string, cookContext?: CookModeContext) => Promise<boolean | void>;
   onStop?: () => void;
   onClear: () => Promise<void>;
   onDraftFromChat?: (instruction?: string) => void;
@@ -139,7 +139,7 @@ function CookChatDrawer({
   chat: CookModeChatProps;
   drawerRef: React.RefObject<HTMLElement | null>;
   contextStatusNote: string;
-  onSend: (message: string) => Promise<void>;
+  onSend: (message: string) => Promise<boolean | void>;
   onStartTimer: (seconds: number, label: string) => void;
   onClose: () => void;
   onDraftFromChat?: (instruction?: string) => void;
@@ -322,10 +322,16 @@ export function CookModeView({
 
   const hasRunningTimerRef = useLatestRef(hasRunningTimer);
   const onCloseRef = useLatestRef(onClose);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const requestClose = useCallback(async () => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'Exit Cook Mode?');
     if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Exit Cook Mode' }))) return;
+    if (!mountedRef.current) return;
     onCloseRef.current();
   }, [confirm, hasRunningTimerRef, prepUnsavedRef, onCloseRef]);
 
@@ -438,6 +444,7 @@ export function CookModeView({
   const confirmAndLeaveForUpdate = async (cb: () => void) => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current);
     if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Leave & Update' }))) return;
+    if (!mountedRef.current) return;
     cb();
   };
 

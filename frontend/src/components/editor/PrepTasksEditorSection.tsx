@@ -3,7 +3,7 @@ import { useFieldArray, type Control, type UseFormGetValues, type UseFormRegiste
 import { Plus, Trash2 } from 'lucide-react';
 import type { PrepBowlColor, PrepTaskItem } from '../../types/recipe';
 import { BOWL_COLOR_ORDER, BOWL_THEMES, SUGGESTED_BOWL_NAMES, getBowlTheme, normBowlKey } from '../../utils/prepBowls';
-import { Button } from '../ui';
+import { Button, EmptyState } from '../ui';
 import type { RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function PrepTasksEditorSection({
@@ -58,9 +58,9 @@ export function PrepTasksEditorSection({
       <datalist id={bowlSuggestionsId}>{bowlNameSuggestions.map((b) => <option key={b} value={b} />)}</datalist>
 
       {fields.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border-warm bg-white px-4 py-3 text-xs text-ink-muted">
+        <EmptyState>
           No explicit prep tasks yet — you can add them here or generate color-coded prep bowls with AI inside the recipe.
-        </p>
+        </EmptyState>
       ) : (
         <div className="space-y-2.5">
           {fields.map((field, idx) => {
@@ -102,7 +102,7 @@ export function PrepTasksEditorSection({
                           key={colorId} type="button" disabled={!hasBowl} aria-label={`${swatchTheme.label} bowl color`} aria-pressed={selected}
                           title={hasBowl ? swatchTheme.label : 'Enter a bowl name to pick a color'}
                           onClick={() => syncBowlColor(idx, (selected ? '' : colorId) as PrepBowlColor)}
-                          className={`flex h-5 w-5 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${selected ? 'ring-2 ring-ink ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
+                          className={`flex h-5 w-5 items-center justify-center rounded-full transition focus-ring ${selected ? 'ring-2 ring-ink ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
                         >
                           <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />
                         </button>

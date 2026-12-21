@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { Button } from './Button';
 
@@ -13,13 +14,26 @@ export interface ConfirmOptions {
 
 type ConfirmFn = (options: string | ConfirmOptions) => Promise<boolean>;
 
-const ConfirmContext = createContext<ConfirmFn | null>(null);
+interface ConfirmContextValue {
+  openConfirm: (options: string | ConfirmOptions, owner: symbol) => Promise<boolean>;
+  cancelForOwner: (owner: symbol) => void;
+}
+
+const ConfirmContext = createContext<ConfirmContextValue | null>(null);
 
 export function useConfirm(): ConfirmFn {
   const ctx = useContext(ConfirmContext);
+  const ownerRef = useRef<symbol | null>(null);
+  if (ownerRef.current === null) ownerRef.current = Symbol('confirm-owner');
+
+  useEffect(() => {
+    const owner = ownerRef.current!;
+    return () => { ctx?.cancelForOwner(owner); };
+  }, [ctx]);
+
   return useCallback<ConfirmFn>(
     (opts) => {
-      if (ctx) return ctx(opts);
+      if (ctx) return ctx.openConfirm(opts, ownerRef.current!);
       const msg = typeof opts === 'string' ? opts : opts.message;
       return Promise.resolve(window.confirm(msg));
     },
@@ -28,12 +42,19 @@ export function useConfirm(): ConfirmFn {
 }
 
 interface PendingConfirm extends ConfirmOptions {
+  owner: symbol;
   resolve: (value: boolean) => void;
 }
 
 function ConfirmModal({ pending, onDecision }: { pending: PendingConfirm; onDecision: (ok: boolean) => void }) {
+  const titleId = useId();
+  const messageId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useDialogFocusTrap(dialogRef, () => onDecision(false), { lockScroll: false });
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  useDialogFocusTrap(dialogRef, () => onDecision(false), {
+    lockScroll: true,
+    initialFocusRef: pending.tone === 'danger' ? cancelBtnRef : undefined,
+  });
 
   return createPortal(
     <div
@@ -45,24 +66,23 @@ function ConfirmModal({ pending, onDecision }: { pending: PendingConfirm; onDeci
         tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
-        aria-describedby="confirm-dialog-message"
+        aria-labelledby={titleId}
+        aria-describedby={messageId}
         className="w-full max-w-md rounded-2xl border border-border-warm bg-white p-5 shadow-xl outline-none"
       >
-        <h2 id="confirm-dialog-title" className="font-display text-lg font-semibold text-ink">
+        <h2 id={titleId} className="font-display text-lg font-semibold text-ink">
           {pending.title ?? 'Confirm action'}
         </h2>
-        <p id="confirm-dialog-message" className="mt-2 text-sm leading-relaxed text-ink-soft">
+        <p id={messageId} className="mt-2 text-sm leading-relaxed text-ink-soft">
           {pending.message}
         </p>
         <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={() => onDecision(false)}>
+          <Button ref={cancelBtnRef} variant="secondary" size="sm" onClick={() => onDecision(false)}>
             {pending.cancelLabel ?? 'Cancel'}
           </Button>
           <Button
-            variant="primary"
+            variant={pending.tone === 'danger' ? 'dangerSolid' : 'primary'}
             size="sm"
-            className={pending.tone === 'danger' ? 'bg-rose-600 hover:bg-rose-700' : ''}
             onClick={() => onDecision(true)}
           >
             {pending.confirmLabel ?? 'Continue'}
@@ -75,8 +95,10 @@ function ConfirmModal({ pending, onDecision }: { pending: PendingConfirm; onDeci
 }
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const pendingRef = useRef<PendingConfirm | null>(null);
+  const prevLocationKeyRef = useRef(location.key);
 
   const settle = useCallback((result: boolean) => {
     const cur = pendingRef.current;
@@ -85,20 +107,35 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     cur?.resolve(result);
   }, []);
 
-  const confirm = useCallback<ConfirmFn>((raw) => {
-    if (pendingRef.current) {
-      pendingRef.current.resolve(false);
+  useEffect(() => {
+    if (prevLocationKeyRef.current !== location.key) {
+      prevLocationKeyRef.current = location.key;
+      if (pendingRef.current) settle(false);
     }
+  }, [location.key, settle]);
+
+  useEffect(() => () => {
+    const cur = pendingRef.current;
+    pendingRef.current = null;
+    cur?.resolve(false);
+  }, []);
+
+  const openConfirm = useCallback((raw: string | ConfirmOptions, owner: symbol) => {
+    if (pendingRef.current) pendingRef.current.resolve(false);
     const opts: ConfirmOptions = typeof raw === 'string' ? { message: raw } : raw;
     return new Promise<boolean>((resolve) => {
-      const next: PendingConfirm = { ...opts, resolve };
+      const next: PendingConfirm = { ...opts, owner, resolve };
       pendingRef.current = next;
       setPending(next);
     });
   }, []);
 
+  const cancelForOwner = useCallback((owner: symbol) => {
+    if (pendingRef.current?.owner === owner) settle(false);
+  }, [settle]);
+
   return (
-    <ConfirmContext.Provider value={confirm}>
+    <ConfirmContext.Provider value={{ openConfirm, cancelForOwner }}>
       {children}
       {pending && <ConfirmModal pending={pending} onDecision={settle} />}
     </ConfirmContext.Provider>

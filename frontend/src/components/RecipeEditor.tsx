@@ -16,7 +16,7 @@ import {
   type RecipeEditorFormValues,
 } from './editor/recipeEditorHelpers';
 import { StepListEditor } from './editor/StepListEditor';
-import { Alert, Button, Field, INPUT_WHITE_BASE_CLS, INPUT_WHITE_CLS, SegmentedTabs, type TabItem } from './ui';
+import { Alert, Button, Field, Input, SegmentedTabs, Textarea, type TabItem } from './ui';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
@@ -221,28 +221,28 @@ export function RecipeEditor({
       {showVersionFields && (
         <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
           <Field label="Version Label (optional)" htmlFor="editor-version-label">
-            <input id="editor-version-label" type="text" placeholder="e.g. More garlic & chili oil" className={INPUT_WHITE_CLS} {...register('label')} />
+            <Input id="editor-version-label" surface="white" type="text" placeholder="e.g. More garlic & chili oil" {...register('label')} />
           </Field>
           <Field label="What changed & why?" htmlFor="editor-change-summary">
-            <input id="editor-change-summary" type="text" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" className={INPUT_WHITE_CLS} {...register('changeSummary')} />
+            <Input id="editor-change-summary" surface="white" type="text" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" {...register('changeSummary')} />
           </Field>
         </div>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Title" htmlFor="editor-title" className="sm:col-span-2">
-          <input id="editor-title" type="text" placeholder="Spicy Chili Garlic Noodles" className={`${INPUT_WHITE_BASE_CLS} px-3.5 py-2.5 text-base font-medium`} required {...register('title')} />
+          <Input id="editor-title" surface="white" controlSize="lg" type="text" placeholder="Spicy Chili Garlic Noodles" className="text-base font-medium" required {...register('title')} />
         </Field>
         <Field label="Short Description" htmlFor="editor-description" className="sm:col-span-2">
-          <textarea id="editor-description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className={INPUT_WHITE_CLS} {...register('description')} />
+          <Textarea id="editor-description" surface="white" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." {...register('description')} />
         </Field>
         <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-          <Field label="Servings" htmlFor="editor-servings"><input id="editor-servings" type="text" placeholder="2-4" className={INPUT_WHITE_CLS} {...register('servings')} /></Field>
-          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} step="any" placeholder="15" className={INPUT_WHITE_CLS} {...register('prepTime')} /></Field>
-          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} step="any" placeholder="20" className={INPUT_WHITE_CLS} {...register('cookTime')} /></Field>
+          <Field label="Servings" htmlFor="editor-servings"><Input id="editor-servings" surface="white" type="text" placeholder="2-4" {...register('servings')} /></Field>
+          <Field label="Prep (min)" htmlFor="editor-prep-time"><Input id="editor-prep-time" surface="white" type="number" min={0} step="any" placeholder="15" {...register('prepTime')} /></Field>
+          <Field label="Cook (min)" htmlFor="editor-cook-time"><Input id="editor-cook-time" surface="white" type="number" min={0} step="any" placeholder="20" {...register('cookTime')} /></Field>
         </div>
         <Field label="Tags (comma separated)" htmlFor="editor-tags" className="sm:col-span-2">
-          <input id="editor-tags" type="text" placeholder="noodles, spicy, weeknight" className={INPUT_WHITE_CLS} {...register('tagsText')} />
+          <Input id="editor-tags" surface="white" type="text" placeholder="noodles, spicy, weeknight" {...register('tagsText')} />
         </Field>
       </div>
 

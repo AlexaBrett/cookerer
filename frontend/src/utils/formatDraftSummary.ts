@@ -1,12 +1,8 @@
 import type { IngredientItem, RecipeDiff, StepDiff } from '../types/recipe';
+import { fmtIngredient } from './recipeHelpers.ts';
 
 const MAX_INGREDIENT_BULLETS = 6;
 const fmtQty = (ing: IngredientItem) => [ing.amount, ing.unit].filter(Boolean).join(' ').trim() || 'to taste';
-const fmtIngLine = (ing: IngredientItem) => {
-  const qty = [ing.amount, ing.unit].filter(Boolean).join(' ').trim();
-  const base = qty ? `${qty} ${ing.item}` : ing.item;
-  return ing.notes ? `${base} (${ing.notes})` : base;
-};
 
 function fmtCounts(added: number, modified: number, removed: number, reordered: boolean): string {
   const parts = [
@@ -58,8 +54,8 @@ function fmtIngredientBullets(ingredients: RecipeDiff['ingredients']): string[] 
       if (mod.before.notes !== mod.after.notes) return `- **${mod.after.item}:** ${mod.after.notes ? `updated note (${mod.after.notes})` : 'removed note'}`;
       return `- **${mod.after.item}** updated`;
     }),
-    ...ingredients.added.map((ing) => `- **Added:** ${fmtIngLine(ing)}`),
-    ...ingredients.removed.map((ing) => `- **Removed:** ${fmtIngLine(ing)}`),
+    ...ingredients.added.map((ing) => `- **Added:** ${fmtIngredient(ing)}`),
+    ...ingredients.removed.map((ing) => `- **Removed:** ${fmtIngredient(ing)}`),
   ];
   if (rows.length > MAX_INGREDIENT_BULLETS) {
     const extra = rows.length - MAX_INGREDIENT_BULLETS;

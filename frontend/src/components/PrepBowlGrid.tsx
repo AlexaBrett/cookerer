@@ -72,7 +72,7 @@ export function PrepBowlGrid({ groups, hasBowls, tasks, checkedMap, onToggleTask
                   type="button" aria-pressed={allDone}
                   aria-label={allDone ? `Uncheck all tasks in ${grp.name}` : `Check all tasks in ${grp.name}`}
                   onClick={() => onToggleBowl(grp.tasks.map((t) => t.id), !allDone)}
-                  className={`rounded-md bg-white/80 px-2 py-0.5 text-2xs font-semibold transition hover:bg-white ${grp.theme.headerText}`}
+                  className={`rounded-md bg-white/80 px-2 py-0.5 text-2xs font-semibold transition hover:bg-white focus-ring ${grp.theme.headerText}`}
                 >
                   {allDone ? 'Uncheck bowl' : 'Check bowl'}
                 </button>

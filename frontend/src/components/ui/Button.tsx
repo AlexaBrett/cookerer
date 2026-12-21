@@ -7,8 +7,8 @@ export type ButtonVariant =
   | 'secondary'
   | 'ghost'
   | 'ghostDanger'
-  | 'textDanger'
   | 'danger'
+  | 'dangerSolid'
   | 'softTerracotta'
   | 'softSage'
   | 'dark'
@@ -17,16 +17,14 @@ export type ButtonVariant =
 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'cta' | 'lg' | 'icon' | 'iconLg' | 'iconSm' | 'iconXs';
 
-const FOCUS_RING_CLS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta';
-
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary: 'bg-terracotta text-white shadow-sm hover:bg-terracotta-dark',
   sage: 'bg-sage text-white shadow-sm hover:bg-sage-dark',
   secondary: 'border border-border-warm bg-white text-ink hover:bg-sand',
   ghost: 'text-ink-muted hover:bg-sand hover:text-ink',
   ghostDanger: 'text-ink-muted hover:bg-rose-50 hover:text-rose-700',
-  textDanger: 'text-rose-700 hover:bg-rose-50',
   danger: 'border border-border-warm bg-white text-ink-muted hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700',
+  dangerSolid: 'bg-rose-600 text-white shadow-sm hover:bg-rose-700',
   softTerracotta: 'border border-terracotta/30 bg-terracotta-soft text-terracotta hover:bg-terracotta-tint',
   softSage: 'border border-sage/30 bg-white text-sage-dark hover:bg-sage-soft',
   dark: 'bg-ink text-white hover:bg-ink-soft',
@@ -55,7 +53,7 @@ export function buttonClasses({
   size?: ButtonSize;
   className?: string;
 } = {}): string {
-  return `inline-flex items-center justify-center transition disabled:opacity-50 ${FOCUS_RING_CLS} ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`.trim();
+  return `inline-flex items-center justify-center transition disabled:opacity-50 focus-ring ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`.trim();
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

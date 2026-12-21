@@ -1,5 +1,6 @@
 import { CheckCircle2, GitCompare, MessageSquareText, Trash2 } from 'lucide-react';
 import type { VersionSummaryOut } from '../types/recipe';
+import { sumDiffStats } from '../utils/recipeHelpers';
 import { Badge, Button } from './ui';
 
 interface VersionTimelineProps {
@@ -12,9 +13,6 @@ interface VersionTimelineProps {
   onCompareVersions: (fromId: string, toId: string) => void;
   onDeleteVersion?: (version: VersionSummaryOut) => void;
 }
-
-const sumStats = (stats: Record<string, number>, prefixes: string[]) =>
-  prefixes.reduce((acc, p) => acc + (stats[`${p}_added`] ?? 0) + (stats[`${p}_removed`] ?? 0) + (stats[`${p}_modified`] ?? 0) + (stats[`${p}_reordered`] ?? 0), 0);
 
 export function VersionTimeline({
   versions, viewedVersionId, currentVersionId, deletingVersionId = null,
@@ -29,14 +27,14 @@ export function VersionTimeline({
         const isViewed = ver.id === viewedVersionId;
         const isCurrent = ver.id === currentVersionId;
         const stats = ver.diff_stats || {};
-        const ingChanges = sumStats(stats, ['ingredients']);
-        const prepChanges = sumStats(stats, ['prep']);
-        const stepChanges = sumStats(stats, ['steps', 'cookbook_steps']);
+        const ingChanges = sumDiffStats(stats, ['ingredients']);
+        const prepChanges = sumDiffStats(stats, ['prep']);
+        const stepChanges = sumDiffStats(stats, ['steps', 'cookbook_steps']);
 
         return (
           <div key={ver.id} className={`rounded-xl border p-3.5 transition ${isViewed ? 'border-terracotta bg-terracotta-soft/50' : 'border-border-warm bg-white hover:border-border-strong'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={() => onSelectVersion(ver.id)} className="flex items-center gap-2 text-left">
+              <button type="button" onClick={() => onSelectVersion(ver.id)} className="flex items-center gap-2 rounded-md text-left focus-ring">
                 <span className="rounded-md bg-ink px-2 py-0.5 font-mono text-xs font-semibold text-white">v{ver.version_number}</span>
                 <span className="text-sm font-semibold text-ink">{ver.label || `Version ${ver.version_number}`}</span>
                 {isCurrent && <Badge tone="sage"><CheckCircle2 className="h-3 w-3" /> Active</Badge>}
