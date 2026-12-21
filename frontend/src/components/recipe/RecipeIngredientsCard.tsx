@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Clock, ExternalLink, RotateCcw, Scale, Users } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Clock, ExternalLink, RotateCcw, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
@@ -112,7 +112,7 @@ export function RecipeIngredientsCard({
             size="xs"
             aria-expanded={openTool === 'scale'}
             onClick={() => toggleTool('scale')}
-            icon={<Scale className="h-3.5 w-3.5" aria-hidden="true" />}
+            icon={<ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />}
           >
             {scaled ? `Scale · ${formatScaleFactor(scaleFactor)}` : 'Scale'}
           </Button>
