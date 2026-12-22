@@ -86,7 +86,7 @@ export function UpdateSidebar({
   messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; streamingStatus?: string | null; isStreaming: boolean; chatError: string | null;
   notes: NoteOut[]; activeVersionId: string; activeVersionNumber: number; nextVersionNumber: number;
   hasUnsavedChanges: boolean; draftingAi: boolean; savingVersion: boolean;
-  onSendChat: (msg: string) => Promise<boolean | void>; onStopChat?: () => void; onClearChat: () => Promise<void>;
+  onSendChat: (msg: string) => Promise<boolean | void>; onStopChat?: () => void; onClearChat: () => void | Promise<void>;
   onApplySuggestion: (instruction?: string) => void; onCancelDraft: () => void;
   onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>; onDraftFromNotes: () => void;

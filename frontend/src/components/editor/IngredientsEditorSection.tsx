@@ -2,7 +2,7 @@ import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-fo
 import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
 import type { IngredientItem } from '../../types/recipe';
-import type { RecipeEditorFormValues } from './recipeEditorHelpers';
+import { EDITOR_FIELD_CLS, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 const ING_COLS = [
   { field: 'amount', label: 'Amount', placeholder: 'Amt', cls: 'col-span-3 sm:col-span-2 bg-cream' },
@@ -34,7 +34,7 @@ export function IngredientsEditorSection({
             {ING_COLS.map((col) => (
               <input
                 key={col.field} type="text" aria-label={col.label} placeholder={col.placeholder}
-                className={`${col.cls} rounded-lg border border-border-warm px-2.5 py-1.5 text-sm focus:border-terracotta focus-ring`}
+                className={`${col.cls} ${EDITOR_FIELD_CLS} px-2.5 py-1.5 text-sm`}
                 {...register(`ingredients.${idx}.${col.field}`)}
               />
             ))}

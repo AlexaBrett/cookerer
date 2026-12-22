@@ -1,47 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Modal } from '@mantine/core';
-import { Bot, Save } from 'lucide-react';
-import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
-import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Modal } from '@mantine/core';
+import { useModals } from '@mantine/modals';
+import { Save } from 'lucide-react';
+import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
+import type { RecipeData } from '../types/recipe';
 import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
-import { buildPrepAsYouGoPlan, computeSyncedIngredientChecks, groupPrepTasksByBowl } from '../utils/prepBowls';
-import { errMsg, groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
+import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import { groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { formatScaleFactor, isScaled, scaleRecipeData, scaleServingsText } from '../utils/recipeScaler';
-import { ChatPanel } from './ChatPanel';
+import { CookChatDrawer, type CookModeChatProps } from './cook/CookChatDrawer';
 import { CookModeHeader } from './cook/CookModeHeader';
 import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
-import { CustomTimersBar, type HiddenStepTimerMeta } from './cook/CustomTimersBar';
+import { CustomTimersBar } from './cook/CustomTimersBar';
 import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
-import { confirmAction } from './ui';
+import {
+  collectHiddenActiveStepTimers,
+  derivePrepTasks,
+  useConsumePendingTimer,
+  useCookChecklist,
+  useCookLeaveConfirm,
+  useCookPrepState,
+  type PendingKitchenTimer,
+} from './cook/useCookSession';
 
+export type { CookModeChatProps, PendingKitchenTimer };
 export type CookStage = 'prep' | 'cook';
-
-export interface CookModeChatProps {
-  messages: ChatMessageOut[];
-  contextSummary: ChatContextSummary | null;
-  streamingText: string;
-  streamingStatus?: string | null;
-  isStreaming: boolean;
-  error: string | null;
-  onSend: (message: string, cookContext?: CookModeContext) => Promise<boolean | void>;
-  onStop?: () => void;
-  onClear: () => Promise<void>;
-  onDraftFromChat?: (instruction?: string) => void;
-  onSaveNote?: (content: string) => Promise<void>;
-  savedNoteContents?: ReadonlySet<string>;
-  activeVersionNumber?: number;
-  draftSuggestionTitle?: string;
-  draftSuggestionActionLabel?: string;
-  activeVersionId?: string;
-  latestVersionCreatedAt?: string | null;
-}
-
-export interface PendingKitchenTimer {
-  id: number;
-  seconds: number;
-  label: string;
-}
 
 interface CookModeViewProps {
   recipeTitle: string;
@@ -63,205 +47,11 @@ interface CookModeViewProps {
   onClose: () => void;
 }
 
-function derivePrepTasks(localPrepTasks: PrepTaskItem[], ingredients: IngredientItem[]): (PrepTaskItem & { derived: boolean })[] {
-  if (localPrepTasks.length > 0) {
-    return localPrepTasks.map((p) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '', derived: false }));
-  }
-  return ingredients
-    .filter((ing) => ing.notes.trim().length > 0)
-    .map((ing) => {
-      const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
-      return {
-        id: `derived-${ing.id}`,
-        text: `${ing.notes.charAt(0).toUpperCase() + ing.notes.slice(1)}: ${qty ? `${qty} ` : ''}${ing.item}`,
-        ingredient_ids: [ing.id], bowl: '', bowl_color: '' as const, derived: true,
-      };
-    });
+function formatFinishedTimerAnnouncement(count: number): string {
+  return count > 0 ? `${count} cooking timer${count === 1 ? '' : 's'} finished.` : '';
 }
 
-function getLeaveCookConfirmMsg(
-  hasRunningTimer: boolean,
-  prepUnsaved: boolean,
-  question = 'Leave Cook Mode to open the Update screen?'
-): string | null {
-  if (hasRunningTimer && prepUnsaved) return `You have an active cooking timer and unsaved prep changes. ${question}`;
-  if (hasRunningTimer) return `You have an active cooking timer running. ${question}`;
-  if (prepUnsaved) return `You have unsaved prep changes in Cook Mode. ${question}`;
-  return null;
-}
-
-function collectHiddenActiveStepTimers(
-  localSteps: StepItem[],
-  localCookbookSteps: StepItem[],
-  visibleStepIds: ReadonlySet<string>,
-  timers: Record<string, TimerState>
-): HiddenStepTimerMeta[] {
-  const seen = new Set<string>();
-  const hidden: HiddenStepTimerMeta[] = [];
-  const inspect = (list: StepItem[], prefix: string) => {
-    list.forEach((step, idx) => {
-      const minutes = step.timer_minutes ?? 0;
-      if (minutes <= 0 || visibleStepIds.has(step.id) || seen.has(step.id)) return;
-      const state = timers[step.id];
-      if (!state) return;
-      const defaultSec = Math.max(1, Math.round(minutes * 60));
-      if (state.endsAt === null && !state.finished && !state.ringing && state.remainingSec === defaultSec) return;
-      seen.add(step.id);
-      hidden.push({ id: step.id, label: `${prefix} ${idx + 1}`, minutes });
-    });
-  };
-  inspect(localSteps, 'Step');
-  inspect(localCookbookSteps, 'Cookbook Step');
-  return hidden;
-}
-
-function useConsumePendingTimer(
-  initialTimer: PendingKitchenTimer | null | undefined,
-  startCustomTimer: (seconds: number, label: string) => string,
-  onConsumeInitialTimer?: () => void
-) {
-  const consumedTimerIdRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!initialTimer || consumedTimerIdRef.current === initialTimer.id) return;
-    consumedTimerIdRef.current = initialTimer.id;
-    startCustomTimer(initialTimer.seconds, initialTimer.label);
-    onConsumeInitialTimer?.();
-  }, [initialTimer, startCustomTimer, onConsumeInitialTimer]);
-}
-
-function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boolean, onClose: () => void) {
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const confirmOpenRef = useRef(false);
-
-  const confirmLeave = useCallback(async (action: () => void, confirmLabel: string, question?: string) => {
-    if (confirmOpenRef.current) return;
-    const msg = getLeaveCookConfirmMsg(hasRunningTimer, prepUnsaved, question);
-    if (!msg) { action(); return; }
-    confirmOpenRef.current = true;
-    setConfirmOpen(true);
-    try {
-      if (await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel })) action();
-    } finally {
-      confirmOpenRef.current = false;
-      setConfirmOpen(false);
-    }
-  }, [hasRunningTimer, prepUnsaved]);
-
-  const requestClose = useCallback(() => confirmLeave(onClose, 'Exit Cook Mode', 'Exit Cook Mode?'), [confirmLeave, onClose]);
-  const wrapLeave = <A extends unknown[]>(fn?: (...args: A) => void) =>
-    fn ? (...args: A) => { void confirmLeave(() => fn(...args), 'Leave & Update'); } : undefined;
-
-  return { confirmOpen, requestClose, wrapLeave };
-}
-
-function useCookPrepState(
-  data: RecipeData,
-  versionKey: string,
-  onGenerateMiseEnPlace?: () => Promise<GeneratedPrepPayload | null>,
-  onSaveMiseEnPlace?: (payload: GeneratedPrepPayload) => Promise<void>,
-  onResetPrepChecks?: () => void
-) {
-  const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
-  const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
-  const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(data.cookbook_steps ?? []);
-  const [prepUnsaved, setPrepUnsaved] = useState(false);
-  const [savingPrep, setSavingPrep] = useState(false);
-  const [prepError, setPrepError] = useState<string | null>(null);
-  const prevVersionKeyRef = useRef(versionKey);
-
-  useEffect(() => {
-    const versionChanged = prevVersionKeyRef.current !== versionKey;
-    prevVersionKeyRef.current = versionKey;
-    if (!versionChanged && prepUnsaved) return;
-    setLocalPrepTasks(data.prep_tasks);
-    setLocalSteps(data.steps);
-    setLocalCookbookSteps(data.cookbook_steps ?? []);
-    setPrepUnsaved(false);
-  }, [versionKey, data.prep_tasks, data.steps, data.cookbook_steps, prepUnsaved]);
-
-  const handleGeneratePrep = async () => {
-    if (!onGenerateMiseEnPlace) return;
-    setPrepError(null);
-    try {
-      const generated = await onGenerateMiseEnPlace();
-      if (generated === null) return;
-      if (generated.prep_tasks.length > 0 || generated.cookbook_steps?.length) {
-        if (generated.prep_tasks.length > 0) {
-          setLocalPrepTasks(generated.prep_tasks);
-          onResetPrepChecks?.();
-        }
-        setLocalSteps(generated.steps?.length ? generated.steps : data.steps);
-        if (generated.cookbook_steps?.length) setLocalCookbookSteps(generated.cookbook_steps);
-        setPrepUnsaved(true);
-      } else {
-        setPrepError('AI did not return any prep tasks for this recipe.');
-      }
-    } catch (err) {
-      setPrepError(errMsg(err, 'Failed to generate preparation tasks.'));
-    }
-  };
-
-  const handleSavePrep = async () => {
-    if (!onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
-    setSavingPrep(true);
-    setPrepError(null);
-    try {
-      await onSaveMiseEnPlace({
-        prep_tasks: localPrepTasks,
-        steps: localSteps !== data.steps ? localSteps : null,
-        cookbook_steps: localCookbookSteps.length > 0 && localCookbookSteps !== data.cookbook_steps ? localCookbookSteps : null,
-      });
-      setPrepUnsaved(false);
-    } catch (err) {
-      setPrepError(errMsg(err, 'Failed to save prep tasks to recipe.'));
-    } finally {
-      setSavingPrep(false);
-    }
-  };
-
-  return { localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError, handleGeneratePrep, handleSavePrep };
-}
-
-function useCookChecklist(
-  effectivePrepTasks: PrepTaskItem[],
-  ingredients: IngredientItem[],
-  taskToIngredientIds: Map<string, string[]>,
-  ingredientToTaskIds: Map<string, string[]>
-) {
-  const [checklist, setChecklist] = useState<{ prep: Record<string, boolean>; ingredients: Record<string, boolean> }>({ prep: {}, ingredients: {} });
-
-  const togglePrepTask = (taskId: string) =>
-    setChecklist((prev) => {
-      const nextPrep = { ...prev.prep, [taskId]: !prev.prep[taskId] };
-      return { prep: nextPrep, ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, [taskId], taskToIngredientIds, ingredientToTaskIds) };
-    });
-
-  const toggleBowlTasks = (taskIds: string[], checked: boolean) => {
-    setChecklist((prev) => {
-      const changedIds = taskIds.filter((id) => Boolean(prev.prep[id]) !== checked);
-      if (changedIds.length === 0) return prev;
-      const nextPrep = { ...prev.prep, ...Object.fromEntries(changedIds.map((id) => [id, checked])) };
-      return { prep: nextPrep, ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, changedIds, taskToIngredientIds, ingredientToTaskIds) };
-    });
-  };
-
-  const toggleIngredient = (ingId: string) =>
-    setChecklist((prev) => ({ ...prev, ingredients: { ...prev.ingredients, [ingId]: !prev.ingredients[ingId] } }));
-
-  const resetPrepChecks = useCallback(() => setChecklist((prev) => ({ ...prev, prep: {} })), []);
-
-  const donePrepTasksCount = effectivePrepTasks.filter((p) => checklist.prep[p.id]).length;
-  const totalPrepChecklist = effectivePrepTasks.length + ingredients.length;
-  const donePrepChecklist = donePrepTasksCount + ingredients.filter((i) => checklist.ingredients[i.id]).length;
-  const prepPercent = totalPrepChecklist > 0 ? Math.round((donePrepChecklist / totalPrepChecklist) * 100) : 100;
-
-  return {
-    checklist, togglePrepTask, toggleBowlTasks, toggleIngredient, resetPrepChecks,
-    donePrepTasksCount, totalPrepChecklist, donePrepChecklist, prepPercent,
-  };
-}
-
-function SavePrepButton({ visible, saving, onSave }: { visible: boolean; saving: boolean; onSave: () => void }) {
+function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
   if (!visible) return null;
   return (
     <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving} leftSection={<Save className="h-3.5 w-3.5" />}>
@@ -270,69 +60,18 @@ function SavePrepButton({ visible, saving, onSave }: { visible: boolean; saving:
   );
 }
 
-function CookChatDrawer({
-  chat, opened, confirmOpen, contextStatusNote, onSend, onStartTimer, onClose, onDraftFromChat,
-}: {
-  chat: CookModeChatProps; opened: boolean; confirmOpen: boolean; contextStatusNote: string;
-  onSend: (message: string) => Promise<boolean | void>;
-  onStartTimer: (seconds: number, label: string) => void;
-  onClose: () => void;
-  onDraftFromChat?: (instruction?: string) => void;
-}) {
-  return (
-    <Drawer
-      opened={opened}
-      onClose={onClose}
-      position="right"
-      size="md"
-      zIndex={170}
-      trapFocus={!confirmOpen}
-      closeOnEscape={!confirmOpen}
-      title={
-        <span className="inline-flex items-center gap-2 font-display text-base font-semibold text-ink">
-          <Bot className="h-4 w-4 text-terracotta" /> Chef Chat
-        </span>
-      }
-      classNames={{
-        content: 'flex flex-col border-l border-border-warm',
-        header: 'border-b border-border-warm px-4 py-3',
-        body: 'flex min-h-0 flex-1 flex-col p-4',
-      }}
-    >
-      <ChatPanel
-        {...chat}
-        onSend={onSend}
-        onStartTimer={onStartTimer}
-        onDraftFromChat={onDraftFromChat}
-        contextStatusNote={contextStatusNote}
-        fillHeight
-      />
-    </Drawer>
-  );
-}
-
-function formatFinishedTimerAnnouncement(count: number): string {
-  return count > 0 ? `${count} cooking timer${count === 1 ? '' : 's'} finished.` : '';
-}
-
 export function CookModeView({
   recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [activePanel, setActivePanel] = useState<'chat' | 'tools' | null>(null);
-  const mainRef = useRef<HTMLElement | null>(null);
-  const resetPrepChecksRef = useRef<() => void>(() => {});
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  const hasOpenModal = useModals().modals.length > 0;
 
   const {
     localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError, handleGeneratePrep, handleSavePrep,
-  } = useCookPrepState(
-    data,
-    chat?.activeVersionId ?? String(versionNumber),
-    onGenerateMiseEnPlace,
-    onSaveMiseEnPlace,
-    () => resetPrepChecksRef.current()
-  );
+  } = useCookPrepState(data, chat?.activeVersionId ?? String(versionNumber), onGenerateMiseEnPlace, onSaveMiseEnPlace);
 
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [stage]);
 
@@ -344,7 +83,7 @@ export function CookModeView({
   } = useKitchenTimers(allTimerSteps);
 
   useConsumePendingTimer(initialTimer, startCustomTimer, onConsumeInitialTimer);
-  const { confirmOpen, requestClose, wrapLeave } = useCookLeaveConfirm(hasRunningTimer, prepUnsaved, onClose);
+  const { requestClose, wrapLeave } = useCookLeaveConfirm(hasRunningTimer, prepUnsaved, onClose);
 
   const scaled = isScaled(scaleFactor);
   const scaledData = useMemo(
@@ -368,7 +107,10 @@ export function CookModeView({
     checklist: prepChecklist, togglePrepTask, toggleBowlTasks, toggleIngredient, resetPrepChecks,
     donePrepTasksCount, totalPrepChecklist, donePrepChecklist, prepPercent,
   } = useCookChecklist(effectivePrepTasks, data.ingredients, taskToIngredientIds, ingredientToTaskIds);
-  resetPrepChecksRef.current = resetPrepChecks;
+
+  const onGeneratePrep = async () => {
+    if (await handleGeneratePrep()) resetPrepChecks();
+  };
 
   const scaledCookbookSteps = scaledData.cookbook_steps ?? [];
   const useCookbookProse = !miseEnPlaceEnabled && scaledCookbookSteps.length > 0;
@@ -385,11 +127,11 @@ export function CookModeView({
   const showChatDrawer = activePanel === 'chat';
   const showKitchenTools = activePanel === 'tools';
   const chatDrawerOpen = Boolean(chat && showChatDrawer);
-  const modalActive = !chatDrawerOpen && !confirmOpen;
+  const modalActive = !chatDrawerOpen && !hasOpenModal;
   const showPrepStage = miseEnPlaceEnabled && stage === 'prep';
   const togglePanel = (target: 'chat' | 'tools') => setActivePanel((p) => (p === target ? null : target));
 
-  const savePrepButton = <SavePrepButton visible={Boolean(prepUnsaved && onSaveMiseEnPlace)} saving={savingPrep} onSave={() => void handleSavePrep()} />;
+  const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, () => void handleSavePrep());
 
   const hiddenStepTimers = useMemo(() => {
     const visibleIds = showPrepStage ? new Set<string>() : new Set(activeSteps.map((s) => s.id));
@@ -446,7 +188,7 @@ export function CookModeView({
           </div>
         )}
 
-        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <div ref={mainRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
           <CustomTimersBar
             customTimers={customTimers}
             hiddenStepTimers={hiddenStepTimers}
@@ -461,7 +203,7 @@ export function CookModeView({
               scaleFactor={scaleFactor}
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}
               canGeneratePrep={Boolean(onGenerateMiseEnPlace && localPrepTasks.length === 0)}
-              generatingPrep={generatingPrep} onGeneratePrep={() => void handleGeneratePrep()}
+              generatingPrep={generatingPrep} onGeneratePrep={() => void onGeneratePrep()}
               effectivePrepTasks={effectivePrepTasks} prepBowlGroups={prepBowlGroups} hasBowls={hasBowls}
               checkedPrep={prepChecklist.prep} checkedIngredients={prepChecklist.ingredients}
               groupedIngredients={groupedIngredients} ingredientBowls={ingredientBowls}
@@ -475,7 +217,7 @@ export function CookModeView({
               miseEnPlaceEnabled={miseEnPlaceEnabled} useCookbookProse={useCookbookProse}
               modeSyncStale={data.mode_sync_stale} prepUnsaved={prepUnsaved} prepError={prepError}
               savePrepButton={savePrepButton} canGeneratePrep={Boolean(onGenerateMiseEnPlace)}
-              generatingPrep={generatingPrep} onGeneratePrep={() => void handleGeneratePrep()}
+              generatingPrep={generatingPrep} onGeneratePrep={() => void onGeneratePrep()}
               prepAsYouGoPlan={prepAsYouGoPlan} ingredientBowls={ingredientBowls} bowlByLetter={bowlByLetter}
               checkedPrep={prepChecklist.prep} checkedSteps={checkedSteps} timers={timers}
               onTogglePrepTask={togglePrepTask}
@@ -483,14 +225,14 @@ export function CookModeView({
               onToggleTimer={toggleTimer} onResetTimer={resetTimer} onDismissRingingTimer={dismissRingingTimer}
             />
           )}
-        </main>
+        </div>
       </Modal>
 
       {chat && (
         <CookChatDrawer
           chat={chat}
           opened={chatDrawerOpen}
-          confirmOpen={confirmOpen}
+          modalOpen={hasOpenModal}
           contextStatusNote={cookChatStatusNote}
           onSend={(message) => chat.onSend(message, liveCookContext)}
           onStartTimer={(seconds, label) => { startCustomTimer(seconds, label); }}

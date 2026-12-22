@@ -1,7 +1,7 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
 import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
-import { parseOptionalStepTimer, type RecipeEditorFormValues } from './recipeEditorHelpers';
+import { EDITOR_FIELD_CLS, parseOptionalStepTimer, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function StepListEditor({
   heading, itemLabelPrefix, placeholder, name, control, register,
@@ -27,14 +27,14 @@ export function StepListEditor({
             <div className="flex-1 space-y-2">
               <textarea
                 rows={2} aria-label={`${itemLabelPrefix} ${idx + 1}`} placeholder={placeholder}
-                className="w-full rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus-ring"
+                className={`w-full ${EDITOR_FIELD_CLS} px-3 py-1.5 text-sm`}
                 {...register(`${name}.${idx}.text`)}
               />
               <div className="flex items-center gap-2 text-xs text-ink-muted">
                 <span>Timer (optional min):</span>
                 <input
                   type="number" min={0} step="any" aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
-                  className="w-20 rounded-md border border-border-warm bg-cream px-2 py-1 text-xs focus:border-terracotta focus-ring"
+                  className={`w-20 ${EDITOR_FIELD_CLS} bg-cream px-2 py-1 text-xs`}
                   {...register(`${name}.${idx}.timer_minutes`, {
                     setValueAs: parseOptionalStepTimer,
                   })}

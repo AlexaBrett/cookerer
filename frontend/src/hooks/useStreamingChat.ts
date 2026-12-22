@@ -30,7 +30,7 @@ export function useStreamingChat() {
     setIsStreaming(false);
     setStreamingText('');
     setStreamingStatus(null);
-  }, [isStreamingRef]);
+  }, []);
 
   const reset = useCallback(() => {
     abort();
@@ -119,7 +119,7 @@ export function useStreamingChat() {
       }
       return completed;
     },
-    [isStreamingRef]
+    []
   );
 
   return {

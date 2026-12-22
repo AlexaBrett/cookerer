@@ -65,7 +65,7 @@ export function RecipeMetadataBar({
           href={safeSourceUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-terracotta hover:underline"
+          className="ml-auto inline-flex items-center gap-1 rounded-sm text-xs font-medium text-terracotta hover:underline focus-ring"
         >
           Source <ExternalLink className="h-3 w-3" />
         </a>

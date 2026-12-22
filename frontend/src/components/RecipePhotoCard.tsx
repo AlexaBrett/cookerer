@@ -11,6 +11,7 @@ interface RecipePhotoCardProps {
   busyAction: PhotoAction;
   canFetchFromSource?: boolean;
   onUploadFile: (file: File) => void;
+  onValidationError?: (msg: string) => void;
   onFetchFromSource?: () => void;
   onFetchFromUrl: (url: string) => void;
   onCancelUrlFetch?: () => void;
@@ -20,6 +21,7 @@ interface RecipePhotoCardProps {
 }
 
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const OVERLAY_BTN =
   'inline-flex items-center gap-1 rounded-lg border border-white/60 bg-cream/90 px-2.5 py-1 text-xs font-medium shadow-xs backdrop-blur-xs focus-ring disabled:opacity-50';
 
@@ -114,7 +116,7 @@ function PhotoCardActions({
 
 export function RecipePhotoCard({
   imageUrl, alt, variant = 'cover', busyAction, canFetchFromSource = false,
-  onUploadFile, onFetchFromSource, onFetchFromUrl, onCancelUrlFetch, onRemove,
+  onUploadFile, onValidationError, onFetchFromSource, onFetchFromUrl, onCancelUrlFetch, onRemove,
   emptyLabel = 'Add a dish photo for your cookbook', resetKey,
 }: RecipePhotoCardProps) {
   const [loadFailedForUrl, setLoadFailedForUrl] = useState<string | null>(null);
@@ -127,7 +129,14 @@ export function RecipePhotoCard({
     setLoadFailedForUrl(null);
   }, [imageUrl, resetKey]);
 
-  const handleFile = (file: File | null) => { if (file) onUploadFile(file); };
+  const handleFile = (file: File | null) => {
+    if (!file) return;
+    if (file.size > MAX_PHOTO_BYTES) {
+      onValidationError?.('Photo must be 5 MB or smaller.');
+      return;
+    }
+    onUploadFile(file);
+  };
   const loadFailed = Boolean(imageUrl && loadFailedForUrl === imageUrl);
   const hasVisibleImage = Boolean(imageUrl && !loadFailed);
   const statusText = loadFailed

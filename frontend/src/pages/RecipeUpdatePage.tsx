@@ -100,6 +100,16 @@ function resolveUpdateError(actionError: string | null, queryError: unknown): st
   return actionError ?? (queryError ? errMsg(queryError, 'Failed to load recipe.') : null);
 }
 
+function resolveUpdateReadyState(
+  isPending: boolean,
+  detail: RecipeDetailOut | null,
+  draftSeedData: RecipeData | null
+) {
+  const activeVer = detail?.active_version;
+  const seedData = draftSeedData ?? activeVer?.data ?? null;
+  return !isPending && detail && activeVer && seedData ? { detail, activeVer, seedData } : null;
+}
+
 function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; requestedBaseId: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -108,9 +118,9 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<'chat' | 'notes'>('chat');
+  const [syncingModes, setSyncingModes] = useState(false);
 
   const mountedRef = useRef(true);
-  const seededRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -141,11 +151,12 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   });
 
   const savingVersion = saveVersionMutation.isPending;
+  const saveOrSyncBusy = savingVersion || syncingModes;
   const draft = useUpdateDraft({
     id,
     activeVer,
     nextVersionNumber,
-    savingVersion,
+    savingVersion: saveOrSyncBusy,
     chat,
     setActionError,
     onFocusChatTab: () => setRightTab('chat'),
@@ -156,18 +167,10 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
     draft.abortDraftAndDiff();
   }, [chat.abort, draft.abortDraftAndDiff]);
 
-  useEffect(() => {
-    if (!detail || !activeVer || seededRef.current) return;
-    seededRef.current = true;
-    draft.resetDraftSeed(activeVer.data);
-  }, [detail, activeVer, draft.resetDraftSeed]);
-
-  const readyState = !recipeQuery.isPending && detail && activeVer && draft.draftSeedData
-    ? { detail, activeVer, seedData: draft.draftSeedData }
-    : null;
+  const readyState = resolveUpdateReadyState(recipeQuery.isPending, detail, draft.draftSeedData);
   const error = resolveUpdateError(actionError, recipeQuery.error);
 
-  useUnsavedBeforeUnload(draft.hasUnsavedChanges && !savingVersion);
+  useUnsavedBeforeUnload(draft.hasUnsavedChanges && !saveOrSyncBusy);
   useAutoInitialDraft(Boolean(readyState), draft.applyAiUpdate);
 
   const contextSummary = useMemo(
@@ -176,7 +179,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   );
 
   const handleBackToRecipe = async () => {
-    if (draft.hasUnsavedChanges && !savingVersion) {
+    if (draft.hasUnsavedChanges && !saveOrSyncBusy) {
       const ok = await confirmAction({
         title: 'Discard unsaved draft?',
         message: 'You have unsaved changes to this recipe update. Discard them and go back?',
@@ -189,9 +192,9 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   };
 
   if (!readyState) {
-    return <UpdateLoadingFallback id={id} isLoading={recipeQuery.isPending || Boolean(detail)} error={error} />;
+    return <UpdateLoadingFallback id={id} isLoading={recipeQuery.isPending} error={error} />;
   }
-  const { detail: loadedDetail, activeVer: loadedVer, seedData } = readyState;
+  const { detail: loadedDetail, activeVer: loadedVer, seedData: loadedSeedData } = readyState;
 
   const refreshNotesPreserveDraft = async () => {
     if (!id) return;
@@ -224,7 +227,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
         hasUnsavedChanges={draft.hasUnsavedChanges}
         diffOpen={draft.diffOpen}
         diffLoading={draft.diffLoading}
-        busy={editorSubmitting || chat.isStreaming}
+        busy={editorSubmitting || syncingModes || chat.isStreaming}
         onBack={() => void handleBackToRecipe()}
         onToggleDiff={() => (draft.diffOpen ? draft.setDiffOpen(false) : void draft.refreshDiff())}
         onReset={() => void handleResetDraft()}
@@ -248,7 +251,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
           <Paper withBorder className="p-4 sm:p-6">
             <RecipeEditor
               key={`update-editor-${loadedVer.id}-${draft.editorSession}`}
-              initialData={seedData}
+              initialData={loadedSeedData}
               submitLabel={`Save as v${nextVersionNumber}`}
               submitting={editorSubmitting}
               showVersionFields
@@ -256,8 +259,13 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
               initialChangeSummary={draft.draftSeedSummary}
               defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
               onSyncModes={async (draftData, sourceMode, signal) => {
-                draft.cancelDraft();
-                return (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data;
+                abortAllInFlight();
+                setSyncingModes(true);
+                try {
+                  return (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data;
+                } finally {
+                  setSyncingModes(false);
+                }
               }}
               onDraftChange={draft.handleDraftChange}
               onSubmit={async ({ data, label, changeSummary }) => {
@@ -286,10 +294,10 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
           nextVersionNumber={nextVersionNumber}
           hasUnsavedChanges={draft.hasUnsavedChanges}
           draftingAi={draft.draftingAi}
-          savingVersion={savingVersion}
+          savingVersion={saveOrSyncBusy}
           onSendChat={draft.sendUpdateChat}
           onStopChat={chat.abort}
-          onClearChat={async () => { draft.clearDraftForChatReset(); chat.reset(); }}
+          onClearChat={() => { draft.clearDraftForChatReset(); chat.reset(); }}
           onApplySuggestion={(instruction) => void draft.applyAiUpdate({ source: 'suggestion', customInstruction: instruction })}
           onCancelDraft={draft.cancelDraft}
           onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await refreshNotesPreserveDraft(); }}

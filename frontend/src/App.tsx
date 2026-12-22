@@ -79,8 +79,11 @@ function HeaderNav({
           <span className="sm:hidden">Cook</span>
         </Button>
       ) : (
-        <Button component={Link} to="/import" aria-current={isImportPage ? 'page' : undefined} color={isImportPage ? 'ink.9' : 'terracotta'} size="xs" leftSection={<Plus className="h-4 w-4" aria-hidden="true" />}>
-          <span className="sr-only sm:not-sr-only">Add Recipe</span>
+        <Button component={Link} to="/import" aria-current={isImportPage ? 'page' : undefined} color={isImportPage ? 'ink.9' : 'terracotta'} size="xs">
+          <span className="inline-flex items-center gap-1.5">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Add Recipe</span>
+          </span>
         </Button>
       )}
 

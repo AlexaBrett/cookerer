@@ -86,30 +86,34 @@ export function MiseEnPlaceToggle({ enabled, onChange, surface = 'white', classN
   surface?: 'white' | 'cream';
   className?: string;
 }) {
+  const pillCls = enabled
+    ? 'border-sage/30 bg-sage-soft text-sage-dark hover:bg-sage-tint'
+    : surface === 'cream'
+    ? 'border-border-warm bg-cream text-ink-muted hover:bg-sand hover:text-ink'
+    : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink';
+
   return (
-    <label
-      title={
-        enabled
+    <Switch
+      size="xs"
+      color="sage"
+      label="Mise en Place"
+      labelPosition="left"
+      checked={enabled}
+      onChange={(e) => onChange(e.currentTarget.checked)}
+      aria-label="Mise en Place mode"
+      wrapperProps={{
+        title: enabled
           ? 'Mise en Place On — prep bowls first & (Bowl A) tags in steps. Click to switch to Cookbook mode.'
-          : 'Cookbook mode — flowing cookbook-style steps without bowl tags. Click to enable Mise en Place.'
-      }
-      className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
-        enabled
-          ? 'border-sage/30 bg-sage-soft text-sage-dark hover:bg-sage-tint'
-          : surface === 'cream'
-          ? 'border-border-warm bg-cream text-ink-muted hover:bg-sand hover:text-ink'
-          : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink'
-      } ${className}`}
-    >
-      <span className="whitespace-nowrap">Mise en Place</span>
-      <Switch
-        size="xs"
-        color="sage"
-        checked={enabled}
-        onChange={(e) => onChange(e.currentTarget.checked)}
-        aria-label="Mise en Place mode"
-      />
-    </label>
+          : 'Cookbook mode — flowing cookbook-style steps without bowl tags. Click to enable Mise en Place.',
+      }}
+      classNames={{
+        root: `inline-flex ${className}`,
+        body: `items-center gap-2 cursor-pointer rounded-xl border px-2.5 py-1.5 transition sm:px-3 ${pillCls}`,
+        input: 'inset-0 cursor-pointer',
+        label: 'p-0 whitespace-nowrap text-xs font-semibold leading-none',
+        labelWrapper: 'text-xs',
+      }}
+    />
   );
 }
 

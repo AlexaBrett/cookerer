@@ -30,7 +30,7 @@ export function RecipeHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="space-y-1.5">
-        <Link to="/" className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink">
+        <Link to="/" className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-ink-muted hover:text-ink focus-ring">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Cookbook
         </Link>
         <div className="flex flex-wrap items-center gap-3">

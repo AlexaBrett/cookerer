@@ -6,7 +6,8 @@ export interface GeneratedPrepPayload {
   cookbook_steps?: StepItem[] | null;
 }
 
-export const isAbortError = (err: unknown): boolean => err instanceof DOMException && err.name === 'AbortError';
+export const isAbortError = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && 'name' in err && (err as { name?: unknown }).name === 'AbortError';
 
 export const errMsg = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 

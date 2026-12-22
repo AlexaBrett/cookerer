@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActionIcon, Alert, Button, SegmentedControl, Textarea } from '@mantine/core';
+import { ActionIcon, Alert, Button, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { Calendar, Sparkles, Star, Trash2 } from 'lucide-react';
 import type { NoteOut } from '../types/recipe';
 import { errMsg } from '../utils/recipeHelpers';
@@ -88,10 +88,16 @@ export function NotesPanel({
                 </button>
               ))}
             </div>
-            <label className="inline-flex items-center gap-1 text-xs text-ink-muted">
-              <Calendar className="h-3.5 w-3.5" />
-              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-xs text-ink focus-ring" />
-            </label>
+            <TextInput
+              type="date"
+              size="xs"
+              aria-label="Date cooked"
+              value={cookedAt}
+              onChange={(e) => setCookedAt(e.currentTarget.value)}
+              leftSection={<Calendar aria-hidden="true" className="h-3.5 w-3.5 text-ink-muted" />}
+              leftSectionWidth={28}
+              classNames={{ input: 'bg-white text-xs' }}
+            />
           </div>
           <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
         </div>

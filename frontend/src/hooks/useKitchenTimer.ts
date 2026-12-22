@@ -297,7 +297,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       [id]: { remainingSec: clampedSec, endsAt: Date.now() + clampedSec * 1000, finished: false, ringing: false },
     }));
     return id;
-  }, [customTimersRef]);
+  }, []);
 
   const removeCustomTimer = (id: string) => {
     if (timers[id]?.ringing) stopActiveBeep();

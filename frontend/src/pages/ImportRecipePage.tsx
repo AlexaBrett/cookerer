@@ -223,7 +223,7 @@ export function ImportRecipePage() {
                 <span>
                   <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
                 </span>
-                <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-ink">
+                <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink focus-ring">
                   {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
                 </button>
               </div>
@@ -237,10 +237,8 @@ export function ImportRecipePage() {
             resetKey={photoResetKey}
             busyAction={photoAction}
             emptyLabel="Optional dish photo"
-            onUploadFile={(file) => {
-              if (file.size > 5 * 1024 * 1024) { setPhotoError('Photo must be 5 MB or smaller.'); return; }
-              void runPhotoTask('upload', (sig) => api.uploadStandaloneImage(file, sig), 'Could not upload photo.');
-            }}
+            onValidationError={setPhotoError}
+            onUploadFile={(file) => void runPhotoTask('upload', (sig) => api.uploadStandaloneImage(file, sig), 'Could not upload photo.')}
             onFetchFromUrl={(url) => void runPhotoTask('url', (sig) => api.fetchStandaloneImage(url, sig), 'Could not grab photo from URL.')}
             onCancelUrlFetch={resetPhotoState}
             onRemove={() => { setPhotoError(null); setImportImage(null); }}

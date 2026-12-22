@@ -120,9 +120,11 @@ function HeaderRightActions({
         aria-expanded={kitchenTools.open}
         aria-label={resolveToolsAriaLabel(scaled, scaleFactor, kitchenTools.open)}
         onClick={kitchenTools.onToggle}
-        leftSection={<Scale className="h-4 w-4" aria-hidden="true" />}
       >
-        <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <Scale className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
+        </span>
       </Button>
       {chatDrawer.enabled && (
         <Button
@@ -133,15 +135,20 @@ function HeaderRightActions({
           aria-expanded={chatDrawer.open}
           aria-label={chatDrawer.open ? 'Close Chef Chat' : 'Open Chef Chat'}
           onClick={chatDrawer.onToggle}
-          leftSection={<Bot className={`h-4 w-4 ${chatDrawer.isStreaming ? 'animate-pulse text-terracotta' : ''}`} />}
         >
-          <span className="hidden sm:inline">Chef Chat</span>
-          {chatDrawer.messageCount > 0 && <span className="ml-1 rounded-full bg-sand px-1.5 py-0.5 font-mono text-2xs text-ink">{chatDrawer.messageCount}</span>}
+          <span className="inline-flex items-center gap-1.5">
+            <Bot className={`h-4 w-4 ${chatDrawer.isStreaming ? 'animate-pulse text-terracotta' : ''}`} aria-hidden="true" />
+            <span className="hidden sm:inline">Chef Chat</span>
+            {chatDrawer.messageCount > 0 && <span className="rounded-full bg-sand px-1.5 py-0.5 font-mono text-2xs text-ink">{chatDrawer.messageCount}</span>}
+          </span>
         </Button>
       )}
       <MiseEnPlaceToggle enabled={viewMode.miseEnPlaceEnabled} onChange={viewMode.onToggleMiseEnPlace} surface="cream" />
-      <Button variant="default" size="sm" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode" leftSection={<X className="h-4 w-4" />}>
-        <span className="hidden sm:inline">Exit</span>
+      <Button variant="default" size="sm" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode">
+        <span className="inline-flex items-center gap-1.5">
+          <X className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Exit</span>
+        </span>
       </Button>
     </div>
   );

@@ -3,15 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { Alert, Button, Paper, SegmentedControl } from '@mantine/core';
 import { useTimeout } from '@mantine/hooks';
-import { Bot, Globe, MessageSquare, Server, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { ContainerEnvironmentCard, MobileShareCard } from '../components/settings/MobileShareCard';
 import {
-  buildSettingsPayload, CloudApiKeyProviderPanel, DEFAULT_SETTINGS_FORM, OllamaPanel,
-  OpenAIPanel, toFormValues, toOrigin, WhisperSection, type CloudProviderSpec, type SettingsFormValues,
+  ActiveProviderPanel, buildSettingsPayload, DEFAULT_SETTINGS_FORM, PROVIDER_TABS,
+  toFormValues, toOrigin, type ClearKeyTarget, type SettingsFormValues,
 } from '../components/settings/ProviderSettingsPanels';
 import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSection';
+import { WhisperSection } from '../components/settings/WhisperSection';
 import { confirmAction } from '../components/ui';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useProviderTest } from '../hooks/useProviderTest';
@@ -20,43 +21,6 @@ import type {
 } from '../types/recipe';
 import { OPENAI_OFFICIAL_BASE_URL, resolveOpenAITabSwitch, type ProviderTabId } from '../utils/audioTranscriptionStatus';
 import { errMsg } from '../utils/recipeHelpers';
-
-const PROVIDER_TABS = [
-  { value: 'gemini', label: <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Gemini</span> },
-  { value: 'anthropic', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" aria-hidden="true" />Claude</span> },
-  { value: 'chatgpt', label: <span className="inline-flex items-center gap-1.5"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />ChatGPT</span> },
-  { value: 'ollama', label: <span className="inline-flex items-center gap-1.5"><Server className="h-3.5 w-3.5" aria-hidden="true" />Ollama</span> },
-  { value: 'openai_compatible', label: <span className="inline-flex items-center gap-1.5"><Globe className="h-3.5 w-3.5" aria-hidden="true" />OpenAI API</span> },
-];
-
-const GEMINI_SPEC: CloudProviderSpec = {
-  keyFieldId: 'gemini-api-key', keyLabel: 'Gemini API Key', keyPlaceholder: 'AIza... (from Google AI Studio)',
-  keyInputName: 'geminiApiKeyInput',
-  keyHint: 'Stored server-side and never sent back to the browser. Includes built-in audio transcription for spoken Reels.',
-  modelFieldId: 'gemini-model', modelLabel: 'Active Gemini Model', modelSelectAriaLabel: 'Select available Gemini model',
-  modelName: 'geminiModel', modelPlaceholder: 'gemini-2.5-flash',
-  connectHint: 'Enter your Gemini API key above and click Test & Load Models (or Save Settings).',
-};
-
-const ANTHROPIC_SPEC: CloudProviderSpec = {
-  keyFieldId: 'anthropic-api-key', keyLabel: 'Anthropic API Key', keyPlaceholder: 'sk-ant-... (from console.anthropic.com)',
-  keyInputName: 'anthropicApiKeyInput',
-  keyHint: "Stored server-side and never sent back to the browser. Uses Anthropic's Messages API with structured tool output.",
-  modelFieldId: 'anthropic-model', modelLabel: 'Active Claude Model', modelSelectAriaLabel: 'Select available Claude model',
-  modelName: 'anthropicModel', modelPlaceholder: 'claude-sonnet-4-5',
-  connectHint: 'Enter your Anthropic API key above and click Test & Load Models (or Save Settings).',
-};
-
-const CHATGPT_SPEC: CloudProviderSpec = {
-  keyFieldId: 'chatgpt-api-key', keyLabel: 'OpenAI API Key', keyPlaceholder: 'sk-... (from platform.openai.com)',
-  keyInputName: 'openaiApiKeyInput',
-  keyHint: 'Stored server-side and never sent back to the browser. Includes built-in Whisper audio transcription for spoken Reels.',
-  modelFieldId: 'chatgpt-model', modelLabel: 'Active ChatGPT Model', modelSelectAriaLabel: 'Select available ChatGPT model',
-  modelName: 'openaiModel', modelPlaceholder: 'gpt-4o-mini',
-  connectHint: 'Enter your OpenAI API key above and click Test & Load Models (or Save Settings).',
-};
-
-type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key' | 'whisper_api_key';
 
 const CLEAR_KEY_LABELS: Record<ClearKeyTarget, string> = {
   gemini_api_key: 'Google Gemini API key',
@@ -90,85 +54,6 @@ function shouldRefreshProvider(
   if (updated.llm_provider === 'gemini') return updated.gemini_api_key_set && (switched || Boolean(formData.geminiApiKeyInput.trim()) || modelCounts.gemini === 0);
   if (updated.llm_provider === 'anthropic') return updated.anthropic_api_key_set && (switched || Boolean(formData.anthropicApiKeyInput.trim()) || modelCounts.anthropic === 0);
   return switched || prev.openai_base_url !== updated.openai_base_url || Boolean(formData.openaiApiKeyInput.trim()) || modelCounts.openai === 0;
-}
-
-interface ActiveProviderPanelProps {
-  values: SettingsFormValues;
-  settings: SettingsOut | null;
-  register: ReturnType<typeof useForm<SettingsFormValues>>['register'];
-  setValue: ReturnType<typeof useForm<SettingsFormValues>>['setValue'];
-  saving: boolean;
-  ollamaTest: ReturnType<typeof useProviderTest<OllamaModelInfo>>;
-  geminiTest: ReturnType<typeof useProviderTest<GeminiModelInfo>>;
-  openaiTest: ReturnType<typeof useProviderTest<OpenAIModelInfo>>;
-  anthropicTest: ReturnType<typeof useProviderTest<AnthropicModelInfo>>;
-  onLoadOllama: (url: string) => void;
-  onTestGemini: (key?: string) => void;
-  onTestAnthropic: (key?: string) => void;
-  onTestOpenAI: (baseUrl: string, key?: string) => void;
-  onRequestClearKey: (field: ClearKeyTarget) => void;
-}
-
-function ActiveProviderPanel({
-  values, settings, register, setValue, saving, ollamaTest, geminiTest, openaiTest, anthropicTest,
-  onLoadOllama, onTestGemini, onTestAnthropic, onTestOpenAI, onRequestClearKey,
-}: ActiveProviderPanelProps) {
-  if (values.providerTab === 'gemini') {
-    return (
-      <CloudApiKeyProviderPanel
-        key="gemini"
-        spec={GEMINI_SPEC} values={values} register={register} setValue={setValue} saving={saving}
-        keySet={Boolean(settings?.gemini_api_key_set)} testing={geminiTest.testing} status={geminiTest.status}
-        options={geminiTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}` }))}
-        onTest={() => onTestGemini(values.geminiApiKeyInput)}
-        onClearKey={() => onRequestClearKey('gemini_api_key')}
-      />
-    );
-  }
-  if (values.providerTab === 'anthropic') {
-    return (
-      <CloudApiKeyProviderPanel
-        key="anthropic"
-        spec={ANTHROPIC_SPEC} values={values} register={register} setValue={setValue} saving={saving}
-        keySet={Boolean(settings?.anthropic_api_key_set)} testing={anthropicTest.testing} status={anthropicTest.status}
-        options={anthropicTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}` }))}
-        onTest={() => onTestAnthropic(values.anthropicApiKeyInput)}
-        onClearKey={() => onRequestClearKey('anthropic_api_key')}
-      />
-    );
-  }
-  if (values.providerTab === 'chatgpt') {
-    return (
-      <CloudApiKeyProviderPanel
-        key="chatgpt"
-        spec={CHATGPT_SPEC} values={values} register={register} setValue={setValue} saving={saving}
-        keySet={Boolean(settings?.openai_api_key_set) && toOrigin(settings?.openai_base_url) === toOrigin(OPENAI_OFFICIAL_BASE_URL)}
-        testing={openaiTest.testing} status={openaiTest.status}
-        options={openaiTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.owned_by ? ` (${m.owned_by})` : ''}` }))}
-        onTest={() => onTestOpenAI(OPENAI_OFFICIAL_BASE_URL, values.openaiApiKeyInput)}
-        onClearKey={() => onRequestClearKey('openai_api_key')}
-      />
-    );
-  }
-  if (values.providerTab === 'ollama') {
-    return (
-      <OllamaPanel
-        values={values} register={register} setValue={setValue} saving={saving}
-        testing={ollamaTest.testing} status={ollamaTest.status} items={ollamaTest.items}
-        onTest={() => onLoadOllama(values.baseUrl.trim())}
-      />
-    );
-  }
-  return (
-    <OpenAIPanel
-      values={values} register={register} setValue={setValue} saving={saving}
-      openaiApiKeySet={Boolean(settings?.openai_api_key_set)} savedOpenaiBaseUrl={settings?.openai_base_url}
-      testing={openaiTest.testing} status={openaiTest.status} items={openaiTest.items}
-      onResetTest={openaiTest.reset}
-      onTest={() => onTestOpenAI(values.openaiBaseUrl, values.openaiApiKeyInput)}
-      onClearKey={() => onRequestClearKey('openai_api_key')}
-    />
-  );
 }
 
 function SettingsFormCard({

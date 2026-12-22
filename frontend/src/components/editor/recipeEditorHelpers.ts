@@ -137,7 +137,7 @@ export function buildCleanedParts(
 
   const parsedPrep = parseOptionalMinutes(prepTime);
   const parsedCook = parseOptionalMinutes(cookTime);
-  const cleanTags = tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const cleanTags = Array.from(new Set(tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)));
   const metadataChanged = isMetadataChanged(initialData, { title, description, servings, parsedPrep, parsedCook, cleanTags });
 
   const data: RecipeData = {
@@ -155,6 +155,8 @@ export function buildCleanedParts(
     },
   };
 }
+
+export const EDITOR_FIELD_CLS = 'rounded-lg border border-border-warm focus:border-terracotta focus-ring';
 
 export function resolveAuthoritativeMode(
   cookbookChanged: boolean,

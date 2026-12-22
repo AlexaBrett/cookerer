@@ -69,7 +69,11 @@ export function useRecipeDetailActions({
   const activateVersionMutation = useMutation({
     mutationFn: ({ targetId, versionId }: { targetId: string; versionId: string }) => api.activateVersion(targetId, versionId),
     onSuccess: (_, { targetId, versionId }) => {
-      const switchingKey = mountedRef.current && rawViewedRef.current !== versionId;
+      if (!mountedRef.current) {
+        void invalidateRecipe(targetId, true, 'none');
+        return;
+      }
+      const switchingKey = rawViewedRef.current !== versionId;
       void invalidateRecipe(targetId, true, switchingKey ? 'none' : 'active');
       if (switchingKey) onResetScale();
       setViewedVersionId(versionId);
@@ -86,7 +90,11 @@ export function useRecipeDetailActions({
         queryKey: queryKeys.compareAll(targetId),
         predicate: (q) => q.queryKey[2] === ver.id || q.queryKey[3] === ver.id,
       });
-      const deletingViewed = mountedRef.current && activeVersionIdRef.current === ver.id;
+      if (!mountedRef.current) {
+        void invalidateRecipe(targetId, true, 'none');
+        return;
+      }
+      const deletingViewed = activeVersionIdRef.current === ver.id;
       const nextViewedId = rawViewedRef.current === undefined ? undefined : (res.current_version_id ?? undefined);
       const switchingKey = deletingViewed && nextViewedId !== rawViewedRef.current;
       setComparePair((prev) => (prev && (prev.fromId === ver.id || prev.toId === ver.id) ? null : prev));
@@ -261,8 +269,8 @@ export function useRecipeDetailActions({
     return completed;
   };
 
-  const handleClearChat = async () => {
-    if (id) await clearChatMutation.mutateAsync(id).catch(() => {});
+  const handleClearChat = () => {
+    if (id) clearChatMutation.mutate(id);
   };
 
   return {

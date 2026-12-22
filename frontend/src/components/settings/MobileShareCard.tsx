@@ -1,4 +1,4 @@
-import { Badge, Button, HoverCard, Paper, TextInput } from '@mantine/core';
+import { Badge, Button, Paper, Popover, TextInput } from '@mantine/core';
 import { useClipboard } from '@mantine/hooks';
 import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
 import type { SettingsOut } from '../../types/recipe';
@@ -37,19 +37,21 @@ export function MobileShareCard() {
 
 function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
   return (
-    <HoverCard width={320} position="top-end">
-      <HoverCard.Target>
+    <Popover width={320} position="top-end">
+      <Popover.Target>
         <Badge
+          component="button"
+          type="button"
           variant="light"
           color={present ? 'teal' : 'ink'}
           size="sm"
           rightSection={<Info className="h-3 w-3 opacity-75" aria-hidden="true" />}
-          className="cursor-help"
+          className="cursor-pointer focus-ring"
         >
           {present ? 'cookies.txt detected' : 'No cookies.txt'}
         </Badge>
-      </HoverCard.Target>
-      <HoverCard.Dropdown className="space-y-2 border-border-warm text-xs text-ink-muted">
+      </Popover.Target>
+      <Popover.Dropdown className="space-y-2 border-border-warm text-xs text-ink-muted">
         <p className="font-semibold text-ink">What is cookies.txt?</p>
         <p>
           An optional browser cookies file used by <code className="font-mono text-ink">yt-dlp</code> when Instagram,
@@ -63,8 +65,8 @@ function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; c
             <li>Cookerer detects it automatically — no restart required.</li>
           </ol>
         </div>
-      </HoverCard.Dropdown>
-    </HoverCard>
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
