@@ -67,13 +67,10 @@ def parse_kitchen_number(raw: str) -> float | None:
         return None
     if s in UNICODE_FRACS:
         return UNICODE_FRACS[s]
-    try:
-        val = _parse_fraction_token(s)
-        if val is None and re.fullmatch(r"-?\d+(?:\.\d+)?", s):
-            val = float(s)
-        return val if val is not None and math.isfinite(val) else None
-    except (ValueError, OverflowError):
-        return None
+    val = _parse_fraction_token(s)
+    if val is None and re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        val = float(s)
+    return val if val is not None and math.isfinite(val) else None
 
 
 def round_half_up(val: float, decimals: int = 0) -> Decimal:

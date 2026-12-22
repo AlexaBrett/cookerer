@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import tempfile
@@ -18,6 +19,7 @@ import app.db as db_module
 from app.config import settings
 from app.services import safe_http, scraper, social_extractor
 
+logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
 MAX_IMAGE_REDIRECTS = 5
 IMAGE_DOWNLOAD_WALL_TIMEOUT = 20.0
@@ -213,7 +215,8 @@ def maybe_prune_orphaned_images(
             return 0
         try:
             removed = prune_orphaned_images(referenced_loader())
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to prune orphaned images: %s", exc)
             return 0
         _LAST_PRUNE_MONOTONIC = time.monotonic()
         return removed
@@ -320,7 +323,7 @@ async def download_and_store_image(
     except ValueError as exc:
         _fail(exc)
         return None
-    except Exception as exc:
+    except (httpx.HTTPError, OSError) as exc:
         _fail(ValueError(f"Could not download recipe image ({type(exc).__name__})."))
         return None
 

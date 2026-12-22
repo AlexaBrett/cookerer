@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from app.schemas import RecipeData
-from app.services.prep_planner import get_bowl_letter_map, sanitize_step_bowl_refs
-
 # Shared culinary prompt building blocks used across ingest, version drafting,
 # Mise en Place generation, and dual-mode parity sync.
 
@@ -52,18 +49,3 @@ BOWL_STEP_REF_RULE = (
     "ingredient(s) — e.g. `(Bowl A)`, `(Bowl B)` — matching the sequential order of distinct bowls in `prep_tasks` "
     "(use separate brackets like `(Bowl D)` and `(Bowl E)` if two bowls are added in one step)."
 )
-
-
-def sanitize_recipe_step_bowls(data: RecipeData) -> RecipeData:
-    """Normalize valid (Bowl X) markers and strip stale/invalid bowl refs from Mise en Place steps."""
-    if not data.steps:
-        return data
-    valid_letters = set(get_bowl_letter_map(data.prep_tasks).values())
-    return data.model_copy(
-        update={
-            "steps": [
-                s.model_copy(update={"text": sanitize_step_bowl_refs(s.text, valid_letters) or s.text})
-                for s in data.steps
-            ]
-        }
-    )

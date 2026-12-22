@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.services.llm_http import (
     LLMError,
-    extract_api_error_message,
-    iter_sse_data,
+    check_connection_from_lister,
+    check_stream_completed,
+    parse_structured_json,
     request_json_object,
+    require_api_key_and_model,
+    stream_sse_json,
     validate_printable_api_key,
     validate_simple_model_id,
 )
-from app.services.safe_http import err_detail, extract_json_block, make_client_kwargs
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -27,28 +29,25 @@ class AnthropicError(LLMError):
     """Raised when the Anthropic API fails, rejects auth, or returns an invalid payload."""
 
 
-def normalize_model_id(raw_model: str) -> str:
-    return validate_simple_model_id(raw_model, "Anthropic", example="'claude-sonnet-4-5' or 'claude-haiku-4-5'")
-
-
-def validate_api_key_format(raw_key: str) -> str:
-    return validate_printable_api_key(raw_key, "Anthropic API key")
+normalize_model_id = partial(
+    validate_simple_model_id, label="Anthropic", example="'claude-sonnet-4-5' or 'claude-haiku-4-5'"
+)
+validate_api_key_format = partial(validate_printable_api_key, label="Anthropic API key")
 
 
 def _require_key_and_model(api_key: str, model: str | None = None) -> tuple[str, str]:
-    if not (cleaned := (api_key or "").strip()):
-        raise AnthropicError("Anthropic API key is not configured. Add it in Settings or ANTHROPIC_API_KEY.")
-    try:
-        return validate_api_key_format(cleaned), (normalize_model_id(model) if model is not None else "")
-    except ValueError as exc:
-        raise AnthropicError(str(exc)) from exc
+    return require_api_key_and_model(
+        api_key, model, label="Anthropic", env_var="ANTHROPIC_API_KEY", error_cls=AnthropicError,
+        validate_key=validate_api_key_format, validate_model=normalize_model_id,
+    )
 
 
 def _headers(api_key: str, *, json_body: bool = True) -> dict[str, str]:
-    hdrs = {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION}
-    if json_body:
-        hdrs["content-type"] = "application/json"
-    return hdrs
+    return {
+        "x-api-key": api_key,
+        "anthropic-version": ANTHROPIC_VERSION,
+        **({"content-type": "application/json"} if json_body else {}),
+    }
 
 
 def _to_anthropic_messages(messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
@@ -99,10 +98,7 @@ async def list_models(api_key: str, *, transport: httpx.AsyncBaseTransport | Non
 async def check_connection(
     api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[bool, list[str], str | None]:
-    try:
-        return True, [m["name"] for m in await list_models(api_key, transport=transport)], None
-    except AnthropicError as exc:
-        return False, [], str(exc)
+    return await check_connection_from_lister(lambda: list_models(api_key, transport=transport), AnthropicError)
 
 
 def _extract_structured_content(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -128,9 +124,7 @@ def _extract_structured_content(data: dict[str, Any]) -> tuple[dict[str, Any] | 
 def _structured_max_tokens(model_id: str) -> int:
     # Legacy Claude 3 (non-3.5/3.7) models cap max_tokens at 4096; Claude 3.5+ and 4.x support >= 8192
     lower = model_id.lower()
-    if lower.startswith("claude-3-") and not lower.startswith(("claude-3-5-", "claude-3-7-")):
-        return 4096
-    return 8192
+    return 4096 if lower.startswith("claude-3-") and not lower.startswith(("claude-3-5-", "claude-3-7-")) else 8192
 
 
 async def chat_structured(
@@ -171,16 +165,14 @@ async def chat_structured(
         transport=transport,
     )
     tool_input, raw_text = _extract_structured_content(data)
-    try:
-        if tool_input is not None:
+    if tool_input is not None:
+        try:
             return response_model.model_validate(tool_input)
-        if not raw_text:
-            raise AnthropicError("Anthropic returned an empty response.")
-        return response_model.model_validate(json.loads(extract_json_block(raw_text)))
-    except AnthropicError:
-        raise
-    except Exception as exc:
-        raise AnthropicError(f"Anthropic output did not match expected schema: {exc}") from exc
+        except ValidationError as exc:
+            raise AnthropicError(f"Anthropic output did not match expected schema: {exc}") from exc
+    if not raw_text:
+        raise AnthropicError("Anthropic returned an empty response.")
+    return parse_structured_json(raw_text, response_model, error_cls=AnthropicError, label="Anthropic")
 
 
 def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
@@ -221,30 +213,22 @@ async def chat_stream(
     if system_text:
         body["system"] = system_text
 
-    timeout = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)
     saw_stop = yielded_any = False
+    async for evt in stream_sse_json(
+        f"{ANTHROPIC_API_BASE}/messages",
+        headers=_headers(key),
+        body=body,
+        timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+        label="Anthropic API",
+        error_cls=AnthropicError,
+        transport=transport,
+    ):
+        assert evt is not None
+        tok, stopped = _parse_anthropic_sse_event(evt)
+        if tok:
+            yielded_any = True
+            yield tok
+        if stopped:
+            saw_stop = True
 
-    try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
-            async with client.stream("POST", f"{ANTHROPIC_API_BASE}/messages", headers=_headers(key), json=body) as resp:
-                if resp.status_code >= 300:
-                    raw_body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    raise AnthropicError(f"Anthropic API returned HTTP {resp.status_code}: {extract_api_error_message(raw_body)}")
-                async for data_str in iter_sse_data(resp):
-                    if data_str == "[DONE]" or not isinstance(evt := json.loads(data_str), dict):
-                        continue
-                    tok, stopped = _parse_anthropic_sse_event(evt)
-                    if tok:
-                        yielded_any = True
-                        yield tok
-                    if stopped:
-                        saw_stop = True
-    except AnthropicError:
-        raise
-    except Exception as exc:
-        raise AnthropicError(f"Streaming error from Anthropic API ({err_detail(exc)}).") from exc
-
-    if not saw_stop and not yielded_any:
-        raise AnthropicError("Anthropic stream terminated unexpectedly before producing a response.")
-    if not saw_stop:
-        raise AnthropicError("Anthropic stream terminated unexpectedly before completion.")
+    check_stream_completed(saw_stop, yielded_any, label="Anthropic stream", error_cls=AnthropicError)

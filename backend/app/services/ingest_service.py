@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 import app.db as db_module
 from app.config import (
@@ -182,6 +185,9 @@ async def _extract_url_source(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+logger = logging.getLogger(__name__)
+
+
 async def _fetch_thumbnail_best_effort(
     candidate_image_url: str | None, source_url: str | None, source_type: str
 ) -> str | None:
@@ -193,7 +199,8 @@ async def _fetch_thumbnail_best_effort(
             return await image_store.fetch_and_store_thumbnail_from_url(
                 source_url, cookies_path=settings.ytdlp_cookies_path
             )
-        except Exception:
+        except (ValueError, OSError, httpx.HTTPError) as exc:
+            logger.warning("Optional thumbnail fetch failed for %s: %s", source_url, exc)
             return None
     return None
 
@@ -203,16 +210,11 @@ async def _cleanup_thumbnail_task(thumb_task: asyncio.Task[str | None] | None, r
         return
     if not thumb_task.done():
         thumb_task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await thumb_task
-        except (asyncio.CancelledError, Exception):
-            pass
-    if not returned_image and thumb_task.done() and not thumb_task.cancelled():
-        try:
-            if orphan := thumb_task.result():
-                await asyncio.to_thread(image_store.delete_image_file, orphan)
-        except Exception:
-            pass
+    elif not returned_image and not thumb_task.cancelled() and not thumb_task.exception():
+        if orphan := thumb_task.result():
+            await asyncio.to_thread(image_store.delete_image_file, orphan)
 
 
 async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseResponse:
@@ -241,12 +243,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
 
     async def _build_response(method: str, data: RecipeData) -> IngestParseResponse:
         nonlocal returned_image
-        fname: str | None = None
-        if thumb_task is not None:
-            try:
-                fname = await thumb_task
-            except Exception:
-                fname = None
+        fname = await thumb_task if thumb_task is not None else None
         returned_image = True
         return IngestParseResponse(
             source_type="url" if source_type == "url" else "paste",
@@ -275,7 +272,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
         if jsonld_node is not None:
             try:
                 return await _build_response("jsonld_fallback", scraper.jsonld_to_recipe_data(jsonld_node))
-            except Exception as fb_exc:
+            except (ValidationError, ValueError, KeyError, TypeError) as fb_exc:
                 raise HTTPException(
                     status_code=422, detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}"
                 ) from fb_exc

@@ -119,7 +119,6 @@ def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut
     with db_module.db_session() as db:
         try:
             if not (recipe := db.get(Recipe, recipe_id)):
-                image_store.delete_image_file(new_filename)
                 raise HTTPException(status_code=404, detail="Recipe not found.")
             old_image = recipe.image_path
             recipe.image_path, recipe.updated_at = new_filename, utcnow()

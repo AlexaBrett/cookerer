@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -17,6 +18,7 @@ BROWSER_USER_AGENT = (
 )
 
 UrlResolver = Callable[[str], Awaitable[tuple[str, list[str], str, str]]]
+_BAD_ENDPOINT_URL_RE = re.compile(r"[?#;@\\\x00-\x1f\s]")
 
 
 def err_detail(exc: Exception) -> str:
@@ -36,6 +38,11 @@ def make_client_kwargs(
     return kwargs
 
 
+def _parse_ip(ip_str: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    ip = ipaddress.ip_address(ip_str.strip("[]"))
+    return ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
+
+
 def _is_ip_literal(host: str) -> bool:
     try:
         ipaddress.ip_address(host.strip("[]"))
@@ -46,51 +53,46 @@ def _is_ip_literal(host: str) -> bool:
 
 def is_blocked_local_ip(ip_str: str) -> bool:
     """Return True for link-local, metadata, multicast, or unspecified IP addresses."""
-    ip = ipaddress.ip_address(ip_str)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
+    ip = _parse_ip(ip_str)
     return ip.is_link_local or ip.is_multicast or ip.is_unspecified
 
 
-def _check_not_blocked_local_ip(host: str, label: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if is_blocked_local_ip(host):
-        raise ValueError(f"Link-local, multicast, and unspecified IPs are not allowed for {label}.")
-    return True
+def is_public_routable_ip(ip_str: str) -> bool:
+    ip = _parse_ip(ip_str)
+    return ip.is_global and not (
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+    )
+
+
+def _format_host_port(host: str, port_suffix: str) -> str:
+    return f"{f'[{host}]' if ':' in host else host}{port_suffix}"
 
 
 def _canonicalize_endpoint_host(hostname: str, label: str) -> str:
-    if _check_not_blocked_local_ip(hostname, label):
-        return f"[{hostname}]" if ":" in hostname else hostname
+    if _is_ip_literal(hostname):
+        if is_blocked_local_ip(hostname):
+            raise ValueError(f"Link-local, multicast, and unspecified IPs are not allowed for {label}.")
+        return _format_host_port(hostname, "")
     try:
         host_part = hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
         raise ValueError(f"Invalid {label} hostname '{hostname}'.") from exc
-    if _check_not_blocked_local_ip(host_part, label) and ":" in host_part:
-        return f"[{host_part}]"
+    if _is_ip_literal(host_part):
+        if is_blocked_local_ip(host_part):
+            raise ValueError(f"Link-local, multicast, and unspecified IPs are not allowed for {label}.")
+        return _format_host_port(host_part, "")
     return host_part
 
 
 def _clean_endpoint_path(raw_path: str, label: str, strip_suffixes: tuple[str, ...]) -> str:
     path = (raw_path or "").rstrip("/")
     for seg in path.split("/"):
-        if not seg:
-            continue
-        decoded = unquote(seg)
-        if decoded in (".", "..") or "/" in decoded or "\\" in decoded:
+        if seg and ((d := unquote(seg)) in (".", "..") or "/" in d or "\\" in d):
             raise ValueError(f"{label} path must not contain traversal or encoded slash segments.")
     for suffix in strip_suffixes:
         if path.lower().endswith(suffix):
             return path[: -len(suffix)].rstrip("/")
     return path
-
-
-def _check_endpoint_url_chars(cleaned: str, label: str) -> None:
-    if any(ch in cleaned for ch in ("?", "#", ";", "@", "\\")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError(f"{label} must not contain credentials, whitespace, backslashes, query strings, or fragments.")
 
 
 def validate_endpoint_base_url(
@@ -103,7 +105,8 @@ def validate_endpoint_base_url(
 ) -> str:
     """Validate and canonicalize a local/LAN/cloud HTTP(S) base URL."""
     cleaned = (raw_url or "").strip()
-    _check_endpoint_url_chars(cleaned, label)
+    if _BAD_ENDPOINT_URL_RE.search(cleaned):
+        raise ValueError(f"{label} must not contain credentials, whitespace, backslashes, query strings, or fragments.")
     parsed = urlparse(cleaned)
     example_hint = f" (e.g. {example})" if example else ""
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -121,18 +124,41 @@ def validate_endpoint_base_url(
     return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
 
-def _collect_allowed_ips(infos: list[Any], is_blocked_ip: Callable[[str], bool], service_label: str) -> list[str]:
+def _collect_ips(infos: list[Any], *, is_allowed: Callable[[str], bool], blocked_error: str) -> list[str]:
     ipv4s: list[str] = []
     ipv6s: list[str] = []
     seen: set[str] = set()
     for info in infos:
         ip_str = info[4][0]
-        if is_blocked_ip(ip_str):
-            raise ValueError(f"{service_label} host resolves to a blocked link-local, multicast, or unspecified address.")
+        if not is_allowed(ip_str):
+            raise ValueError(blocked_error)
         if ip_str not in seen:
             seen.add(ip_str)
             (ipv6s if ":" in ip_str else ipv4s).append(ip_str)
+    # Prefer IPv4 first for IPv4-only Docker/Unraid networks, falling back across all validated IPs
     return ipv4s + ipv6s
+
+
+async def _resolve_allowed_ips(
+    hostname: str,
+    port: int,
+    *,
+    is_allowed: Callable[[str], bool],
+    blocked_error: str,
+    invalid_host_error: str,
+    unresolved_error: str,
+) -> tuple[str, list[str]]:
+    try:
+        ascii_host = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(invalid_host_error) from exc
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(unresolved_error) from exc
+    if not infos:
+        raise ValueError(unresolved_error)
+    return ascii_host, _collect_ips(infos, is_allowed=is_allowed, blocked_error=blocked_error)
 
 
 async def resolve_pinned_endpoint(
@@ -149,27 +175,50 @@ async def resolve_pinned_endpoint(
     hostname = parsed.hostname or ""
     explicit_port = parsed.port
     default_port = 443 if parsed.scheme == "https" else 80
-    port = explicit_port if explicit_port is not None else default_port
-    try:
-        ascii_host = hostname.encode("idna").decode("ascii")
-        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_host, port, type=socket.SOCK_STREAM)
-    except UnicodeError as exc:
-        raise ValueError(f"Invalid {service_label} hostname '{hostname}'.") from exc
-    except socket.gaierror as exc:
-        raise ValueError(f"Could not resolve {service_label} hostname '{hostname}'.") from exc
-    if not infos:
-        raise ValueError(f"Could not resolve {service_label} hostname '{hostname}'.")
-
-    ips = _collect_allowed_ips(infos, is_blocked_ip, service_label)
+    ascii_host, ips = await _resolve_allowed_ips(
+        hostname,
+        explicit_port if explicit_port is not None else default_port,
+        is_allowed=lambda ip: not is_blocked_ip(ip),
+        blocked_error=f"{service_label} host resolves to a blocked link-local, multicast, or unspecified address.",
+        invalid_host_error=f"Invalid {service_label} hostname '{hostname}'.",
+        unresolved_error=f"Could not resolve {service_label} hostname '{hostname}'.",
+    )
     port_suffix = f":{explicit_port}" if explicit_port is not None else ""
     pinned_bases = [
-        urlunparse((parsed.scheme, f"{f'[{ip}]' if ':' in ip else ip}{port_suffix}", parsed.path, "", "", "")).rstrip("/")
+        urlunparse((parsed.scheme, _format_host_port(ip, port_suffix), parsed.path, "", "", "")).rstrip("/")
         for ip in ips
     ]
     host_port = f":{explicit_port}" if (explicit_port is not None and explicit_port != default_port) else ""
-    host_header = f"{f'[{ascii_host}]' if ':' in ascii_host else ascii_host}{host_port}"
     extensions = {} if _is_ip_literal(ascii_host) else {"sni_hostname": ascii_host}
-    return pinned_bases, {"Host": host_header}, extensions
+    return pinned_bases, {"Host": _format_host_port(ascii_host, host_port)}, extensions
+
+
+async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
+    """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Please enter a valid http:// or https:// URL.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URLs with embedded credentials are not allowed.")
+    explicit_port = parsed.port
+    if explicit_port is not None and not (1 <= explicit_port <= 65535):
+        raise ValueError("URL port must be between 1 and 65535.")
+    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
+    ascii_sni, ips = await _resolve_allowed_ips(
+        parsed.hostname,
+        port,
+        is_allowed=is_public_routable_ip,
+        blocked_error="URLs pointing to private, loopback, multicast, or internal network addresses are blocked.",
+        invalid_host_error=f"Invalid hostname '{parsed.hostname}'.",
+        unresolved_error=f"Could not resolve hostname '{parsed.hostname}'.",
+    )
+    port_suffix = f":{explicit_port}" if explicit_port is not None else ""
+    pinned_urls = [
+        urlunparse((parsed.scheme, _format_host_port(ip, port_suffix), parsed.path or "/", parsed.params, parsed.query, ""))
+        for ip in ips
+    ]
+    return cleaned, pinned_urls, _format_host_port(ascii_sni, port_suffix), ascii_sni
 
 
 async def request_pinned(
@@ -215,7 +264,10 @@ async def stream_pinned(
             continue
         try:
             yield resp
-        finally:
+        except BaseException:
+            if not await cm.__aexit__(*sys.exc_info()):
+                raise
+        else:
             await cm.__aexit__(None, None, None)
         return
     assert last_err is not None
@@ -228,86 +280,20 @@ def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
     return fence.group(1).strip() if fence else text
 
 
-def is_public_routable_ip(ip_str: str) -> bool:
-    ip = ipaddress.ip_address(ip_str)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return (
-        ip.is_global
-        and not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
-    )
-
-
-def _parse_public_url(url: str) -> tuple[str, Any, str, int | None, int]:
-    cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Please enter a valid http:// or https:// URL.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("URLs with embedded credentials are not allowed.")
-    try:
-        ascii_sni = parsed.hostname.encode("idna").decode("ascii")
-    except UnicodeError as exc:
-        raise ValueError(f"Invalid hostname '{parsed.hostname}'.") from exc
-    explicit_port = parsed.port
-    if explicit_port is not None and not (1 <= explicit_port <= 65535):
-        raise ValueError("URL port must be between 1 and 65535.")
-    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
-    return cleaned, parsed, ascii_sni, explicit_port, port
-
-
-def _collect_public_ips(infos: list[Any]) -> list[str]:
-    ipv4_list: list[str] = []
-    ipv6_list: list[str] = []
-    seen: set[str] = set()
-    for info in infos:
-        ip_str = info[4][0]
-        if not is_public_routable_ip(ip_str):
-            raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
-        if ip_str not in seen:
-            seen.add(ip_str)
-            (ipv6_list if ":" in ip_str else ipv4_list).append(ip_str)
-    # Prefer IPv4 first for IPv4-only Docker/Unraid networks, falling back across all validated IPs
-    return ipv4_list + ipv6_list
-
-
-async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
-    """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
-    cleaned, parsed, ascii_sni, explicit_port, port = _parse_public_url(url)
-    try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, ascii_sni, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise ValueError(f"Could not resolve hostname '{parsed.hostname}'.") from exc
-    if not infos:
-        raise ValueError(f"Could not resolve hostname '{parsed.hostname}'.")
-
-    port_suffix = f":{explicit_port}" if explicit_port is not None else ""
-    pinned_urls = [
-        urlunparse((parsed.scheme, f"{f'[{ip}]' if ':' in ip else ip}{port_suffix}", parsed.path or "/", parsed.params, parsed.query, ""))
-        for ip in _collect_public_ips(infos)
-    ]
-    host_header = f"{f'[{ascii_sni}]' if ':' in ascii_sni else ascii_sni}{port_suffix}"
-    return cleaned, pinned_urls, host_header, ascii_sni
-
-
-def _validate_hop_port(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
-    if allowed_ports is None:
-        return
-    try:
-        hop_port = urlparse(current_url).port
-    except ValueError as exc:
-        raise ValueError("Invalid port in URL.") from exc
-    if hop_port is not None and hop_port not in allowed_ports:
-        raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
-
-
 def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
     """Reject non-public IP literals and disallowed ports before issuing any DNS lookup."""
     parsed = urlparse(current_url)
     host = parsed.hostname or ""
-    if host and _is_ip_literal(host) and not is_public_routable_ip(host.strip("[]")):
+    if host and _is_ip_literal(host) and not is_public_routable_ip(host):
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
-    _validate_hop_port(current_url, allowed_ports)
+    if allowed_ports is None:
+        return
+    try:
+        hop_port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid port in URL.") from exc
+    if hop_port is not None and hop_port not in allowed_ports:
+        raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
 
 
 def _looks_like_image_magic(raw: bytes) -> bool:

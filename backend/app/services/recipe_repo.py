@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -28,10 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 def count_notes_by_version(notes: list[Note]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for n in notes:
-        counts[n.version_id] = counts.get(n.version_id, 0) + 1
-    return counts
+    return dict(Counter(n.version_id for n in notes))
 
 
 def load_recipe_and_version(

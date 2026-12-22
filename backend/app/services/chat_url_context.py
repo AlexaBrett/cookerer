@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import ParseResult, urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 
 from app.services import scraper, social_extractor
 from app.services.context_builder import strip_chat_action_tags
 
+logger = logging.getLogger(__name__)
 MAX_CHAT_URLS = 2
 MAX_URL_LENGTH = 2048
 MAX_PROMPT_URL_CHARS = 300
@@ -57,24 +59,17 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
-def _has_valid_port(parsed: ParseResult) -> bool:
-    try:
-        port = parsed.port
-    except ValueError:
-        return False
-    return port is None or (1 <= port <= 65535)
-
-
 def _normalize_url_candidate(raw: str) -> tuple[str, str] | None:
     cleaned = _strip_trailing_url_punct(raw.strip())
     if not cleaned or len(cleaned) > MAX_URL_LENGTH or _has_control_chars(cleaned):
         return None
     try:
         parsed = urlparse(cleaned)
+        port = parsed.port
     except ValueError:
         return None
     scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https") or not parsed.hostname or not _has_valid_port(parsed):
+    if scheme not in ("http", "https") or not parsed.hostname or (port is not None and not (1 <= port <= 65535)):
         return None
     if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return None
@@ -196,6 +191,7 @@ async def _fetch_single_url_reference(
         kind = "Structured Recipe JSON-LD" if jsonld_node is not None else "Web Page Text"
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
     except Exception as exc:
+        logger.warning("Chat URL context fetch failed for %s: %s", url, exc)
         return FetchedUrlReference(url=url, error=_safe_fetch_error_reason(exc, is_social=is_social))
 
 

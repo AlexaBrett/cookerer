@@ -55,6 +55,21 @@ def sanitize_step_bowl_refs(text: str, valid_letters: set[str]) -> str:
     return re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", cleaned)).strip()
 
 
+def sanitize_recipe_step_bowls(data: RecipeData) -> RecipeData:
+    """Normalize valid (Bowl X) markers and strip stale/invalid bowl refs from Mise en Place steps."""
+    if not data.steps:
+        return data
+    valid_letters = set(get_bowl_letter_map(data.prep_tasks).values())
+    return data.model_copy(
+        update={
+            "steps": [
+                s.model_copy(update={"text": sanitize_step_bowl_refs(s.text, valid_letters) or s.text})
+                for s in data.steps
+            ]
+        }
+    )
+
+
 def safe_during_step_budget_minutes(timer_minutes: int | None) -> int:
     """Max safe prep minutes inside a passive timed step (never <5 min, reserves >=2 min and >=25%)."""
     if timer_minutes is None or timer_minutes < 5:

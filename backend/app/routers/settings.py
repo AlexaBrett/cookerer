@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -269,18 +270,37 @@ async def list_ollama_models(base_url: str | None = None):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+async def _test_cloud_key_provider(
+    payload: ApiKeyTestRequest | None,
+    *,
+    label: str,
+    config_attr: str,
+    validator: Callable[[str], str],
+    lister: Callable[[str], Any],
+    error_cls: type[Exception],
+) -> CloudModelsTestOut:
+    provided = payload.api_key.strip() if payload and payload.api_key else ""
+    target_key = provided or getattr(await asyncio.to_thread(read_effective_llm_config), config_attr)
+    if not target_key:
+        raise HTTPException(status_code=422, detail=f"{label} API key is not configured.")
+    target_key = _validate_422(validator, target_key)
+    try:
+        return CloudModelsTestOut(models=await lister(target_key))
+    except error_cls as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/settings/gemini/test", response_model=CloudModelsTestOut)
 async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
-    provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).gemini_api_key
-    if not target_key:
-        raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
-    target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
-    try:
-        return CloudModelsTestOut(models=await gemini_client.list_models(target_key))
-    except gemini_client.GeminiError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return await _test_cloud_key_provider(
+        payload,
+        label="Gemini",
+        config_attr="gemini_api_key",
+        validator=gemini_client.validate_api_key_format,
+        lister=gemini_client.list_models,
+        error_cls=gemini_client.GeminiError,
+    )
 
 
 @router.post("/settings/openai/test", response_model=EndpointModelsTestOut)
@@ -305,15 +325,14 @@ async def test_openai_connection(payload: EndpointTestRequest | None = None):
 @router.post("/settings/anthropic/test", response_model=CloudModelsTestOut)
 async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
-    provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).anthropic_api_key
-    if not target_key:
-        raise HTTPException(status_code=422, detail="Anthropic API key is not configured.")
-    target_key = _validate_422(anthropic_client.validate_api_key_format, target_key)
-    try:
-        return CloudModelsTestOut(models=await anthropic_client.list_models(target_key))
-    except anthropic_client.AnthropicError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return await _test_cloud_key_provider(
+        payload,
+        label="Anthropic",
+        config_attr="anthropic_api_key",
+        validator=anthropic_client.validate_api_key_format,
+        lister=anthropic_client.list_models,
+        error_cls=anthropic_client.AnthropicError,
+    )
 
 
 @router.post("/settings/whisper/test", response_model=WhisperTestOut)
@@ -332,10 +351,11 @@ async def test_whisper_connection(payload: EndpointTestRequest | None = None):
         saved_url,
         whisper_client.validate_api_key_format,
     )
-    if target_key:
-        reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
-    else:
-        reachable, models, error = await whisper_client.check_connection(target_url)
+    reachable, models, error = (
+        await whisper_client.check_connection(target_url, api_key=target_key)
+        if target_key
+        else await whisper_client.check_connection(target_url)
+    )
     if not reachable:
         raise HTTPException(status_code=502, detail=error or "Could not reach transcription server.")
     return WhisperTestOut(base_url=target_url, models=models)

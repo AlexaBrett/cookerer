@@ -7,12 +7,15 @@ from typing import Any, TypeVar
 import httpx
 from pydantic import BaseModel
 
-from app.services.llm_http import LLMError
+from app.services.llm_http import (
+    LLMError,
+    check_connection_from_lister,
+    parse_structured_json,
+    request_json_object,
+)
 from app.services.safe_http import (
     err_detail,
-    extract_json_block,
     make_client_kwargs,
-    request_pinned,
     resolve_pinned_endpoint,
     stream_pinned,
     validate_endpoint_base_url,
@@ -35,7 +38,6 @@ def validate_ollama_base_url(raw_url: str) -> str:
 async def _ensure_ollama_host_safe(
     safe_url: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
-    """Resolve and pin hostname/alternate IP forms to block link-local/metadata/multicast targets."""
     try:
         return await resolve_pinned_endpoint(safe_url, service_label="Ollama", transport=transport)
     except ValueError as exc:
@@ -54,26 +56,16 @@ async def _prepare_request(
 
 
 async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
-    safe_url, pinned_bases, host_headers, extensions, client_kwargs = await _prepare_request(
+    safe_url, pinned_bases, host_headers, extensions, _ = await _prepare_request(
         base_url, httpx.Timeout(10.0), transport
     )
-    try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await request_pinned(client, "GET", pinned_bases, "/api/tags", headers=host_headers, extensions=extensions)
-            resp.raise_for_status()
-            payload = resp.json()
-        if not isinstance(payload, dict):
-            raise OllamaError("Unexpected response format from Ollama /api/tags.")
-        raw_models = payload.get("models")
-        raw_models = [] if raw_models is None else raw_models
-        if not isinstance(raw_models, list):
-            raise OllamaError("Unexpected 'models' payload from Ollama /api/tags.")
-    except OllamaError:
-        raise
-    except httpx.HTTPStatusError as exc:
-        raise OllamaError(f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:200]}") from exc
-    except Exception as exc:
-        raise OllamaError(f"Could not reach Ollama at {safe_url}: {type(exc).__name__}") from exc
+    payload = await request_json_object(
+        "GET", pinned_bases, path="/api/tags", headers=host_headers, extensions=extensions,
+        timeout=httpx.Timeout(10.0), label=f"Ollama at {safe_url}", error_cls=OllamaError, transport=transport,
+    )
+    raw_models = [] if (m := payload.get("models")) is None else m
+    if not isinstance(raw_models, list):
+        raise OllamaError("Unexpected 'models' payload from Ollama /api/tags.")
 
     out: list[dict] = []
     for m in raw_models:
@@ -91,10 +83,7 @@ async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | No
 
 
 async def check_connection(base_url: str) -> tuple[bool, list[str], str | None]:
-    try:
-        return True, [m["name"] for m in await list_models(base_url)], None
-    except OllamaError as exc:
-        return False, [], str(exc)
+    return await check_connection_from_lister(lambda: list_models(base_url), OllamaError)
 
 
 async def chat_structured(
@@ -107,36 +96,24 @@ async def chat_structured(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
     """Call Ollama /api/chat with JSON-schema constrained structured output."""
-    safe_url, pinned_bases, host_headers, extensions, client_kwargs = await _prepare_request(
+    safe_url, pinned_bases, host_headers, extensions, _ = await _prepare_request(
         base_url, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
     )
     payload = {
         "model": model, "messages": messages, "stream": False,
         "format": response_model.model_json_schema(), "options": {"temperature": temperature},
     }
-    try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await request_pinned(
-                client, "POST", pinned_bases, "/api/chat", headers=host_headers, extensions=extensions, json=payload
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPStatusError as exc:
-        raise OllamaError(f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:300]}") from exc
-    except Exception as exc:
-        raise OllamaError(f"Failed calling Ollama at {safe_url}: {err_detail(exc)}") from exc
-
-    if not isinstance(data, dict):
-        raise OllamaError("Ollama returned a non-object JSON payload.")
+    data = await request_json_object(
+        "POST", pinned_bases, path="/api/chat", headers=host_headers, extensions=extensions, body=payload,
+        timeout=httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0),
+        label=f"Ollama at {safe_url}", error_cls=OllamaError, transport=transport,
+    )
     if data.get("error"):
         raise OllamaError(f"Ollama error: {data['error']}")
     content = data["message"].get("content", "") if isinstance(data.get("message"), dict) else ""
     if not content:
         raise OllamaError("Ollama returned an empty response.")
-    try:
-        return response_model.model_validate(json.loads(extract_json_block(content, strip_think=True)))
-    except Exception as exc:
-        raise OllamaError(f"Ollama output did not match expected schema: {exc}") from exc
+    return parse_structured_json(content, response_model, error_cls=OllamaError, label="Ollama", strip_think=True)
 
 
 async def chat_stream(
@@ -172,9 +149,7 @@ async def chat_stream(
                     if chunk.get("done"):
                         saw_done = True
                         break
-    except OllamaError:
-        raise
-    except Exception as exc:
+    except (httpx.HTTPError, OSError, json.JSONDecodeError) as exc:
         raise OllamaError(f"Streaming error from Ollama at {safe_url}: {err_detail(exc)}") from exc
 
     if not saw_done:

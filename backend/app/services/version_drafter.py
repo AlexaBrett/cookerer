@@ -17,6 +17,7 @@ from app.schemas import (
     RecipeDiff,
     StrippedText,
 )
+from app.schemas.common import scalar_str
 from app.services import llm_client, mode_parity
 from app.services.context_builder import build_recipe_system_prompt, format_recipe_markdown, strip_chat_action_tags
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
@@ -125,7 +126,7 @@ class _DraftVersionEnvelope(BaseModel):
     @field_validator("version_label", mode="before")
     @classmethod
     def _coerce_label(cls, v):
-        return "" if v is None or isinstance(v, (bool, list, dict)) else str(v).strip()
+        return scalar_str(v)
 
 
 def _load_draft_context(recipe_id: str, payload: DraftVersionRequest):

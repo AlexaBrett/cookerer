@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +25,7 @@ class WhisperError(Exception):
     """Raised when the external Whisper transcription server fails or is unreachable."""
 
 
-def validate_api_key_format(raw_key: str) -> str:
-    return validate_printable_api_key(raw_key, "API key", allow_empty=True)
+validate_api_key_format = partial(validate_printable_api_key, label="API key", allow_empty=True)
 
 
 def validate_whisper_base_url(raw_url: str) -> str:
@@ -36,15 +37,6 @@ def validate_whisper_base_url(raw_url: str) -> str:
         strip_suffixes=("/audio/transcriptions", "/chat/completions", "/models"),
         example="https://api.openai.com/v1",
     )
-
-
-async def _ensure_whisper_host_safe(
-    safe_url: str, transport: httpx.AsyncBaseTransport | None = None
-) -> tuple[list[str], dict[str, str], dict[str, Any]]:
-    try:
-        return await resolve_pinned_endpoint(safe_url, service_label="Whisper", transport=transport)
-    except ValueError as exc:
-        raise WhisperError(str(exc)) from exc
 
 
 def _endpoint_path(safe_url: str, suffix: str) -> str:
@@ -59,7 +51,7 @@ def _auth_headers(api_key: str) -> dict[str, str]:
 def _extract_models(resp: httpx.Response) -> list[str]:
     try:
         data = resp.json()
-    except Exception:
+    except (json.JSONDecodeError, ValueError):
         return []
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         return []
@@ -85,8 +77,10 @@ async def check_connection(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
-        pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
-    except (ValueError, WhisperError) as exc:
+        pinned_bases, host_headers, extensions = await resolve_pinned_endpoint(
+            safe_url, service_label="Whisper", transport=transport
+        )
+    except ValueError as exc:
         return False, [], str(exc)
 
     req_headers = {**host_headers, **headers}
@@ -105,7 +99,7 @@ async def check_connection(
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
             return False, [], f"Transcription server returned HTTP {resp.status_code}."
-    except Exception as exc:
+    except (httpx.HTTPError, OSError) as exc:
         return False, [], f"Could not reach transcription server at {safe_url} ({err_detail(exc)})."
 
 
@@ -115,7 +109,7 @@ def _parse_whisper_response(resp: httpx.Response) -> str:
     else:
         try:
             payload = resp.json()
-        except Exception as exc:
+        except (json.JSONDecodeError, ValueError) as exc:
             raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
         if not isinstance(payload, dict):
             raise WhisperError("Whisper returned a non-object JSON payload.")
@@ -137,9 +131,11 @@ async def transcribe_audio(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
+        pinned_bases, host_headers, extensions = await resolve_pinned_endpoint(
+            safe_url, service_label="Whisper", transport=transport
+        )
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
-    pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
     if not audio_path.is_file():
         raise WhisperError("Audio file for transcription was not found.")
     if not (audio_bytes := await asyncio.to_thread(audio_path.read_bytes)):
@@ -161,9 +157,7 @@ async def transcribe_audio(
             )
             if resp.status_code >= 300:
                 raise WhisperError(f"Whisper returned HTTP {resp.status_code}: {resp.text[:300]}")
-    except WhisperError:
-        raise
-    except Exception as exc:
+    except (httpx.HTTPError, OSError) as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
     return _parse_whisper_response(resp)

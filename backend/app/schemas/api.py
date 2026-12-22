@@ -395,13 +395,6 @@ class SettingsUpdate(BaseModel):
     whisper_api_key: str | None = None
     whisper_model: str | None = None
 
-    @field_validator("whisper_base_url", mode="before")
-    @classmethod
-    def _check_whisper_url(cls, v: Any) -> str | None:
-        if v is None:
-            return None
-        return validate_http_url(cleaned) if (cleaned := str(v).strip()) else ""
-
 
 class ApiKeyTestRequest(BaseModel):
     api_key: str | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from app.schemas import RecipeData
 
@@ -234,14 +235,26 @@ def _is_inside_parens(text: str, index: int) -> bool:
     return depth > 0
 
 
-def _fallback_single_servings(clean: str, start: int, raw_a: str, num_a: float):
+@dataclass(frozen=True)
+class _ServingsMatch:
+    in_parens: bool
+    start: int
+    end: int
+    num_a: float
+    num_b: float | None = None
+    sep: str = ""
+    word_sp: str = ""
+    word: str = ""
+
+
+def _fallback_single_servings(clean: str, start: int, raw_a: str, num_a: float) -> _ServingsMatch | None:
     a_end = start + len(raw_a)
     if _SERVINGS_NON_YIELD_RE.search(clean[a_end : a_end + 24]):
         return None
-    return (_is_inside_parens(clean, start), start, a_end, num_a, None, "", "", "")
+    return _ServingsMatch(_is_inside_parens(clean, start), start, a_end, num_a)
 
 
-def _build_servings_candidate(m: re.Match[str], clean: str):
+def _build_servings_candidate(m: re.Match[str], clean: str) -> _ServingsMatch | None:
     start, end = m.span()
     if _SERVINGS_DIM_PREFIX_RE.search(clean[max(0, start - 16) : start]):
         return None
@@ -253,43 +266,42 @@ def _build_servings_candidate(m: re.Match[str], clean: str):
     if raw_b:
         num_b = _parse_num_clean(raw_b)
         if not end_skip and num_b is not None and num_b >= num_a:
-            return (_is_inside_parens(clean, start), start, end, num_a, num_b, sep or "", word_sp or "", word or "")
+            return _ServingsMatch(_is_inside_parens(clean, start), start, end, num_a, num_b, sep or "", word_sp or "", word or "")
         return _fallback_single_servings(clean, start, raw_a, num_a)
     if end_skip:
         return None
-    return (_is_inside_parens(clean, start), start, end, num_a, None, "", word_sp or "", word or "")
+    return _ServingsMatch(_is_inside_parens(clean, start), start, end, num_a, None, "", word_sp or "", word or "")
 
 
-def _find_primary_servings_candidate(servings: str):
+def _find_primary_servings_candidate(servings: str) -> tuple[str, _ServingsMatch | None]:
     clean = clean_inline(servings)
     if not clean or len(clean) > 500:
         return clean, None
     candidates = [c for m in _SERVINGS_YIELD_RE.finditer(clean) if (c := _build_servings_candidate(m, clean))]
     if not candidates:
         return clean, None
-    return clean, next((c for c in candidates if not c[0]), candidates[0])
+    return clean, next((c for c in candidates if not c.in_parens), candidates[0])
 
 
 def extract_primary_servings(servings: str | None) -> float | None:
     if not servings:
         return None
     _, chosen = _find_primary_servings_candidate(servings)
-    return chosen[3] if chosen else None
+    return chosen.num_a if chosen else None
 
 
 def scale_servings_label(servings: str, factor: float) -> str:
     clean, chosen = _find_primary_servings_candidate(servings)
     if not chosen or abs(factor - 1.0) < _LIVE_SCALE_EPS:
         return clean
-    _, start, end, num_a, num_b, sep, word_sp, word = chosen
-    if num_b is not None:
-        hi_str = format_kitchen_number(num_b * factor, allow_fractions=False)
-        scaled_amt = f"{format_kitchen_number(num_a * factor, allow_fractions=False)}{' to ' if 'to' in sep.lower() else '–'}{hi_str}"
+    if chosen.num_b is not None:
+        hi_str = format_kitchen_number(chosen.num_b * factor, allow_fractions=False)
+        scaled_amt = f"{format_kitchen_number(chosen.num_a * factor, allow_fractions=False)}{' to ' if 'to' in chosen.sep.lower() else '–'}{hi_str}"
     else:
-        hi_str = format_kitchen_number(num_a * factor, allow_fractions=False)
+        hi_str = format_kitchen_number(chosen.num_a * factor, allow_fractions=False)
         scaled_amt = hi_str
-    rep = f"{scaled_amt}{word_sp or ' '}{_inflect_yield_word(word, hi_str)}" if word else scaled_amt
-    return clean[:start] + rep + clean[end:]
+    rep = f"{scaled_amt}{chosen.word_sp or ' '}{_inflect_yield_word(chosen.word, hi_str)}" if chosen.word else scaled_amt
+    return clean[: chosen.start] + rep + clean[chosen.end :]
 
 
 def format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_notes: bool = False) -> list[str]:

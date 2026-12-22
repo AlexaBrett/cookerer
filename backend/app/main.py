@@ -14,14 +14,10 @@ from app.routers import chat, images, ingest, notes, recipes, settings as settin
 from app.services import image_store
 
 
-def _prune_stale_images(*, force: bool = True) -> None:
-    image_store.prune_orphaned_images_from_db(force=force)
-
-
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    _prune_stale_images()
+    image_store.prune_orphaned_images_from_db(force=True)
     yield
 
 

@@ -258,34 +258,38 @@ def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | Non
     return f"Could not extract social video ({snippet[:200]}). Paste the caption into the Paste Text tab instead."
 
 
-def _pick_downloaded_audio(tmpdir: Path) -> Path | None:
+@dataclass(frozen=True)
+class _TranscriptionConfig:
+    backend: str
+    cookies_path: str | None = None
+    whisper_base_url: str = ""
+    whisper_model: str = "Systran/faster-whisper-small"
+    whisper_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    whisper_transport: httpx.AsyncBaseTransport | None = None
+    gemini_transport: httpx.AsyncBaseTransport | None = None
+
+
+def _pick_downloaded_audio_with_size(tmpdir: Path) -> tuple[Path, int] | None:
     files = sorted(
         (
-            p for p in tmpdir.iterdir()
+            (p, p.stat().st_size) for p in tmpdir.iterdir()
             if p.is_file() and p.name.startswith("audio.") and not p.name.endswith((".part", ".ytdl", ".temp"))
         ),
-        key=lambda p: p.stat().st_size,
+        key=lambda item: item[1],
         reverse=True,
     )
     return files[0] if files else None
 
 
 async def _download_and_transcribe(
-    *,
     cleaned_url: str,
     tmpdir: Path,
     common_args: list[str],
     runner: CommandRunner,
-    audio_backend: str,
-    cookies_path: str | None,
     duration: float | None,
-    whisper_base_url: str,
-    whisper_model: str,
-    whisper_api_key: str,
-    gemini_api_key: str,
-    gemini_model: str,
-    whisper_transport: httpx.AsyncBaseTransport | None,
-    gemini_transport: httpx.AsyncBaseTransport | None,
+    cfg: _TranscriptionConfig,
 ) -> str:
     if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
         raise ValueError(
@@ -298,28 +302,28 @@ async def _download_and_transcribe(
     )
     dl_args = [*common_args, *format_args, "--max-filesize", str(MAX_AUDIO_BYTES), "-o", str(tmpdir / "audio.%(ext)s"), "--", cleaned_url]
     dl_rc, dl_stdout, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
-    audio_file = _pick_downloaded_audio(tmpdir) if dl_rc == 0 else None
-    if audio_file is None:
-        raise ValueError(_friendly_ytdlp_error(dl_stderr, dl_stdout, cookies_path=cookies_path))
+    picked = await asyncio.to_thread(_pick_downloaded_audio_with_size, tmpdir) if dl_rc == 0 else None
+    if picked is None:
+        raise ValueError(_friendly_ytdlp_error(dl_stderr, dl_stdout, cookies_path=cfg.cookies_path))
 
-    size = audio_file.stat().st_size
+    audio_file, size = picked
     if size > MAX_AUDIO_BYTES:
         raise ValueError("Downloaded audio exceeds the 25 MB limit.")
-    if audio_backend == "gemini" and size > gemini_client.MAX_INLINE_AUDIO_BYTES:
+    if cfg.backend == "gemini" and size > gemini_client.MAX_INLINE_AUDIO_BYTES:
         raise ValueError(
             "Downloaded audio exceeds Gemini's 14 MB inline transcription limit. "
             "Paste the recipe text instead or configure Whisper."
         )
-    if audio_backend == "whisper":
+    if cfg.backend == "whisper":
         return await whisper_client.transcribe_audio(
-            base_url=whisper_base_url,
-            model=whisper_model,
+            base_url=cfg.whisper_base_url,
+            model=cfg.whisper_model,
             audio_path=audio_file,
-            api_key=whisper_api_key,
-            transport=whisper_transport,
+            api_key=cfg.whisper_api_key,
+            transport=cfg.whisper_transport,
         )
     return await gemini_client.transcribe_audio(
-        api_key=gemini_api_key, model=gemini_model, audio_path=audio_file, transport=gemini_transport
+        api_key=cfg.gemini_api_key, model=cfg.gemini_model, audio_path=audio_file, transport=cfg.gemini_transport
     )
 
 
@@ -419,20 +423,22 @@ async def extract_social_recipe_text(
         transcript = ""
         if _should_transcribe_social(transcribe_mode, audio_backend, caption):
             transcript = await _download_and_transcribe(
-                cleaned_url=cleaned_url,
-                tmpdir=tmpdir,
-                common_args=common_args,
-                runner=runner,
-                audio_backend=audio_backend,
-                cookies_path=cleaned_cookies,
-                duration=_finite_float(info.get("duration")),
-                whisper_base_url=whisper_base_url,
-                whisper_model=whisper_model,
-                whisper_api_key=whisper_api_key,
-                gemini_api_key=gemini_api_key,
-                gemini_model=gemini_model,
-                whisper_transport=whisper_transport,
-                gemini_transport=gemini_transport,
+                cleaned_url,
+                tmpdir,
+                common_args,
+                runner,
+                _finite_float(info.get("duration")),
+                _TranscriptionConfig(
+                    backend=audio_backend,
+                    cookies_path=cleaned_cookies,
+                    whisper_base_url=whisper_base_url,
+                    whisper_model=whisper_model,
+                    whisper_api_key=whisper_api_key,
+                    gemini_api_key=gemini_api_key,
+                    gemini_model=gemini_model,
+                    whisper_transport=whisper_transport,
+                    gemini_transport=gemini_transport,
+                ),
             )
 
     return _build_social_extraction_result(
