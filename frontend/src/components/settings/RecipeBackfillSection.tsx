@@ -170,7 +170,7 @@ export function RecipeBackfillSection() {
   };
 
   return (
-    <Paper withBorder p="lg" className="space-y-3 border-border-warm">
+    <Paper withBorder p="lg" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <ChefHat className="h-5 w-5 text-sage" />

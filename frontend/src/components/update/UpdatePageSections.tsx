@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Paper, SegmentedControl } from '@mantine/core';
+import { ActionIcon, Badge, Button, Paper, SegmentedControl, Skeleton } from '@mantine/core';
 import { ArrowLeft, Bot, GitBranch, Loader2, MessageSquareText, RefreshCw, RotateCcw, X } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut, NoteOut, RecipeDiff } from '../../types/recipe';
 import { ChatPanel } from '../ChatPanel';
@@ -69,7 +69,7 @@ export function UpdateDiffPreviewCard({
         </div>
       </div>
       {diffLoading && !previewDiff ? (
-        <div className="h-20 animate-pulse rounded-xl bg-cream" />
+        <Skeleton height={80} radius="md" />
       ) : previewDiff ? (
         <DiffViewer diff={previewDiff} fromLabel={`v${baseVersionNumber}`} toLabel={`Draft v${nextVersionNumber}`} changeSummary={previewSummary} compact />
       ) : null}
@@ -93,7 +93,7 @@ export function UpdateSidebar({
 }) {
   return (
     <aside className="min-w-0 lg:col-span-5">
-      <Paper withBorder p="md" className="sticky top-20 flex flex-col border-border-warm lg:h-[calc(100vh-6rem)]">
+      <Paper withBorder p="md" className="sticky top-20 flex flex-col lg:h-[calc(100vh-6rem)]">
         <SegmentedControl
           fullWidth
           size="xs"

@@ -31,7 +31,7 @@ export function RecipeSidebar({
 }: RecipeSidebarProps) {
   return (
     <aside className="lg:col-span-5">
-      <Paper withBorder p="md" className="sticky top-20 flex flex-col border-border-warm lg:max-h-[calc(100vh-6rem)]">
+      <Paper withBorder p="md" className="sticky top-20 flex flex-col lg:max-h-[calc(100vh-6rem)]">
         <SegmentedControl
           fullWidth
           size="xs"

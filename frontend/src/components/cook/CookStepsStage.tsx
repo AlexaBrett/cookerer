@@ -119,7 +119,7 @@ export function CookStepsStage({
       </div>
 
       {showIngredientsDrawer && (
-        <Paper withBorder p="md" shadow="sm" className="border-border-warm">
+        <Paper withBorder p="md" shadow="sm">
           <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
             {ingredients.map((ing) => {
               const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');

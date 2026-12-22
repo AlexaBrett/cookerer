@@ -2,10 +2,12 @@ import {
   Alert,
   Badge,
   Button,
+  Drawer,
   HoverCard,
   Modal,
   NativeSelect,
   Paper,
+  PasswordInput,
   SegmentedControl,
   Textarea,
   TextInput,
@@ -48,11 +50,12 @@ export const theme = createTheme({
   defaultRadius: 'md',
   colors: { terracotta, sage, ink },
   components: {
-    Paper: Paper.extend({ defaultProps: { radius: 'lg' } }),
+    Paper: Paper.extend({ defaultProps: { radius: 'lg' }, classNames: { root: 'border-border-warm' } }),
     Button: Button.extend({ defaultProps: { radius: 'md', fw: 600 } }),
     Badge: Badge.extend({ defaultProps: { radius: 'xl', tt: 'none', fw: 600 } }),
     Alert: Alert.extend({ defaultProps: { radius: 'md', variant: 'light' } }),
     TextInput: TextInput.extend({ defaultProps: inputDefaults }),
+    PasswordInput: PasswordInput.extend({ defaultProps: inputDefaults }),
     Textarea: Textarea.extend({ defaultProps: inputDefaults }),
     NativeSelect: NativeSelect.extend({ defaultProps: inputDefaults }),
     SegmentedControl: SegmentedControl.extend({
@@ -61,5 +64,6 @@ export const theme = createTheme({
     }),
     HoverCard: HoverCard.extend({ defaultProps: { shadow: 'md', radius: 'md', withArrow: true } }),
     Modal: Modal.extend({ defaultProps: { radius: 'lg', centered: true } }),
+    Drawer: Drawer.extend({ defaultProps: { position: 'right' } }),
   },
 });

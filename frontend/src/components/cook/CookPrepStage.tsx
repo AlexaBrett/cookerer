@@ -51,7 +51,7 @@ export function CookPrepStage({
       {prepError && <Alert color="red" role="alert">{prepError}</Alert>}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Paper component="section" withBorder p="md" className="space-y-3 border-border-warm">
+        <Paper component="section" withBorder p="md" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-display text-lg font-semibold text-ink">Prep Tasks</h4>
             <div className="flex items-center gap-1.5">
@@ -72,7 +72,7 @@ export function CookPrepStage({
           )}
         </Paper>
 
-        <Paper component="section" withBorder p="md" className="space-y-4 border-border-warm">
+        <Paper component="section" withBorder p="md" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-display text-lg font-semibold text-ink">Gather &amp; Measure Ingredients</h4>
             {scaled && <Badge variant="light" color="terracotta" size="sm" className="font-mono">{formatScaleFactor(scaleFactor)}</Badge>}

@@ -1,39 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, HoverCard, Paper, TextInput } from '@mantine/core';
+import { useClipboard } from '@mantine/hooks';
 import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
 import type { SettingsOut } from '../../types/recipe';
 
 export function MobileShareCard() {
-  const [copiedShortcut, setCopiedShortcut] = useState(false);
-  const mountedRef = useRef(true);
-  const copyTimerRef = useRef<number | null>(null);
-  const shortcutInputRef = useRef<HTMLInputElement | null>(null);
+  const clipboard = useClipboard({ timeout: 2500 });
   const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  const handleCopyShortcutUrl = async () => {
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(shortcutUrlTemplate); copied = true; }
-    } catch { copied = false; }
-    if (!copied && shortcutInputRef.current) {
-      try { shortcutInputRef.current.focus(); shortcutInputRef.current.select(); copied = document.execCommand('copy'); } catch { copied = false; }
-    }
-    if (!mountedRef.current || !copied) return;
-    setCopiedShortcut(true);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => mountedRef.current && setCopiedShortcut(false), 2500);
-  };
-
   return (
-    <Paper withBorder p="lg" className="space-y-4 border-border-warm">
+    <Paper withBorder p="lg" className="space-y-4">
       <div className="flex items-center gap-2 border-b border-border-warm pb-3">
         <Smartphone className="h-5 w-5 text-terracotta" />
         <h2 className="font-display text-lg font-semibold text-ink">Share Reels from Your Phone</h2>
@@ -45,11 +20,11 @@ export function MobileShareCard() {
           <li>Add <strong>URL Encode</strong> on <em>Shortcut Input</em>, then add <strong>Open URLs</strong> with the template below + the encoded input:</li>
         </ol>
         <div className="flex items-center gap-2 pt-1">
-          <TextInput ref={shortcutInputRef} readOnly aria-label="Cookerer iOS Shortcut URL template" value={shortcutUrlTemplate} onFocus={(e) => e.target.select()} size="xs" className="min-w-0 flex-1" classNames={{ input: 'font-mono text-xs' }} />
-          <Button variant="default" size="xs" onClick={() => void handleCopyShortcutUrl()} leftSection={copiedShortcut ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}>
-            {copiedShortcut ? 'Copied' : 'Copy'}
+          <TextInput readOnly aria-label="Cookerer iOS Shortcut URL template" value={shortcutUrlTemplate} onFocus={(e) => e.target.select()} size="xs" className="min-w-0 flex-1" classNames={{ input: 'font-mono text-xs' }} />
+          <Button variant="default" size="xs" onClick={() => clipboard.copy(shortcutUrlTemplate)} leftSection={clipboard.copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}>
+            {clipboard.copied ? 'Copied' : 'Copy'}
           </Button>
-          <span className="sr-only" role="status" aria-live="polite">{copiedShortcut ? 'Shortcut URL template copied to clipboard.' : ''}</span>
+          <span className="sr-only" role="status" aria-live="polite">{clipboard.copied ? 'Shortcut URL template copied to clipboard.' : ''}</span>
         </div>
       </div>
       <div className="space-y-1 border-t border-sand pt-3 text-xs text-ink-muted">
@@ -95,7 +70,7 @@ function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; c
 
 export function ContainerEnvironmentCard({ settings }: { settings: SettingsOut }) {
   return (
-    <Paper withBorder p="md" className="space-y-2 border-border-warm bg-white/75 text-xs text-ink-muted">
+    <Paper withBorder p="md" className="space-y-2 bg-white/75 text-xs text-ink-muted">
       <div className="flex items-center gap-2 font-semibold text-ink">
         <Database className="h-4 w-4 text-sage" aria-hidden="true" /> Storage &amp; Container Environment
       </div>

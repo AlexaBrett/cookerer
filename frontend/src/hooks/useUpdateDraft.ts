@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { ChatMessageOut, ChatTurn, RecipeData, RecipeDiff, VersionDetailOut } from '../types/recipe';
+import { parseChatMessage } from '../utils/chatActions';
 import { formatDraftUpdateMessage } from '../utils/formatDraftSummary';
 import { errMsg, isAbortError, toChatTurns } from '../utils/recipeHelpers';
 import { useLatestRef } from './useLatestRef';
@@ -40,15 +41,13 @@ function resolveNextDraftLabel(currentLabel: string, lastAutoLabel: string, sugg
 
 function buildUpdateChatHistory(opts: DraftApplyOpts, messages: ChatMessageOut[]): ChatTurn[] | null {
   if (opts.source !== 'update_chat' && opts.source !== 'suggestion') return null;
-  const turns = opts.historyOverride ?? toChatTurns(messages.filter((m) => m.id !== opts.replaceMessageId));
-  return turns.slice(-20);
+  return (opts.historyOverride ?? toChatTurns(messages.filter((m) => m.id !== opts.replaceMessageId))).slice(-20);
 }
 
 function upsertExplanationMessage(prev: ChatMessageOut[], explanationMsg: ChatMessageOut, replaceId?: string): ChatMessageOut[] {
-  if (replaceId && prev.some((m) => m.id === replaceId)) {
-    return prev.map((m) => (m.id === replaceId ? explanationMsg : m));
-  }
-  return [...prev, explanationMsg];
+  return replaceId && prev.some((m) => m.id === replaceId)
+    ? prev.map((m) => (m.id === replaceId ? explanationMsg : m))
+    : [...prev, explanationMsg];
 }
 
 function buildUpdateExplanationMessage(opts: {
@@ -65,13 +64,7 @@ function buildUpdateExplanationMessage(opts: {
     recipe_id: opts.recipeId,
     version_id: opts.versionId,
     role: 'assistant',
-    content: formatDraftUpdateMessage({
-      changeSummary: opts.changeSummary,
-      diff: opts.diff,
-      baseVersionNumber: opts.baseVersionNumber,
-      nextVersionNumber: opts.nextVersionNumber,
-      isInitialDraft: opts.isInitialDraft,
-    }),
+    content: formatDraftUpdateMessage(opts),
     model_used: '',
     created_at: new Date().toISOString(),
   };
@@ -106,13 +99,8 @@ function buildWorkingDraftMeta(
   };
 }
 
-function shouldReportDraftError(err: unknown, signal: AbortSignal, isCurrentRecipe: boolean): boolean {
-  return !isAbortError(err) && !signal.aborted && isCurrentRecipe;
-}
-
 interface UseUpdateDraftArgs {
   id: string | undefined;
-  routeKey: string;
   activeVer: VersionDetailOut | undefined;
   nextVersionNumber: number;
   savingVersion: boolean;
@@ -122,10 +110,9 @@ interface UseUpdateDraftArgs {
 }
 
 export function useUpdateDraft({
-  id, routeKey, activeVer, nextVersionNumber, savingVersion, chat, setActionError, onFocusChatTab,
+  id, activeVer, nextVersionNumber, savingVersion, chat, setActionError, onFocusChatTab,
 }: UseUpdateDraftArgs) {
-  const [draftSeed, setDraftSeed] = useState<{ routeKey: string; data: RecipeData } | null>(null);
-  const draftSeedData = draftSeed?.routeKey === routeKey ? draftSeed.data : null;
+  const [draftSeedData, setDraftSeedData] = useState<RecipeData | null>(null);
   const [draftSeedLabel, setDraftSeedLabel] = useState('');
   const [draftSeedSummary, setDraftSeedSummary] = useState('');
   const [editorSession, setEditorSession] = useState(0);
@@ -139,7 +126,6 @@ export function useUpdateDraft({
 
   const aiDraftAppliedRef = useLatestRef(aiDraftApplied);
   const savingVersionRef = useLatestRef(savingVersion);
-  const activeRecipeIdRef = useLatestRef(id);
   const onFocusChatTabRef = useLatestRef(onFocusChatTab);
 
   const liveDraftRef = useRef<DraftSnapshot | null>(null);
@@ -158,7 +144,7 @@ export function useUpdateDraft({
 
   const resetDraftSeed = useCallback((baseData: RecipeData) => {
     lastAutoLabelRef.current = '';
-    setDraftSeed({ routeKey, data: baseData });
+    setDraftSeedData(baseData);
     setDraftSeedLabel('');
     setDraftSeedSummary('');
     setEditorSession((s) => s + 1);
@@ -168,7 +154,7 @@ export function useUpdateDraft({
     setPreviewSummary('');
     setDiffOpen(false);
     liveDraftRef.current = { data: baseData, label: '', changeSummary: '', isDirty: false };
-  }, [routeKey]);
+  }, []);
 
   const abortDraftAndDiff = useCallback(() => {
     draftAbortRef.current?.abort();
@@ -190,12 +176,6 @@ export function useUpdateDraft({
     pendingReplaceMsgIdRef.current = null;
     setDraftingAi(false);
   }, []);
-
-  const clearForRouteChange = useCallback(() => {
-    abortDraftAndDiff();
-    lastAutoLabelRef.current = '';
-    setDraftSeed(null);
-  }, [abortDraftAndDiff]);
 
   useEffect(() => () => {
     draftAbortRef.current?.abort();
@@ -236,7 +216,6 @@ export function useUpdateDraft({
       draftAbortRef.current = controller;
       pendingReplaceMsgIdRef.current = opts.replaceMessageId ?? null;
 
-      const targetId = id;
       const { workingData, draftHasChanges } = buildWorkingDraftMeta(
         liveDraftRef.current, draftSeedData, activeVer.data, aiDraftAppliedRef.current
       );
@@ -246,16 +225,19 @@ export function useUpdateDraft({
       setActionError(null);
       chat.setError(null);
       try {
-        const req = buildDraftRequest(activeVer.id, opts, workingData, draftHasChanges, chat.messagesRef.current);
-        const draft = await api.draftNextVersion(targetId, req, controller.signal);
-        if (controller.signal.aborted || activeRecipeIdRef.current !== targetId) return;
+        const draft = await api.draftNextVersion(
+          id,
+          buildDraftRequest(activeVer.id, opts, workingData, draftHasChanges, chat.messagesRef.current),
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
 
         const latest = liveDraftRef.current;
         const { nextLabel, newAutoLabel } = resolveNextDraftLabel(latest?.label ?? draftSeedLabel, lastAutoLabelRef.current, draft.suggested_label);
         lastAutoLabelRef.current = newAutoLabel;
         const nextSummary = draft.change_summary || latest?.changeSummary || '';
 
-        setDraftSeed({ routeKey, data: draft.proposed_data });
+        setDraftSeedData(draft.proposed_data);
         setDraftSeedLabel(nextLabel);
         setDraftSeedSummary(nextSummary);
         setEditorSession((s) => s + 1);
@@ -267,7 +249,7 @@ export function useUpdateDraft({
         liveDraftRef.current = { data: draft.proposed_data, label: nextLabel, changeSummary: nextSummary, isDirty: false };
 
         const explanationMsg = buildUpdateExplanationMessage({
-          recipeId: targetId,
+          recipeId: id,
           versionId: activeVer.id,
           changeSummary: nextSummary,
           diff: draft.incremental_diff ?? draft.diff,
@@ -278,7 +260,7 @@ export function useUpdateDraft({
         pendingReplaceMsgIdRef.current = null;
         chat.setMessages((prev) => upsertExplanationMessage(prev, explanationMsg, opts.replaceMessageId));
       } catch (err) {
-        if (shouldReportDraftError(err, controller.signal, activeRecipeIdRef.current === targetId)) {
+        if (!isAbortError(err) && !controller.signal.aborted) {
           clearPendingReplaceMessage();
           const msg = errMsg(err, 'Could not draft update with AI.');
           setActionError(msg);
@@ -289,11 +271,41 @@ export function useUpdateDraft({
       }
     },
     [
-      id, routeKey, activeVer, draftSeedData, draftSeedLabel, nextVersionNumber,
+      id, activeVer, draftSeedData, draftSeedLabel, nextVersionNumber,
       clearPendingReplaceMessage, chat.messagesRef, chat.setError, chat.setMessages,
-      setActionError, aiDraftAppliedRef, savingVersionRef, activeRecipeIdRef, onFocusChatTabRef,
+      setActionError, aiDraftAppliedRef, savingVersionRef, onFocusChatTabRef,
     ]
   );
+
+  const applyAiUpdateRef = useLatestRef(applyAiUpdate);
+
+  const sendUpdateChat = useCallback(async (message: string): Promise<boolean> => {
+    if (!id || !activeVer || draftingAi || savingVersionRef.current) return false;
+    const historyForApi = toChatTurns(chat.messagesRef.current);
+    return chat.sendTurn(
+      id,
+      activeVer.id,
+      message,
+      (handlers, sig) =>
+        api.streamUpdateChat(
+          id,
+          { message, version_id: activeVer.id, draft_data: liveDraftRef.current?.data ?? draftSeedData ?? activeVer.data, history: historyForApi },
+          handlers,
+          sig
+        ),
+      (assistantMsg) => {
+        const parsed = parseChatMessage(assistantMsg.content, false);
+        if (parsed.applyDraftInstruction) {
+          void applyAiUpdateRef.current({
+            source: 'update_chat',
+            customInstruction: parsed.applyDraftInstruction,
+            replaceMessageId: assistantMsg.id,
+            historyOverride: [...historyForApi, { role: 'user' as const, content: message.trim().slice(0, 8000) }].slice(-20),
+          });
+        }
+      }
+    );
+  }, [id, activeVer, draftingAi, draftSeedData, chat, savingVersionRef, applyAiUpdateRef]);
 
   const handleDraftChange = useCallback((snapshot: DraftSnapshot) => {
     liveDraftRef.current = snapshot;
@@ -301,25 +313,9 @@ export function useUpdateDraft({
   }, []);
 
   return {
-    draftSeedData,
-    draftSeedLabel,
-    draftSeedSummary,
-    editorSession,
+    draftSeedData, draftSeedLabel, draftSeedSummary, editorSession,
     hasUnsavedChanges: editorDirty || aiDraftApplied,
-    liveDraftRef,
-    diffOpen,
-    setDiffOpen,
-    diffLoading,
-    previewDiff,
-    previewSummary,
-    draftingAi,
-    resetDraftSeed,
-    abortDraftAndDiff,
-    cancelDraft,
-    clearDraftForChatReset,
-    clearForRouteChange,
-    refreshDiff,
-    applyAiUpdate,
-    handleDraftChange,
+    liveDraftRef, diffOpen, setDiffOpen, diffLoading, previewDiff, previewSummary, draftingAi,
+    resetDraftSeed, abortDraftAndDiff, cancelDraft, clearDraftForChatReset, refreshDiff, applyAiUpdate, sendUpdateChat, handleDraftChange,
   };
 }

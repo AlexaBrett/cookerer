@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 'react-hook-form';
-import { Alert, Badge, Button, HoverCard, NativeSelect, TextInput } from '@mantine/core';
+import { Alert, Badge, Button, HoverCard, NativeSelect, PasswordInput, TextInput } from '@mantine/core';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Info, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import type { SettingsUpdatePayload } from '../../api/client';
 import type { StatusMsg } from '../../hooks/useProviderTest';
@@ -11,6 +11,7 @@ import {
   resolveInitialProviderTab,
   type ProviderTabId,
 } from '../../utils/audioTranscriptionStatus';
+import { parseUrl } from '../../utils/recipeHelpers';
 
 export interface SettingsFormValues {
   providerTab: ProviderTabId;
@@ -53,12 +54,8 @@ const WHISPER_PRESETS = [
 ] as const;
 
 export function toOrigin(raw: string | undefined): string {
-  try {
-    const u = new URL((raw ?? '').trim());
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin.toLowerCase() : '';
-  } catch {
-    return '';
-  }
+  const u = parseUrl(raw);
+  return u && (u.protocol === 'http:' || u.protocol === 'https:') ? u.origin.toLowerCase() : '';
 }
 
 export function toFormValues(s: SettingsOut): SettingsFormValues {
@@ -236,11 +233,11 @@ function ApiKeyRow({
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <TextInput
-          id={id} type="password" autoComplete="new-password" required={!optional && !keySet}
+        <PasswordInput
+          id={id} autoComplete="new-password" required={!optional && !keySet}
           placeholder={keySet ? 'Saved (enter a new key only to replace it)' : placeholder}
           className="min-w-0 flex-1"
-          classNames={{ input: 'font-mono' }}
+          classNames={{ innerInput: 'font-mono' }}
           {...registration}
         />
         {action}

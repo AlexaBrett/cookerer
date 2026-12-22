@@ -24,7 +24,7 @@ export function RecipeMetadataBar({
   if (!hasMetadata) return null;
 
   return (
-    <Paper withBorder className="flex flex-wrap items-center gap-4 border-border-warm px-5 py-3.5 text-sm">
+    <Paper withBorder className="flex flex-wrap items-center gap-4 px-5 py-3.5 text-sm">
       {data.servings && (
         <span className="inline-flex items-center gap-1.5 text-ink">
           <Users className="h-4 w-4 text-terracotta" />
@@ -41,7 +41,7 @@ export function RecipeMetadataBar({
             type="button"
             onClick={onResetScale}
             aria-label="Reset recipe scale to 1×"
-            className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink"
+            className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-ink-muted hover:text-ink focus-ring"
             title="Reset to original 1× recipe"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" /> Reset
@@ -96,7 +96,7 @@ export function RecipeIngredientsCard({
   const toggleTool = (tool: Exclude<IngredientToolPanel, null>) => setOpenTool((cur) => (cur === tool ? null : tool));
 
   return (
-    <Paper component="section" withBorder p="lg" className="space-y-4 border-border-warm">
+    <Paper component="section" withBorder p="lg" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-baseline gap-2.5">
           <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>

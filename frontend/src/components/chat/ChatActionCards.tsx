@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@mantine/core';
+import { useTimeout } from '@mantine/hooks';
 import { ArrowRight, Check, Clock, NotebookPen, Sparkles } from 'lucide-react';
 import { formatTimerDurationLabel, type ChatTimerAction } from '../../utils/chatActions';
 import { errMsg } from '../../utils/recipeHelpers';
@@ -10,18 +11,14 @@ function TimerActionButton({
   action: ChatTimerAction; disabled: boolean; onStart: (seconds: number, label: string) => void;
 }) {
   const [recentlyStarted, setRecentlyStarted] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
+  const { start: scheduleReset, clear: clearReset } = useTimeout(() => setRecentlyStarted(false), 2500);
   const dur = formatTimerDurationLabel(action.seconds);
-
-  useEffect(() => () => {
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-  }, []);
 
   const handleClick = () => {
     onStart(action.seconds, action.label);
     setRecentlyStarted(true);
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-    resetTimerRef.current = window.setTimeout(() => setRecentlyStarted(false), 2500);
+    clearReset();
+    scheduleReset();
   };
 
   return (

@@ -238,7 +238,7 @@ export function ImportRecipePage() {
       )}
 
       {(mode === 'manual' || parsedDraft) && (
-        <Paper withBorder p="lg" className="space-y-5 border-border-warm">
+        <Paper withBorder p="lg" className="space-y-5">
           {parsedDraft && (
             <Alert color="sage" p="sm">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

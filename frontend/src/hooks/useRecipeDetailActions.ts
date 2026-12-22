@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
@@ -13,6 +13,7 @@ import {
   type GeneratedPrepPayload,
 } from '../utils/recipeHelpers';
 import { isScaled } from '../utils/recipeScaler';
+import { useLatestRef } from './useLatestRef';
 
 interface UseRecipeDetailActionsArgs {
   id: string | undefined;
@@ -20,30 +21,39 @@ interface UseRecipeDetailActionsArgs {
   viewedVersionId: string | undefined;
   scaleFactor?: number;
   chat: ReturnType<typeof useStreamingChat>;
-  mountedRef: MutableRefObject<boolean>;
-  activeRecipeIdRef: MutableRefObject<string | undefined>;
-  viewedVersionIdRef: MutableRefObject<string | undefined>;
-  rawViewedVersionIdRef: MutableRefObject<string | undefined>;
   setViewedVersionId: (versionId: string | undefined) => void;
   setActionError: (err: string | null) => void;
   setShowInlineDiff: (show: boolean) => void;
-  setCompareState: Dispatch<SetStateAction<{ recipeId: string | undefined; fromId: string; toId: string } | null>>;
+  setComparePair: Dispatch<SetStateAction<{ fromId: string; toId: string } | null>>;
   onResetScale: () => void;
   onDeletedRecipe: () => void;
 }
 
 export function useRecipeDetailActions({
-  id, detail, viewedVersionId, scaleFactor = 1, chat, mountedRef, activeRecipeIdRef, viewedVersionIdRef,
-  rawViewedVersionIdRef, setViewedVersionId, setActionError, setShowInlineDiff, setCompareState, onResetScale, onDeletedRecipe,
+  id, detail, viewedVersionId, scaleFactor = 1, chat,
+  setViewedVersionId, setActionError, setShowInlineDiff, setComparePair, onResetScale, onDeletedRecipe,
 }: UseRecipeDetailActionsArgs) {
   const queryClient = useQueryClient();
   const [generatingPrep, setGeneratingPrep] = useState(false);
   const [syncingModes, setSyncingModes] = useState(false);
   const [thumbAction, setThumbAction] = useState<PhotoAction>(null);
 
+  const mountedRef = useRef(true);
   const prepAbortRef = useRef<AbortController | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
   const thumbAbortRef = useRef<AbortController | null>(null);
+  const rawViewedRef = useLatestRef(viewedVersionId);
+  const activeVersionIdRef = useLatestRef(viewedVersionId ?? detail?.active_version.id);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      prepAbortRef.current?.abort();
+      syncAbortRef.current?.abort();
+      thumbAbortRef.current?.abort();
+    };
+  }, []);
 
   const abortPrep = useCallback(() => {
     prepAbortRef.current?.abort();
@@ -74,16 +84,12 @@ export function useRecipeDetailActions({
   const activateVersionMutation = useMutation({
     mutationFn: ({ targetId, versionId }: { targetId: string; versionId: string }) => api.activateVersion(targetId, versionId),
     onSuccess: (_, { targetId, versionId }) => {
-      const switchingKey = mountedRef.current && activeRecipeIdRef.current === targetId && rawViewedVersionIdRef.current !== versionId;
+      const switchingKey = mountedRef.current && rawViewedRef.current !== versionId;
       void invalidateRecipe(targetId, true, switchingKey ? 'none' : 'active');
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) {
-        if (switchingKey) onResetScale();
-        setViewedVersionId(versionId);
-      }
+      if (switchingKey) onResetScale();
+      setViewedVersionId(versionId);
     },
-    onError: (err, { targetId }) => {
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) setActionError(errMsg(err, 'Failed to set active version.'));
-    },
+    onError: (err) => setActionError(errMsg(err, 'Failed to set active version.')),
   });
 
   const deleteVersionMutation = useMutation({
@@ -95,24 +101,19 @@ export function useRecipeDetailActions({
         queryKey: queryKeys.compareAll(targetId),
         predicate: (q) => q.queryKey[2] === ver.id || q.queryKey[3] === ver.id,
       });
-      const isCurrentRecipe = mountedRef.current && activeRecipeIdRef.current === targetId;
-      const deletingViewed = isCurrentRecipe && viewedVersionIdRef.current === ver.id;
-      const nextViewedId = rawViewedVersionIdRef.current === undefined ? undefined : (res.current_version_id ?? undefined);
-      const switchingKey = deletingViewed && nextViewedId !== rawViewedVersionIdRef.current;
-      if (isCurrentRecipe) {
-        setCompareState((prev) => (prev && (prev.fromId === ver.id || prev.toId === ver.id) ? null : prev));
-        if (deletingViewed) {
-          abortInFlightRecipeTasks();
-          setShowInlineDiff(false);
-          onResetScale();
-          if (switchingKey) setViewedVersionId(nextViewedId);
-        }
+      const deletingViewed = mountedRef.current && activeVersionIdRef.current === ver.id;
+      const nextViewedId = rawViewedRef.current === undefined ? undefined : (res.current_version_id ?? undefined);
+      const switchingKey = deletingViewed && nextViewedId !== rawViewedRef.current;
+      setComparePair((prev) => (prev && (prev.fromId === ver.id || prev.toId === ver.id) ? null : prev));
+      if (deletingViewed) {
+        abortInFlightRecipeTasks();
+        setShowInlineDiff(false);
+        onResetScale();
+        if (switchingKey) setViewedVersionId(nextViewedId);
       }
       void invalidateRecipe(targetId, true, switchingKey ? 'none' : 'active');
     },
-    onError: (err, { targetId }) => {
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) setActionError(errMsg(err, 'Failed to delete recipe version.'));
-    },
+    onError: (err) => setActionError(errMsg(err, 'Failed to delete recipe version.')),
   });
 
   const deleteRecipeMutation = useMutation({
@@ -122,11 +123,36 @@ export function useRecipeDetailActions({
       queryClient.removeQueries({ queryKey: queryKeys.chatAll(targetId) });
       queryClient.removeQueries({ queryKey: queryKeys.compareAll(targetId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) onDeletedRecipe();
+      if (mountedRef.current) onDeletedRecipe();
     },
-    onError: (err, targetId) => {
-      if (mountedRef.current && activeRecipeIdRef.current === targetId) setActionError(errMsg(err, 'Failed to delete recipe.'));
+    onError: (err) => setActionError(errMsg(err, 'Failed to delete recipe.')),
+  });
+
+  const savePrepMutation = useMutation({
+    mutationFn: ({ targetId, payload }: { targetId: string; payload: GeneratedPrepPayload }) =>
+      api.createVersion(targetId, buildPrepVersionPayload(detail!.active_version.id, detail!.active_version.data, payload)),
+    onSuccess: (created, { targetId }) => {
+      void invalidateRecipe(targetId, true, 'none');
+      chat.abort();
+      setViewedVersionId(created.id);
     },
+  });
+
+  const clearChatMutation = useMutation({
+    mutationFn: (targetId: string) => api.clearChatHistory(targetId),
+    onMutate: () => {
+      chat.abort();
+      chat.setError(null);
+    },
+    onSuccess: (_, targetId) => {
+      chat.setMessages([]);
+      queryClient.setQueriesData<ChatHistoryOut>(
+        { queryKey: queryKeys.chatAll(targetId) },
+        (prev) => (prev ? { ...prev, messages: [] } : prev)
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
+    },
+    onError: (err) => chat.setError(errMsg(err, 'Failed to clear chat history.')),
   });
 
   const runAiVersionUpdate = async (
@@ -142,19 +168,15 @@ export function useRecipeDetailActions({
     const controller = new AbortController();
     const ref = kind === 'prep' ? prepAbortRef : syncAbortRef;
     ref.current = controller;
-    const targetId = id;
     setActionError(null);
     try {
-      const createdId = await fn(targetId, controller.signal);
+      const createdId = await fn(id, controller.signal);
       if (!createdId || controller.signal.aborted) return;
-      void invalidateRecipe(targetId, true, 'none');
-      if (!mountedRef.current || activeRecipeIdRef.current !== targetId) return;
+      void invalidateRecipe(id, true, 'none');
       chat.abort();
       setViewedVersionId(createdId);
     } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted && activeRecipeIdRef.current === targetId) {
-        setActionError(errMsg(err, fallbackMsg));
-      }
+      if (!isAbortError(err) && !controller.signal.aborted) setActionError(errMsg(err, fallbackMsg));
     } finally {
       if (ref.current === controller) (kind === 'prep' ? setGeneratingPrep : setSyncingModes)(false);
     }
@@ -179,13 +201,7 @@ export function useRecipeDetailActions({
 
   const handleSaveMiseEnPlaceTasks = async (payload: GeneratedPrepPayload) => {
     if (!id || !detail || (payload.prep_tasks.length === 0 && !payload.cookbook_steps?.length)) return;
-    const targetId = id;
-    const created = await api.createVersion(targetId, buildPrepVersionPayload(detail.active_version.id, detail.active_version.data, payload));
-    void invalidateRecipe(targetId, true, 'none');
-    if (mountedRef.current && activeRecipeIdRef.current === targetId) {
-      chat.abort();
-      setViewedVersionId(created.id);
-    }
+    await savePrepMutation.mutateAsync({ targetId: id, payload });
   };
 
   const handleGenerateAndSaveMiseEnPlace = () => {
@@ -195,7 +211,7 @@ export function useRecipeDetailActions({
       'prep',
       async (targetId, sig) => {
         const res = await api.generateMiseEnPlace(targetId, baseVerId, sig);
-        if (sig.aborted || activeRecipeIdRef.current !== targetId) return null;
+        if (sig.aborted) return null;
         if (res.prep_tasks.length === 0 && !res.cookbook_steps?.length) {
           setActionError('AI did not return any prep tasks for this recipe.');
           return null;
@@ -213,7 +229,7 @@ export function useRecipeDetailActions({
       'sync',
       async (targetId, sig) => {
         const res = await api.syncModes({ data: baseData, source_mode: sourceMode }, sig);
-        if (sig.aborted || activeRecipeIdRef.current !== targetId) return null;
+        if (sig.aborted) return null;
         return (await api.createVersion(targetId, buildSyncVersionPayload(baseVerId, sourceMode, res.data), sig)).id;
       },
       'Failed to sync views with AI.'
@@ -229,21 +245,18 @@ export function useRecipeDetailActions({
     thumbAbortRef.current?.abort();
     const controller = new AbortController();
     thumbAbortRef.current = controller;
-    const targetId = id;
     setThumbAction(action);
     setActionError(null);
     try {
       const updated = await fn(controller.signal);
-      if (controller.signal.aborted || activeRecipeIdRef.current !== targetId) return;
+      if (controller.signal.aborted) return;
       queryClient.setQueriesData<RecipeDetailOut>(
-        { queryKey: queryKeys.recipeAll(targetId) },
+        { queryKey: queryKeys.recipeAll(id) },
         (prev) => (prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : prev)
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
     } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted && activeRecipeIdRef.current === targetId) {
-        setActionError(errMsg(err, fallbackMsg));
-      }
+      if (!isAbortError(err) && !controller.signal.aborted) setActionError(errMsg(err, fallbackMsg));
     } finally {
       if (thumbAbortRef.current === controller) {
         thumbAbortRef.current = null;
@@ -254,14 +267,13 @@ export function useRecipeDetailActions({
 
   const handleSendChat = async (message: string, cookContext?: CookModeContext): Promise<boolean> => {
     if (!id || !detail) return false;
-    const targetId = id;
     const completed = await chat.sendTurn(
-      targetId,
+      id,
       detail.active_version.id,
       message,
       (handlers, sig) =>
         api.streamChat(
-          targetId,
+          id,
           {
             message,
             version_id: detail.active_version.id,
@@ -272,8 +284,8 @@ export function useRecipeDetailActions({
           sig
         ),
       (assistantMsg, userMsg, summary) => {
-        const currentKey = queryKeys.chat(targetId, viewedVersionId);
-        queryClient.setQueriesData<ChatHistoryOut>({ queryKey: queryKeys.chatAll(targetId) }, (prev) => {
+        const currentKey = queryKeys.chat(id, viewedVersionId);
+        queryClient.setQueriesData<ChatHistoryOut>({ queryKey: queryKeys.chatAll(id) }, (prev) => {
           if (!prev) return prev;
           const nextMsgs = [...prev.messages];
           if (userMsg && !nextMsgs.some((m) => m.id === userMsg.id)) nextMsgs.push(userMsg);
@@ -285,35 +297,18 @@ export function useRecipeDetailActions({
         }
       }
     );
-    void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(id), refetchType: 'none' });
     return completed;
   };
 
   const handleClearChat = async () => {
-    if (!id) return;
-    const targetId = id;
-    chat.abort();
-    chat.setError(null);
-    try {
-      await api.clearChatHistory(targetId);
-      if (activeRecipeIdRef.current === targetId) chat.setMessages([]);
-      queryClient.setQueriesData<ChatHistoryOut>(
-        { queryKey: queryKeys.chatAll(targetId) },
-        (prev) => (prev ? { ...prev, messages: [] } : prev)
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
-    } catch (err) {
-      if (activeRecipeIdRef.current === targetId) chat.setError(errMsg(err, 'Failed to clear chat history.'));
-    }
+    if (id) await clearChatMutation.mutateAsync(id).catch(() => {});
   };
 
   return {
     generatingPrep,
     syncingModes,
     thumbAction,
-    prepAbortRef,
-    syncAbortRef,
-    thumbAbortRef,
     abortPrep,
     abortInFlightRecipeTasks,
     abortThumbnail,

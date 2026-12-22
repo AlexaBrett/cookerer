@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Alert, Badge, Button, Paper, TextInput } from '@mantine/core';
+import { Alert, Badge, Button, Paper, Skeleton, TextInput } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed, X } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
@@ -10,7 +11,7 @@ import { errMsg } from '../utils/recipeHelpers';
 export function CookbookPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [debouncedQuery] = useDebouncedValue(query, query ? 150 : 0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const selectedTag = searchParams.get('tag') ?? '';
 
@@ -22,11 +23,6 @@ export function CookbookPage() {
       return params;
     }, { replace: true });
   };
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), query ? 150 : 0);
-    return () => window.clearTimeout(timer);
-  }, [query]);
 
   const trimmedQuery = debouncedQuery.trim();
   const { data: recipes = [], isPending, isFetching, error } = useQuery({
@@ -81,7 +77,7 @@ export function CookbookPage() {
 
       {isPending ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3].map((n) => <div key={n} className="h-44 animate-pulse rounded-2xl border border-border-warm bg-white/70 p-5" />)}
+          {[1, 2, 3].map((n) => <Skeleton key={n} height={176} radius="lg" />)}
         </div>
       ) : recipes.length === 0 && !errorText ? (
         <Paper withBorder p="xl" className="rounded-3xl border-dashed border-border-muted bg-white/70 py-16 text-center">

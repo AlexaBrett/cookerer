@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { ActionIcon, NativeSelect, Paper } from '@mantine/core';
+import { ActionIcon, NativeSelect, Paper, Skeleton } from '@mantine/core';
 import { GitCompare, X } from 'lucide-react';
 import type { CompareVersionsOut, VersionSummaryOut } from '../../types/recipe';
 import { DiffViewer } from '../DiffViewer';
@@ -24,7 +24,7 @@ export function RecipeCompareCard({
   ];
 
   return (
-    <Paper ref={containerRef} withBorder p="md" shadow="md" className="space-y-4 border-border-warm">
+    <Paper ref={containerRef} withBorder p="md" shadow="md" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <GitCompare className="h-4 w-4 text-terracotta" aria-hidden="true" />
@@ -52,7 +52,7 @@ export function RecipeCompareCard({
         </ActionIcon>
       </div>
       {isFetching && !data ? (
-        <div className="h-24 animate-pulse rounded-xl bg-cream" />
+        <Skeleton height={96} radius="md" />
       ) : data ? (
         <DiffViewer
           diff={data.diff}

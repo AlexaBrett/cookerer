@@ -301,7 +301,6 @@ export function ChatPanel({
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
-  const mountedRef = useRef(true);
   const effectiveInputDisabled = isStreaming || inputDisabled;
   const hasActiveDraftableChat = messages.some(
     (m) => !m.id.startsWith('temp-') && isChatDraftActionActive(m, activeVersionId, latestVersionCreatedAt)
@@ -311,11 +310,6 @@ export function ChatPanel({
     if (!last || last.role !== 'assistant' || isStreaming) return '';
     return parseChatMessage(last.content, false).displayText;
   })();
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -334,9 +328,7 @@ export function ChatPanel({
     pinnedToBottomRef.current = true;
     setInput('');
     const completed = await onSend(trimmed);
-    if (completed === false && mountedRef.current) {
-      setInput((cur) => cur || trimmed);
-    }
+    if (completed === false) setInput((cur) => cur || trimmed);
   };
 
   return (

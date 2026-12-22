@@ -1,4 +1,3 @@
-import type { RefObject } from 'react';
 import { ActionIcon, Badge, Button, SegmentedControl } from '@mantine/core';
 import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
@@ -38,12 +37,10 @@ export interface CookModeHeaderProps {
     isStreaming: boolean;
     messageCount: number;
     open: boolean;
-    toggleBtnRef: RefObject<HTMLButtonElement | null>;
     onToggle: () => void;
   };
   kitchenTools: {
     open: boolean;
-    toggleBtnRef: RefObject<HTMLButtonElement | null>;
     onToggle: () => void;
   };
   onRequestClose: () => void;
@@ -115,7 +112,6 @@ function HeaderRightActions({
   return (
     <div className="flex items-center gap-2">
       <Button
-        ref={kitchenTools.toggleBtnRef}
         variant={toolsStyle.variant}
         color={toolsStyle.color}
         size="xs"
@@ -130,7 +126,6 @@ function HeaderRightActions({
       </Button>
       {chatDrawer.enabled && (
         <Button
-          ref={chatDrawer.toggleBtnRef}
           variant={chatDrawer.open ? 'light' : 'default'}
           color={chatDrawer.open ? 'terracotta' : undefined}
           size="xs"

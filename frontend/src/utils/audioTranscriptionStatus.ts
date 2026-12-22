@@ -1,4 +1,5 @@
 import type { LLMProvider } from '../types/recipe';
+import { parseUrl } from './recipeHelpers.ts';
 
 export type ProviderTabId = 'gemini' | 'anthropic' | 'chatgpt' | 'ollama' | 'openai_compatible';
 
@@ -10,28 +11,16 @@ export interface AudioTranscriptionSummary {
   text: string;
 }
 
-function extractHttpsHost(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl.trim());
-    if (u.protocol !== 'https:' || (u.port !== '' && u.port !== '443')) return '';
-    if (u.username || u.password) return '';
-    return u.hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return '';
-  }
+function extractHttpsHost(rawUrl: string | undefined): string {
+  const u = parseUrl(rawUrl);
+  if (!u || u.protocol !== 'https:' || (u.port !== '' && u.port !== '443') || u.username || u.password) return '';
+  return u.hostname.toLowerCase().replace(/\.+$/, '');
 }
 
 export function isOfficialOpenAIBaseUrl(rawUrl: string | undefined): boolean {
-  try {
-    const u = new URL((rawUrl ?? '').trim());
-    if (u.protocol !== 'https:' || (u.port !== '' && u.port !== '443')) return false;
-    if (u.username || u.password) return false;
-    const host = u.hostname.toLowerCase().replace(/\.+$/, '');
-    const path = u.pathname.replace(/\/+$/, '').toLowerCase();
-    return host === 'api.openai.com' && (path === '' || path === '/v1');
-  } catch {
-    return false;
-  }
+  if (extractHttpsHost(rawUrl) !== 'api.openai.com') return false;
+  const path = (parseUrl(rawUrl)?.pathname ?? '').replace(/\/+$/, '').toLowerCase();
+  return path === '' || path === '/v1';
 }
 
 export function resolveInitialProviderTab(provider: LLMProvider, openaiBaseUrl: string): ProviderTabId {

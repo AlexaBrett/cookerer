@@ -1,12 +1,10 @@
+import { parseUrl } from './recipeHelpers.ts';
+
 export function extractFirstHttpUrl(raw: string): string | null {
   const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`[\]']+/i);
   if (!match) return null;
-  try {
-    const parsed = new URL(match[0].replace(/[.,)!?;:'"]+$/, ''));
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
+  const parsed = parseUrl(match[0].replace(/[.,)!?;:'"]+$/, ''));
+  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.toString() : null;
 }
 
 const INSTAGRAM_HOSTS = new Set(['instagram.com', 'www.instagram.com', 'm.instagram.com']);
@@ -14,19 +12,16 @@ const TIKTOK_HOSTS = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'v
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
 
 export function isSocialVideoUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-    const path = parsed.pathname.toLowerCase();
-    if (INSTAGRAM_HOSTS.has(host)) {
-      return ['/reel/', '/reels/', '/p/', '/tv/', '/share/'].some((p) => path.startsWith(p))
-        || /^\/[a-z0-9._]{1,64}\/(?:reel|reels|p|tv)\//i.test(path);
-    }
-    if (TIKTOK_HOSTS.has(host)) return true;
-    return YOUTUBE_HOSTS.has(host) && path.startsWith('/shorts/');
-  } catch {
-    return false;
+  const parsed = parseUrl(raw);
+  if (!parsed) return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const path = parsed.pathname.toLowerCase();
+  if (INSTAGRAM_HOSTS.has(host)) {
+    return ['/reel/', '/reels/', '/p/', '/tv/', '/share/'].some((p) => path.startsWith(p))
+      || /^\/[a-z0-9._]{1,64}\/(?:reel|reels|p|tv)\//i.test(path);
   }
+  if (TIKTOK_HOSTS.has(host)) return true;
+  return YOUTUBE_HOSTS.has(host) && path.startsWith('/shorts/');
 }
 
 export type ShareTargetResult =

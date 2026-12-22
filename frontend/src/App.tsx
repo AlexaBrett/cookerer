@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, MantineProvider, Paper } from '@mantine/core';
-import { ModalsProvider } from '@mantine/modals';
+import { ActionIcon, Button, Indicator, MantineProvider, Paper } from '@mantine/core';
+import { ModalsProvider, modals } from '@mantine/modals';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
@@ -84,17 +84,27 @@ function HeaderNav({
         </Button>
       )}
 
-      <Link
-        to="/settings" aria-current={isSettingsPage ? 'page' : undefined}
-        aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
-        title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition focus-ring ${
-          isSettingsPage ? 'border-ink bg-ink text-white' : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink'
-        }`}
+      <Indicator
+        disabled={!llmStatus}
+        color={llmStatus?.healthy ? 'teal' : llmStatus?.dot.includes('amber') ? 'yellow' : 'red'}
+        size={8}
+        offset={5}
+        withBorder
       >
-        <Settings className="h-4 w-4" aria-hidden="true" />
-        {llmStatus && <span aria-hidden="true" className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${isSettingsPage ? 'ring-ink' : 'ring-white'} ${llmStatus.dot}`} />}
-      </Link>
+        <ActionIcon
+          component={Link}
+          to="/settings"
+          aria-current={isSettingsPage ? 'page' : undefined}
+          aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
+          title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
+          variant={isSettingsPage ? 'filled' : 'default'}
+          color={isSettingsPage ? 'ink.9' : undefined}
+          size={36}
+          radius="md"
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </ActionIcon>
+      </Indicator>
     </nav>
   );
 }
@@ -116,6 +126,7 @@ function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (prevPathRef.current === location.pathname) return;
     prevPathRef.current = location.pathname;
+    modals.closeAll();
     void qc.invalidateQueries({ queryKey: queryKeys.health });
   }, [location.pathname, qc]);
 
@@ -149,7 +160,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 
 function NotFoundPage() {
   return (
-    <Paper withBorder p="xl" className="mx-auto max-w-md border-border-warm text-center">
+    <Paper withBorder p="xl" className="mx-auto max-w-md text-center">
       <h1 className="font-display text-2xl font-semibold text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-muted">The page you requested does not exist.</p>
       <Button component={Link} to="/" className="mt-4">Back to Cookbook</Button>

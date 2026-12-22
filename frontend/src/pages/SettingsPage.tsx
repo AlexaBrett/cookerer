@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { Alert, Button, Paper, SegmentedControl } from '@mantine/core';
+import { useTimeout } from '@mantine/hooks';
 import { Bot, Globe, MessageSquare, Server, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
@@ -170,7 +171,15 @@ function ActiveProviderPanel({
   );
 }
 
-export function SettingsPage() {
+function SettingsFormCard({
+  settings,
+  dataUpdatedAt,
+  loadError,
+}: {
+  settings: SettingsOut | null;
+  dataUpdatedAt: number;
+  loadError: unknown;
+}) {
   const queryClient = useQueryClient();
   const { register, handleSubmit, reset, setValue, watch, formState } = useForm<SettingsFormValues>({
     defaultValues: DEFAULT_SETTINGS_FORM,
@@ -185,18 +194,8 @@ export function SettingsPage() {
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
-
-  const mountedRef = useRef(true);
+  const { start: scheduleHideToast, clear: clearHideToast } = useTimeout(() => setSavedToast(false), 3000);
   const hydratedAtRef = useRef(0);
-  const toastTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   const loadModels = useCallback(
     (url: string) =>
@@ -255,20 +254,15 @@ export function SettingsPage() {
     [whisperTest.run, whisperTest.reset]
   );
 
-  const settingsQuery = useQuery({
-    queryKey: queryKeys.settings,
-    queryFn: ({ signal }) => api.getSettings(signal),
-  });
-  const settings = settingsQuery.data ?? null;
   const settingsRef = useLatestRef(settings);
   const hasSettings = Boolean(settings);
 
   useEffect(() => {
-    if (!settings || settingsQuery.dataUpdatedAt === hydratedAtRef.current) return;
+    if (!settings || dataUpdatedAt === hydratedAtRef.current) return;
     if (hydratedAtRef.current !== 0 && formState.isDirty) return;
-    hydratedAtRef.current = settingsQuery.dataUpdatedAt;
+    hydratedAtRef.current = dataUpdatedAt;
     reset(toFormValues(settings));
-  }, [settings, settingsQuery.dataUpdatedAt, formState.isDirty, reset]);
+  }, [settings, dataUpdatedAt, formState.isDirty, reset]);
 
   useEffect(() => {
     const s = settingsRef.current;
@@ -310,7 +304,6 @@ export function SettingsPage() {
       queryClient.setQueryData(queryKeys.settings, updated);
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      if (!mountedRef.current) return;
       const map = {
         gemini_api_key: [geminiTest, 'geminiApiKeyInput'] as const,
         anthropic_api_key: [anthropicTest, 'anthropicApiKeyInput'] as const,
@@ -320,7 +313,7 @@ export function SettingsPage() {
       map[0].reset();
       setValue(map[1], '');
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear API key.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to clear API key.')),
   });
 
   const saveMutation = useMutation({
@@ -329,15 +322,14 @@ export function SettingsPage() {
       const prev = queryClient.getQueryData<SettingsOut>(queryKeys.settings);
       queryClient.setQueryData(queryKeys.settings, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      if (!mountedRef.current) return;
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
       reset(toFormValues(updated));
       setSavedToast(true);
       refreshActiveProviderAfterSave(prev, updated, formData);
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => mountedRef.current && setSavedToast(false), 3000);
+      clearHideToast();
+      scheduleHideToast();
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to save settings.')),
   });
 
   const saving = saveMutation.isPending || clearKeyMutation.isPending;
@@ -355,7 +347,7 @@ export function SettingsPage() {
       confirmLabel: 'Clear key',
       tone: 'danger',
     });
-    if (!ok || !mountedRef.current || savingRef.current) return;
+    if (!ok || savingRef.current) return;
     clearKeyMutation.mutate(field);
   };
 
@@ -390,7 +382,67 @@ export function SettingsPage() {
     saveMutation.mutate(formData);
   });
 
-  const displayError = saveError ?? (settingsQuery.error ? errMsg(settingsQuery.error, 'Failed to load settings.') : null);
+  const displayError = saveError ?? (loadError ? errMsg(loadError, 'Failed to load settings.') : null);
+
+  return (
+    <Paper withBorder p="lg">
+      <form onSubmit={onSave} className="space-y-5">
+        <div className="space-y-3 border-b border-border-warm pb-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-terracotta" aria-hidden="true" />
+            <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-ink">AI Provider</h2>
+          </div>
+          <div className="-mx-1 overflow-x-auto px-1">
+            <SegmentedControl
+              fullWidth
+              data={PROVIDER_TABS}
+              value={values.providerTab}
+              onChange={(v) => handleSelectProvider(v as ProviderTabId)}
+              color="ink.9"
+              disabled={saving || settings === null}
+              aria-labelledby="ai-provider-heading"
+              classNames={{ root: 'min-w-max sm:min-w-0', label: 'px-2.5 sm:px-3' }}
+            />
+          </div>
+        </div>
+
+        {displayError && <Alert color="red" role="alert" p="sm" className="text-xs">{displayError}</Alert>}
+
+        <ActiveProviderPanel
+          values={values} settings={settings} register={register} setValue={setValue} saving={saving}
+          ollamaTest={ollamaTest} geminiTest={geminiTest} openaiTest={openaiTest} anthropicTest={anthropicTest}
+          onLoadOllama={(url) => void loadModels(url)}
+          onTestGemini={(key) => void testGeminiConnection(key)}
+          onTestAnthropic={(key) => void testAnthropicConnection(key)}
+          onTestOpenAI={(baseUrl, key) => void testOpenAIConnection(baseUrl, key)}
+          onRequestClearKey={(field) => void requestClearKey(field)}
+        />
+
+        <WhisperSection
+          values={values} register={register} setValue={setValue} saving={saving} settings={settings}
+          testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
+          onResetTest={whisperTest.reset}
+          onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
+          onClearKey={() => void requestClearKey('whisper_api_key')}
+        />
+
+        <div className="flex items-center justify-between pt-2">
+          {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
+          <Button type="submit" size="md" loading={saving} disabled={settings === null}>
+            {saving ? 'Saving...' : 'Save Settings'}
+          </Button>
+        </div>
+      </form>
+    </Paper>
+  );
+}
+
+export function SettingsPage() {
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => api.getSettings(signal),
+  });
+  const settings = settingsQuery.data ?? null;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -401,53 +453,7 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <Paper withBorder p="lg" className="border-border-warm">
-        <form onSubmit={onSave} className="space-y-5">
-          <div className="space-y-3 border-b border-border-warm pb-4">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-terracotta" aria-hidden="true" />
-              <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-ink">AI Provider</h2>
-            </div>
-            <SegmentedControl
-              fullWidth
-              data={PROVIDER_TABS}
-              value={values.providerTab}
-              onChange={(v) => handleSelectProvider(v as ProviderTabId)}
-              color="ink.9"
-              disabled={saving || settings === null}
-              aria-labelledby="ai-provider-heading"
-            />
-          </div>
-
-          {displayError && <Alert color="red" role="alert" p="sm" className="text-xs">{displayError}</Alert>}
-
-          <ActiveProviderPanel
-            values={values} settings={settings} register={register} setValue={setValue} saving={saving}
-            ollamaTest={ollamaTest} geminiTest={geminiTest} openaiTest={openaiTest} anthropicTest={anthropicTest}
-            onLoadOllama={(url) => void loadModels(url)}
-            onTestGemini={(key) => void testGeminiConnection(key)}
-            onTestAnthropic={(key) => void testAnthropicConnection(key)}
-            onTestOpenAI={(baseUrl, key) => void testOpenAIConnection(baseUrl, key)}
-            onRequestClearKey={(field) => void requestClearKey(field)}
-          />
-
-          <WhisperSection
-            values={values} register={register} setValue={setValue} saving={saving} settings={settings}
-            testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
-            onResetTest={whisperTest.reset}
-            onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
-            onClearKey={() => void requestClearKey('whisper_api_key')}
-          />
-
-          <div className="flex items-center justify-between pt-2">
-            {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
-            <Button type="submit" size="md" loading={saving} disabled={settings === null}>
-              {saving ? 'Saving...' : 'Save Settings'}
-            </Button>
-          </div>
-        </form>
-      </Paper>
-
+      <SettingsFormCard settings={settings} dataUpdatedAt={settingsQuery.dataUpdatedAt} loadError={settingsQuery.error} />
       <RecipeBackfillSection />
       <MobileShareCard />
       {settings && <ContainerEnvironmentCard settings={settings} />}

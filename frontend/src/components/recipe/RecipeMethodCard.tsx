@@ -174,7 +174,7 @@ export function RecipeMethodCard({
   const scaled = isScaled(scaleFactor);
 
   return (
-    <Paper component="section" withBorder p="lg" className="space-y-4 border-border-warm">
+    <Paper component="section" withBorder p="lg" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-xl font-semibold text-ink">Method</h2>

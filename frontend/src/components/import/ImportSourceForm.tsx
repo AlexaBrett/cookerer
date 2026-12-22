@@ -60,7 +60,7 @@ export function ImportSourceForm({
       : 'Extracting recipe...';
 
   return (
-    <Paper withBorder p="lg" className="border-border-warm">
+    <Paper withBorder p="lg">
       <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
         {mode === 'paste' ? (
           <>

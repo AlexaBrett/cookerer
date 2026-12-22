@@ -10,14 +10,19 @@ export const isAbortError = (err: unknown): boolean => err instanceof DOMExcepti
 
 export const errMsg = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 
-export function getSafeExternalUrl(raw: string | null | undefined): string | null {
-  if (!raw) return null;
+export function parseUrl(raw: string | null | undefined): URL | null {
+  const cleaned = raw?.trim();
+  if (!cleaned) return null;
   try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+    return new URL(cleaned);
   } catch {
     return null;
   }
+}
+
+export function getSafeExternalUrl(raw: string | null | undefined): string | null {
+  const parsed = parseUrl(raw);
+  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.toString() : null;
 }
 
 export function groupIngredients(ingredients: IngredientItem[]): [string, IngredientItem[]][] {
