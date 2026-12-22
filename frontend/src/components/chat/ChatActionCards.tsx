@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@mantine/core';
 import { useTimeout } from '@mantine/hooks';
 import { ArrowRight, Check, Clock, NotebookPen, Sparkles } from 'lucide-react';
@@ -36,18 +36,20 @@ function TimerActionButton({
 }
 
 function SaveNoteActionCard({
-  noteText, versionNumber, alreadySaved, disabled, onSaveNote,
+  noteText, versionNumber, alreadySaved, hasSavedNoteSet, disabled, onSaveNote,
 }: {
-  noteText: string; versionNumber?: number; alreadySaved: boolean; disabled: boolean; onSaveNote: (content: string) => Promise<void>;
+  noteText: string; versionNumber?: number; alreadySaved: boolean; hasSavedNoteSet: boolean; disabled: boolean; onSaveNote: (content: string) => Promise<void>;
 }) {
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const savingRef = useRef(false);
   const verLabel = versionNumber ? `v${versionNumber}` : 'this version';
-  const isSaved = alreadySaved || justSaved;
+  const isSaved = hasSavedNoteSet ? alreadySaved : justSaved;
 
   const handleSave = async () => {
-    if (saving || isSaved) return;
+    if (savingRef.current || isSaved) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveErr(null);
     try {
@@ -56,6 +58,7 @@ function SaveNoteActionCard({
     } catch (err) {
       setSaveErr(errMsg(err, 'Could not save note. Try again.'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -140,6 +143,7 @@ export function AssistantMessageActions({
           noteText={noteAction}
           versionNumber={activeVersionNumber}
           alreadySaved={Boolean(savedNoteContents?.has(noteAction.trim()))}
+          hasSavedNoteSet={savedNoteContents !== undefined}
           disabled={isStreaming}
           onSaveNote={onSaveNote}
         />

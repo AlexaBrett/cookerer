@@ -42,7 +42,7 @@ function CoverPhotoBanner({
       <div className={`absolute right-3 top-3 flex items-center gap-1.5 transition ${hoverVis}`}>
         <FileButton resetRef={resetRef} accept={IMAGE_ACCEPT} onChange={(f) => { resetRef.current?.(); onUploadFile(f); }}>
           {(props) => (
-            <button type="button" {...props} disabled={busy} title="Upload a new photo" aria-label="Upload a new recipe photo" className={`${OVERLAY_BTN} text-ink hover:bg-white`}>
+            <button type="button" {...props} disabled={busy} title="Change recipe photo" aria-label="Change recipe photo" className={`${OVERLAY_BTN} text-ink hover:bg-white`}>
               {busyAction === 'upload' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Change
             </button>
           )}

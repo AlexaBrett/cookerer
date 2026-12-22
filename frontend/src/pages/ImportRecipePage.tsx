@@ -9,7 +9,7 @@ import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
 import { useAbortableTask } from '../hooks/useAbortableTask';
 import type { RecipeData } from '../types/recipe';
-import { parseShareTargetParams } from '../utils/importUrlHelpers';
+import { extractFirstHttpUrl, parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { errMsg } from '../utils/recipeHelpers';
 
@@ -79,10 +79,11 @@ export function ImportRecipePage() {
     async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: TranscribeMode) => {
       resetPhotoState();
       setParseError(null);
+      const resolvedUrl = extractFirstHttpUrl(targetUrl) ?? targetUrl.trim();
       const res = await parseTask.run(
         (sig) =>
           api.parseIngest(
-            targetMode === 'url' ? { url: targetUrl.trim(), transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: targetUrl.trim() },
+            targetMode === 'url' ? { url: resolvedUrl, transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: resolvedUrl },
             sig
           ),
         {
@@ -195,7 +196,7 @@ export function ImportRecipePage() {
         </p>
       </div>
 
-      {!parsedDraft && <ImportModeTabs mode={mode} onSelect={switchMode} />}
+      {!parsedDraft && <ImportModeTabs mode={mode} disabled={createMutation.isPending} onSelect={switchMode} />}
 
       {!parsedDraft && mode !== 'manual' && (
         <ImportSourceForm
@@ -223,7 +224,7 @@ export function ImportRecipePage() {
                 <span>
                   <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
                 </span>
-                <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink focus-ring">
+                <button type="button" disabled={createMutation.isPending} onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
                   {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
                 </button>
               </div>

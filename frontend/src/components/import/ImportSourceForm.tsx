@@ -1,6 +1,6 @@
 import { Alert, Button, Paper, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react';
-import { isSocialVideoUrl } from '../../utils/importUrlHelpers';
+import { extractFirstHttpUrl, isSocialVideoUrl } from '../../utils/importUrlHelpers';
 
 export type ImportMode = 'paste' | 'url' | 'manual';
 export type TranscribeMode = 'auto' | 'always' | 'never';
@@ -17,12 +17,13 @@ const TRANSCRIBE_TABS = [
   { value: 'never', label: 'Off' },
 ];
 
-export function ImportModeTabs({ mode, onSelect }: { mode: ImportMode; onSelect: (m: ImportMode) => void }) {
+export function ImportModeTabs({ mode, disabled = false, onSelect }: { mode: ImportMode; disabled?: boolean; onSelect: (m: ImportMode) => void }) {
   return (
     <SegmentedControl
       fullWidth
       size="md"
       color="ink.9"
+      disabled={disabled}
       data={MODE_TABS}
       value={mode}
       onChange={(v) => onSelect(v as ImportMode)}
@@ -52,10 +53,11 @@ export function ImportSourceForm({
   mode, rawText, pasteSourceUrl, scrapeUrl, transcribeMode, parsing, parseError,
   onChangeRawText, onChangePasteSourceUrl, onChangeScrapeUrl, onChangeTranscribeMode, onSwitchManual, onSubmit,
 }: ImportSourceFormProps) {
+  const resolvedUrl = extractFirstHttpUrl(scrapeUrl) ?? scrapeUrl.trim();
   const canSubmit = mode === 'paste' ? Boolean(rawText.trim()) : Boolean(scrapeUrl.trim());
   const submitLabel = !parsing
     ? 'Extract Recipe'
-    : mode === 'url' && isSocialVideoUrl(scrapeUrl.trim())
+    : mode === 'url' && isSocialVideoUrl(resolvedUrl)
       ? 'Fetching Reel & extracting recipe...'
       : 'Extracting recipe...';
 

@@ -140,7 +140,7 @@ export function useRecipeDetailActions({
       chat.setError(null);
     },
     onSuccess: (_, targetId) => {
-      chat.setMessages([]);
+      if (mountedRef.current) chat.setMessages([]);
       queryClient.setQueriesData<ChatHistoryOut>(
         { queryKey: queryKeys.chatAll(targetId) },
         (prev) => (prev ? { ...prev, messages: [] } : prev)
@@ -272,12 +272,13 @@ export function useRecipeDetailActions({
   };
 
   const handleClearChat = () => {
-    if (id) clearChatMutation.mutate(id);
+    if (id && !clearChatMutation.isPending) clearChatMutation.mutate(id);
   };
 
   return {
     generatingPrep: prepTask.running,
     syncingModes: syncTask.running,
+    clearingChat: clearChatMutation.isPending,
     thumbAction,
     abortPrep: prepTask.abort,
     abortInFlightRecipeTasks,

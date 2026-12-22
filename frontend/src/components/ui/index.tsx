@@ -12,12 +12,17 @@ export interface ConfirmOptions {
   tone?: 'danger' | 'primary';
 }
 
+let confirmModalOpen = false;
+
 export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
+  if (confirmModalOpen) return Promise.resolve(false);
+  confirmModalOpen = true;
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
+      confirmModalOpen = false;
       resolve(ok);
     };
     modals.openConfirmModal({

@@ -1,10 +1,29 @@
 import { parseUrl } from './recipeHelpers.ts';
 
+function stripTrailingUrlPunct(candidate: string): string {
+  let out = candidate;
+  while (out.length > 0) {
+    const last = out[out.length - 1];
+    if ('.,!?;:\'"'.includes(last)) {
+      out = out.slice(0, -1);
+      continue;
+    }
+    if (last === ')' && (out.match(/\)/g)?.length ?? 0) > (out.match(/\(/g)?.length ?? 0)) {
+      out = out.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return out;
+}
+
 export function extractFirstHttpUrl(raw: string): string | null {
   const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`[\]']+/i);
   if (!match) return null;
-  const parsed = parseUrl(match[0].replace(/[.,)!?;:'"]+$/, ''));
-  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.toString() : null;
+  const parsed = parseUrl(stripTrailingUrlPunct(match[0]));
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null;
+  if (parsed.username || parsed.password) return null;
+  return parsed.toString();
 }
 
 const INSTAGRAM_HOSTS = new Set(['instagram.com', 'www.instagram.com', 'm.instagram.com']);

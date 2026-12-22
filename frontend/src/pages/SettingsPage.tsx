@@ -82,6 +82,12 @@ function SettingsFormCard({
   const [savedToast, setSavedToast] = useState(false);
   const { start: scheduleHideToast, clear: clearHideToast } = useTimeout(() => setSavedToast(false), 3000);
   const hydratedAtRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const loadModels = useCallback(
     (url: string) =>
@@ -190,6 +196,7 @@ function SettingsFormCard({
       queryClient.setQueryData(queryKeys.settings, updated);
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
+      if (!mountedRef.current) return;
       const map = {
         gemini_api_key: [geminiTest, 'geminiApiKeyInput'] as const,
         anthropic_api_key: [anthropicTest, 'anthropicApiKeyInput'] as const,
@@ -199,7 +206,7 @@ function SettingsFormCard({
       map[0].reset();
       setValue(map[1], '');
     },
-    onError: (err) => setSaveError(errMsg(err, 'Failed to clear API key.')),
+    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear API key.')); },
   });
 
   const saveMutation = useMutation({
@@ -209,13 +216,14 @@ function SettingsFormCard({
       queryClient.setQueryData(queryKeys.settings, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
+      if (!mountedRef.current) return;
       reset(toFormValues(updated));
       setSavedToast(true);
       refreshActiveProviderAfterSave(prev, updated, formData);
       clearHideToast();
       scheduleHideToast();
     },
-    onError: (err) => setSaveError(errMsg(err, 'Failed to save settings.')),
+    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.')); },
   });
 
   const saving = saveMutation.isPending || clearKeyMutation.isPending;
