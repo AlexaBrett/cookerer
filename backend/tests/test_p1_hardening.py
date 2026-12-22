@@ -428,3 +428,88 @@ async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_thr
         assert image_store.maybe_prune_orphaned_images(lambda: set(), force=True, min_interval_seconds=3600) == 1
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_p1_audit_regressions_cstep_sni_prep_ids_and_deleted_version(client, monkeypatch: pytest.MonkeyPatch):
+    from app.services import context_builder
+
+    # 1. Cookbook step notes render as "on cookbook step N" instead of raw cstep_* ID
+    ver = RecipeVersion(
+        id="ver_1",
+        recipe_id="rec_1",
+        version_number=1,
+        data_json=RecipeData(
+            title="Soup",
+            steps=[StepItem(id="step_1", text="Simmer")],
+            cookbook_steps=[StepItem(id="cstep_2", text="Simmer gently")],
+        ).model_dump(),
+    )
+    ing_names, step_labels = context_builder._build_target_lookup(ver)
+    assert context_builder._resolve_target_label("step", "cstep_2", ing_names, step_labels) == "on cookbook step 1"
+    assert context_builder._resolve_target_label("step", "step_1", ing_names, step_labels) == "on step 1"
+
+    # 2. _fetch_single_hop omits sni_hostname for IP literals (RFC 6066)
+    seen_extensions: list[dict] = []
+
+    def capture_ext(req: httpx.Request) -> httpx.Response:
+        seen_extensions.append(dict(req.extensions))
+        return httpx.Response(200, content=b"ok", headers={"content-type": "text/html"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture_ext)) as hc:
+        await safe_http._fetch_single_hop(
+            hc, "https://93.184.216.34/", ["https://93.184.216.34/"], {"Host": "93.184.216.34"}, "93.184.216.34",
+            max_bytes=1024, allowed_content_types=None, oversize_exc_factory=None,
+        )
+    assert "sni_hostname" not in seen_extensions[0]
+
+    # 3. sync_recipe_modes("cookbook") preserves prep_task IDs & ingredient_ids
+    cfg = LLMConfig(provider="ollama", ollama_base_url="http://localhost:11434", ollama_model="llama3")
+    base = RecipeData(
+        title="Soup",
+        ingredients=[IngredientItem(id="ing_tom", item="tomatoes", amount="500", unit="g")],
+        prep_tasks=[PrepTaskItem(id="prep_keep", text="Chop tomatoes", bowl="A", ingredient_ids=["ing_tom"])],
+        steps=[StepItem(id="step_1", text="Simmer.")],
+        cookbook_steps=[StepItem(id="cstep_1", text="Chop tomatoes and simmer.")],
+    )
+
+    async def fake_sync(config, messages, response_model, temperature=0.2):
+        if "prep_tasks" in response_model.model_fields:
+            return response_model(
+                prep_tasks=[PrepTaskItem(id="prep_new", text="Chop tomatoes", bowl="A")],
+                steps=[StepItem(id="step_new", text="Simmer.")],
+            )
+        return response_model(matches=True)
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_sync)
+    synced, verified, _ = await mode_parity.sync_recipe_modes(cfg, base, source_mode="cookbook")
+    assert verified is True
+    assert synced.prep_tasks[0].id == "prep_keep"
+    assert synced.prep_tasks[0].ingredient_ids == ["ing_tom"]
+
+    # 4. Mid-stream deleted version falls back to version_id=None instead of FK IntegrityError
+    tc, SessionLocal = client
+    rid, vid, _, _ = _create_recipe(tc)
+    v2 = tc.post(
+        f"/api/recipes/{rid}/versions",
+        json={"data": {"title": "Tomato Soup v2", "ingredients": [], "steps": [{"text": "Boil"}]}, "change_summary": "v2"},
+    )
+    assert v2.status_code == 201
+    v2_id = v2.json()["id"]
+
+    async def delete_v2_mid_stream(**_kwargs):
+        with SessionLocal() as db:
+            rec = db.get(Recipe, rid)
+            if rec:
+                rec.active_version_id = vid
+            v2_obj = db.get(RecipeVersion, v2_id)
+            if v2_obj:
+                db.delete(v2_obj)
+            db.commit()
+        yield "Still saved cleanly."
+
+    monkeypatch.setattr(llm_client, "chat_stream", delete_v2_mid_stream)
+    resp = tc.post(f"/api/recipes/{rid}/chat", json={"message": "Still ok?", "version_id": v2_id})
+    assert resp.status_code == 200
+    assert "Still saved cleanly." in resp.text
+    assert '"type": "done"' in resp.text

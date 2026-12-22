@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 import app.db as db_module
 from app.config import LLMConfig, get_effective_llm_config, settings
 from app.db import get_db
-from app.models import ChatMessage, Recipe, new_id, utcnow
+from app.models import ChatMessage, Recipe, RecipeVersion, new_id, utcnow
 from app.routers.recipes import load_recipe_and_version
 from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, UpdateChatRequest, ensure_item_ids
 from app.services import chat_url_context, llm_client
@@ -29,6 +30,7 @@ from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.kitchen_math import compute_verified_kitchen_math, format_live_scale_context
 
 router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
+logger = logging.getLogger(__name__)
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
 
 
@@ -150,23 +152,20 @@ def _persist_chat_turn(
 ) -> dict:
     """Persist the user and assistant messages atomically once streaming succeeds."""
     with db_module.db_session() as db:
-        try:
-            user_msg = ChatMessage(
-                id=user_msg_id, recipe_id=recipe_id, version_id=version_id,
-                role="user", content=user_text, model_used=model, created_at=user_created_at,
-            )
-            assistant_created_at = max(utcnow(), user_created_at + timedelta(microseconds=1))
-            assistant_msg = ChatMessage(
-                recipe_id=recipe_id, version_id=version_id,
-                role="assistant", content=assistant_content, model_used=model, created_at=assistant_created_at,
-            )
-            db.add_all([user_msg, assistant_msg])
-            db.commit()
-            db.refresh(assistant_msg)
-            return _to_chat_out(assistant_msg).model_dump(mode="json")
-        except Exception:
-            db.rollback()
-            raise
+        resolved_version_id = version_id if (version_id and db.get(RecipeVersion, version_id)) else None
+        user_msg = ChatMessage(
+            id=user_msg_id, recipe_id=recipe_id, version_id=resolved_version_id,
+            role="user", content=user_text, model_used=model, created_at=user_created_at,
+        )
+        assistant_created_at = max(utcnow(), user_created_at + timedelta(microseconds=1))
+        assistant_msg = ChatMessage(
+            recipe_id=recipe_id, version_id=resolved_version_id,
+            role="assistant", content=assistant_content, model_used=model, created_at=assistant_created_at,
+        )
+        db.add_all([user_msg, assistant_msg])
+        db.commit()
+        db.refresh(assistant_msg)
+        return _to_chat_out(assistant_msg).model_dump(mode="json")
 
 
 def _sse(payload: dict) -> str:
@@ -198,9 +197,8 @@ def _stream_chat_response(
                     total_urls_found=total_urls,
                     cookies_path=settings.ytdlp_cookies_path,
                 )
-            except asyncio.CancelledError:
-                raise
-            except Exception:
+            except Exception as exc:
+                logger.warning("Failed to fetch referenced URL context for chat: %s", exc)
                 url_block = ""
             if url_block and chat_messages and chat_messages[0].get("role") == "system":
                 chat_messages[0]["content"] += url_block
@@ -214,6 +212,7 @@ def _stream_chat_response(
             yield _sse({"type": "error", "error": str(exc)})
             return
         except Exception as exc:
+            logger.exception("Unexpected error during chat stream")
             yield _sse({"type": "error", "error": f"Unexpected stream error: {type(exc).__name__}"})
             return
 
@@ -223,6 +222,7 @@ def _stream_chat_response(
         try:
             assistant_out = await finalize_reply(full_reply)
         except Exception as exc:
+            logger.exception("Failed to persist chat reply")
             yield _sse({"type": "error", "error": f"Failed to save reply: {type(exc).__name__}"})
             return
         yield _sse({"type": "done", "assistant_message": assistant_out})

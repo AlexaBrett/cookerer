@@ -56,14 +56,17 @@ function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: 
   if (!trimmed.startsWith('data:')) return false;
   const jsonStr = trimmed.slice(5).trim();
   if (!jsonStr) return false;
+  let evt: Record<string, unknown>;
   try {
-    const evt = JSON.parse(jsonStr);
-    if (evt.type === 'start') callbacks.onStart?.(evt.user_message, evt.context_summary);
-    else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
-    else if (evt.type === 'token') callbacks.onToken(evt.token);
-    else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message); return true; }
-    else if (evt.type === 'error') { callbacks.onError?.(evt.error); return true; }
-  } catch { /* ignore partial/malformed chunk */ }
+    evt = JSON.parse(jsonStr) as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+  if (evt.type === 'start') callbacks.onStart?.(evt.user_message as ChatMessageOut, evt.context_summary as ChatContextSummary);
+  else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
+  else if (evt.type === 'token') callbacks.onToken(evt.token as string);
+  else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message as ChatMessageOut); return true; }
+  else if (evt.type === 'error') { callbacks.onError?.(evt.error as string); return true; }
   return false;
 }
 

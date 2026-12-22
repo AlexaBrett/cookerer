@@ -278,9 +278,10 @@ async def _fetch_single_hop(
 ) -> tuple[bytes, str, str] | str:
     """Try each pinned IP for one hop; returns (bytes, orig_url, encoding) or a redirect target URL."""
     last_connect_err: Exception | None = None
+    extensions = {"sni_hostname": ascii_sni} if ascii_sni and not _is_ip_literal(ascii_sni) else {}
     for pinned_url in pinned_urls:
         try:
-            async with client.stream("GET", pinned_url, headers=req_headers, extensions={"sni_hostname": ascii_sni}) as resp:
+            async with client.stream("GET", pinned_url, headers=req_headers, extensions=extensions) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     if not (location := resp.headers.get("location")):
                         raise ValueError("Redirect response missing Location header.")

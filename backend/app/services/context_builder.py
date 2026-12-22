@@ -198,26 +198,30 @@ def format_recipe_markdown(data: RecipeData, version_number: int, label: str = "
     return "\n".join(lines)
 
 
-def _build_target_lookup(ver: RecipeVersion) -> tuple[dict[str, str], dict[str, int]]:
+def _build_target_lookup(ver: RecipeVersion) -> tuple[dict[str, str], dict[str, str]]:
     try:
         data = RecipeData.model_validate(ver.data_json)
+        step_labels = {step.id: f"step {idx}" for idx, step in enumerate(data.steps, start=1) if step.id}
+        for idx, step in enumerate(data.cookbook_steps, start=1):
+            if step.id and step.id not in step_labels:
+                step_labels[step.id] = f"cookbook step {idx}"
         return (
             {ing.id: ing.item for ing in data.ingredients if ing.id},
-            {step.id: idx for idx, step in enumerate(data.steps, start=1) if step.id},
+            step_labels,
         )
     except ValidationError:
         return {}, {}
 
 
 def _resolve_target_label(
-    target_type: str, target_id: str | None, ing_names: dict[str, str], step_nums: dict[str, int]
+    target_type: str, target_id: str | None, ing_names: dict[str, str], step_labels: dict[str, str]
 ) -> str:
     if not target_id or target_type == "recipe":
         return ""
     if target_type == "ingredient" and target_id in ing_names:
         return f"on ingredient '{ing_names[target_id]}'"
-    if target_type == "step" and target_id in step_nums:
-        return f"on step {step_nums[target_id]}"
+    if target_type == "step" and target_id in step_labels:
+        return f"on {step_labels[target_id]}"
     return f"on {target_type} {target_id}"
 
 

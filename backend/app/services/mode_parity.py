@@ -122,7 +122,7 @@ def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> lis
 
 def _merge_prep_metadata(cand: PrepTaskItem, matched: PrepTaskItem, used_ids: set[str]) -> PrepTaskItem:
     patch: dict[str, object] = {}
-    if not cand.id.strip() and matched.id and matched.id not in used_ids:
+    if matched.id and matched.id not in used_ids and cand.id.strip() != matched.id:
         patch["id"] = matched.id
     if not cand.ingredient_ids and matched.ingredient_ids:
         patch["ingredient_ids"] = list(matched.ingredient_ids)
@@ -240,7 +240,11 @@ async def sync_recipe_modes(
             raise llm_client.LLMError("AI did not return any cooking steps to sync.")
         candidate = sanitize_recipe_step_bowls(
             base.model_copy(
-                update={"prep_tasks": env.prep_tasks, "steps": _preserve_step_ids(base.steps, env.steps), "mode_sync_stale": ""}
+                update={
+                    "prep_tasks": _preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
+                    "steps": _preserve_step_ids(base.steps, env.steps),
+                    "mode_sync_stale": "",
+                }
             )
         )
 
