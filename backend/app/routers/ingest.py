@@ -31,6 +31,10 @@ async def generate_mise_en_place(recipe_id: str, payload: MiseEnPlaceGenerateReq
 @router.post("/recipes/sync-modes", response_model=ModeSyncResponse)
 async def sync_recipe_modes(payload: ModeSyncRequest):
     """Regenerate the opposite viewing mode from a user-edited RecipeData and verify parity."""
+    if payload.source_mode == "cookbook" and not payload.data.cookbook_steps:
+        raise HTTPException(status_code=422, detail="Cannot sync from Cookbook mode because there are no cookbook steps.")
+    if payload.source_mode == "mise_en_place" and not payload.data.steps:
+        raise HTTPException(status_code=422, detail="Cannot sync from Mise en Place mode because there are no steps.")
     llm_cfg = await asyncio.to_thread(read_effective_llm_config)
     try:
         synced, parity_verified, parity_notes = await mode_parity.sync_recipe_modes(

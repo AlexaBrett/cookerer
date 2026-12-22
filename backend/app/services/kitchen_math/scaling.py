@@ -20,7 +20,7 @@ from .conversions import (
 )
 from .densities import MASS_TO_GRAMS
 
-_LIVE_SCALE_EPS = 1e-4 - 1e-12
+LIVE_SCALE_EPS = 1e-4 - 1e-12
 _THOUSANDS_COMMA_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?=\.\d+|(?![\d,]))")
 _LEADING_DOT_RE = re.compile(r"(^|[\s\-–—]|to)\.(\d+)", re.IGNORECASE)
 _INLINE_NOTE_UNITS = (
@@ -71,7 +71,7 @@ _SERVINGS_NON_YIELD_RE = re.compile(
 
 def _format_live_factor(factor: float) -> str:
     base = format_kitchen_number(factor, allow_fractions=False)
-    if abs(factor - 1.0) >= _LIVE_SCALE_EPS and base == "1":
+    if abs(factor - 1.0) >= LIVE_SCALE_EPS and base == "1":
         exact = format_fixed_decimal(factor, 3)
         return f"{format_fixed_decimal(factor, 4) if exact == '1' else exact}×"
     return f"{base}×"
@@ -180,7 +180,7 @@ def _resolve_note_match(text: str, m: re.Match[str]):
 
 
 def scale_inline_note_measurements(text: str, factor: float) -> str:
-    if not text or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if not text or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return text
     out: list[str] = []
     pos = 0
@@ -292,7 +292,7 @@ def extract_primary_servings(servings: str | None) -> float | None:
 
 def scale_servings_label(servings: str, factor: float) -> str:
     clean, chosen = _find_primary_servings_candidate(servings)
-    if not chosen or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if not chosen or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return clean
     if chosen.num_b is not None:
         hi_str = format_kitchen_number(chosen.num_b * factor, allow_fractions=False)
@@ -318,7 +318,7 @@ def format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_n
 
 def format_live_scale_context(recipe_data: RecipeData, factor: float | None) -> str:
     """Return a system-prompt block when the user is viewing/cooking a temporary scaled view."""
-    if factor is None or not valid_scale_factor(factor) or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if factor is None or not valid_scale_factor(factor) or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return ""
     factor_label = _format_live_factor(factor)
     servings_note = ""

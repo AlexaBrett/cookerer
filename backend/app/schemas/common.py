@@ -21,9 +21,17 @@ def coerce_opt_str(v: Any) -> str | None:
 def validate_http_url(v: Any) -> str | None:
     if v is None or not (cleaned := str(v).strip()):
         return None
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("URL must use http:// or https:// with a valid host and port.") from exc
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("URL must use http:// or https:// with a valid host.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URL must not include embedded credentials.")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("URL port must be between 1 and 65535.")
     return cleaned
 
 

@@ -69,8 +69,11 @@ def _valid_http_url(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip()
-    parsed = urlparse(cleaned)
-    return cleaned if parsed.scheme in ("http", "https") and parsed.netloc else None
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return None
+    return cleaned if parsed.scheme in ("http", "https") and parsed.hostname else None
 
 
 def _pick_thumbnail_url(info: dict) -> str | None:
@@ -101,8 +104,8 @@ async def _build_common_ytdlp_args(
             args.extend(["--cookies", str(temp_cookies)])
         except OSError as exc:
             if strict_cookies:
-                raise ValueError(
-                    f"Could not read cookies file at {cookies_path} ({type(exc).__name__}). "
+                raise OSError(
+                    f"Could not read cookies file ({type(exc).__name__}). "
                     "Check file permissions on the mounted cookies.txt."
                 ) from exc
     return args
@@ -179,15 +182,16 @@ def is_social_video_url(raw_url: str) -> bool:
     cleaned = (raw_url or "").strip()
     if not cleaned or _has_unsafe_url_chars(cleaned):
         return False
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError:
+        return False
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
     if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return False
-    try:
-        if parsed.port not in (None, 80, 443):
-            return False
-    except ValueError:
+    if port not in (None, 80, 443):
         return False
     return _matches_social_host_path(parsed.hostname.lower().rstrip("."), (parsed.path or "").lower())
 
@@ -231,7 +235,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
             start_new_session=(os.name == "posix"),
         )
     except FileNotFoundError as exc:
-        raise ValueError(
+        raise FileNotFoundError(
             "yt-dlp is not installed on the server. Rebuild the container or install yt-dlp."
         ) from exc
 

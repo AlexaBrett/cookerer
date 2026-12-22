@@ -75,6 +75,12 @@ def build_version_summary(ver: RecipeVersion, notes_count: int = 0) -> VersionSu
 
 
 def build_version_detail(ver: RecipeVersion) -> VersionDetailOut:
+    diff_obj: RecipeDiff | None = None
+    if ver.diff_from_parent_json:
+        try:
+            diff_obj = RecipeDiff.model_validate(ver.diff_from_parent_json)
+        except ValidationError:
+            logger.warning("Ignoring invalid stored diff_from_parent_json on version %s", ver.id)
     return VersionDetailOut(
         id=ver.id,
         recipe_id=ver.recipe_id,
@@ -82,7 +88,7 @@ def build_version_detail(ver: RecipeVersion) -> VersionDetailOut:
         label=ver.label,
         parent_version_id=ver.parent_version_id,
         data=RecipeData.model_validate(ver.data_json),
-        diff_from_parent=RecipeDiff.model_validate(ver.diff_from_parent_json) if ver.diff_from_parent_json else None,
+        diff_from_parent=diff_obj,
         change_summary=ver.change_summary,
         created_at=ver.created_at,
     )

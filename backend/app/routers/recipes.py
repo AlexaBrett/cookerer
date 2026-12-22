@@ -17,6 +17,7 @@ from app.schemas import (
     RecipeUpdate,
     ThumbnailFetchRequest,
 )
+from app.routers.images import run_image_acquire
 from app.services import image_store
 from app.services.prep_planner import ensure_item_ids
 from app.services.recipe_repo import (
@@ -135,12 +136,7 @@ def _save_recipe_thumbnail(recipe_id: str, new_filename: str) -> RecipeDetailOut
 
 
 async def _apply_thumbnail(recipe_id: str, acquire: Callable[[], Awaitable[str]]) -> RecipeDetailOut:
-    try:
-        filename = await acquire()
-    except image_store.ImageTooLargeError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    filename = await run_image_acquire(acquire)
     return await asyncio.to_thread(_save_recipe_thumbnail, recipe_id, filename)
 
 

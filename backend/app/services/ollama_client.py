@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.services.llm_http import (
     LLMError,
     check_connection_from_lister,
+    extract_api_error_message,
     parse_structured_json,
     request_json_object,
 )
@@ -45,20 +46,18 @@ async def _ensure_ollama_host_safe(
 
 
 async def _prepare_request(
-    base_url: str, timeout: httpx.Timeout, transport: httpx.AsyncBaseTransport | None
-) -> tuple[str, list[str], dict[str, str], dict[str, Any], dict[str, Any]]:
+    base_url: str, transport: httpx.AsyncBaseTransport | None
+) -> tuple[str, list[str], dict[str, str], dict[str, Any]]:
     try:
         safe_url = validate_ollama_base_url(base_url)
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
     pinned_bases, host_headers, extensions = await _ensure_ollama_host_safe(safe_url, transport=transport)
-    return safe_url, pinned_bases, host_headers, extensions, make_client_kwargs(timeout, transport)
+    return safe_url, pinned_bases, host_headers, extensions
 
 
 async def list_models(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
-    safe_url, pinned_bases, host_headers, extensions, _ = await _prepare_request(
-        base_url, httpx.Timeout(10.0), transport
-    )
+    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
     payload = await request_json_object(
         "GET", pinned_bases, path="/api/tags", headers=host_headers, extensions=extensions,
         timeout=httpx.Timeout(10.0), label=f"Ollama at {safe_url}", error_cls=OllamaError, transport=transport,
@@ -96,9 +95,7 @@ async def chat_structured(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
     """Call Ollama /api/chat with JSON-schema constrained structured output."""
-    safe_url, pinned_bases, host_headers, extensions, _ = await _prepare_request(
-        base_url, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
-    )
+    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
     payload = {
         "model": model, "messages": messages, "stream": False,
         "format": response_model.model_json_schema(), "options": {"temperature": temperature},
@@ -125,9 +122,8 @@ async def chat_stream(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[str]:
     """Stream tokens from Ollama /api/chat, checking mid-stream errors and clean completion."""
-    safe_url, pinned_bases, host_headers, extensions, client_kwargs = await _prepare_request(
-        base_url, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
-    )
+    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
+    client_kwargs = make_client_kwargs(httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport)
     payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
     saw_done = False
 
@@ -137,8 +133,8 @@ async def chat_stream(
                 client, "POST", pinned_bases, "/api/chat", headers=host_headers, extensions=extensions, json=payload
             ) as resp:
                 if resp.status_code >= 300:
-                    body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
-                    raise OllamaError(f"Ollama returned HTTP {resp.status_code}: {body}")
+                    body = (await resp.aread()).decode("utf-8", errors="ignore")
+                    raise OllamaError(f"Ollama returned HTTP {resp.status_code}: {extract_api_error_message(body)}")
                 async for line in resp.aiter_lines():
                     if not line.strip() or not isinstance(chunk := json.loads(line), dict):
                         continue

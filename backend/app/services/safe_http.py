@@ -238,8 +238,9 @@ async def request_pinned(
             return await client.request(method, f"{base}{path}", headers=headers, extensions=extensions, **kwargs)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             last_err = exc
-    assert last_err is not None
-    raise last_err
+    if last_err is not None:
+        raise last_err
+    raise ValueError("Could not connect to any resolved address.")
 
 
 @asynccontextmanager
@@ -270,8 +271,9 @@ async def stream_pinned(
         else:
             await cm.__aexit__(None, None, None)
         return
-    assert last_err is not None
-    raise last_err
+    if last_err is not None:
+        raise last_err
+    raise ValueError("Could not connect to any resolved address.")
 
 
 def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
@@ -296,11 +298,27 @@ def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) 
         raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
 
 
-def _looks_like_image_magic(raw: bytes) -> bool:
-    return (
-        raw.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a"))
-        or (len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
-    )
+class UnsupportedContentTypeError(ValueError):
+    """Raised when an HTTP response's Content-Type (or sniffed magic bytes) is not allowed."""
+
+    def __init__(self, content_type: str, expected_label: str = "a supported resource") -> None:
+        self.content_type = content_type.lower()
+        super().__init__(f"Unsupported content type '{self.content_type}'. Expected {expected_label}.")
+
+
+def detect_image_extension(raw_bytes: bytes) -> str | None:
+    """Validate image binary format from magic bytes (never trust URL extension or SVG)."""
+    if len(raw_bytes) < 12:
+        return None
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "webp"
+    if raw_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    return None
 
 
 async def _read_capped_response(
@@ -308,11 +326,12 @@ async def _read_capped_response(
     max_bytes: int,
     allowed_content_types: tuple[str, ...] | None,
     oversize_exc_factory: Callable[[], Exception] | None,
+    expected_label: str = "a supported resource",
 ) -> tuple[bytes, str]:
     resp.raise_for_status()
     ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
     if allowed_content_types is not None and ctype and ctype not in allowed_content_types:
-        raise ValueError(f"Unsupported content type '{ctype}'. Expected an HTML recipe page.")
+        raise UnsupportedContentTypeError(ctype, expected_label)
     chunks: list[bytes] = []
     total_bytes = 0
     checked_headerless = False
@@ -323,8 +342,8 @@ async def _read_capped_response(
         chunks.append(chunk)
         if allowed_content_types is not None and not ctype and not checked_headerless and total_bytes >= 12:
             checked_headerless = True
-            if _looks_like_image_magic(b"".join(chunks)[:12]):
-                raise ValueError("Unsupported content type 'application/octet-stream'. Expected an HTML recipe page.")
+            if detect_image_extension(b"".join(chunks)[:12]) is not None:
+                raise UnsupportedContentTypeError("application/octet-stream", expected_label)
     return b"".join(chunks), (resp.encoding or "utf-8")
 
 
@@ -338,6 +357,7 @@ async def _fetch_single_hop(
     max_bytes: int,
     allowed_content_types: tuple[str, ...] | None,
     oversize_exc_factory: Callable[[], Exception] | None,
+    expected_label: str = "a supported resource",
 ) -> tuple[bytes, str, str] | str:
     """Try each pinned IP for one hop; returns (bytes, orig_url, encoding) or a redirect target URL."""
     last_connect_err: Exception | None = None
@@ -349,7 +369,9 @@ async def _fetch_single_hop(
                     if not (location := resp.headers.get("location")):
                         raise ValueError("Redirect response missing Location header.")
                     return urljoin(orig_url, location)
-                body, encoding = await _read_capped_response(resp, max_bytes, allowed_content_types, oversize_exc_factory)
+                body, encoding = await _read_capped_response(
+                    resp, max_bytes, allowed_content_types, oversize_exc_factory, expected_label
+                )
                 return body, orig_url, encoding
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             last_connect_err = exc
@@ -368,6 +390,7 @@ async def fetch_public_bytes(
     wall_timeout_seconds: float | None = None,
     allowed_ports: tuple[int, ...] | None = None,
     allowed_content_types: tuple[str, ...] | None = None,
+    expected_label: str = "a supported resource",
     oversize_exc_factory: Callable[[], Exception] | None = None,
     referer_fn: Callable[[str], str | None] | None = None,
     resolver: UrlResolver | None = None,
@@ -401,6 +424,7 @@ async def fetch_public_bytes(
                     max_bytes=max_bytes,
                     allowed_content_types=allowed_content_types,
                     oversize_exc_factory=oversize_exc_factory,
+                    expected_label=expected_label,
                 )
                 if isinstance(hop_result, str):
                     client.cookies.clear()

@@ -526,7 +526,7 @@ def test_photo_upload_and_direct_image_url_endpoints(
 
     # 3) Direct image URL (non-HTML Content-Type: image/jpeg) works on both /thumbnail/fetch and /images/fetch
     async def fake_direct_image_page(url: str, transport=None):
-        raise ValueError("Unsupported content type 'image/jpeg'. Expected an HTML recipe page.")
+        raise safe_http.UnsupportedContentTypeError("image/jpeg", "an HTML recipe page")
 
     async def fake_download_direct(image_url: str, *, referer=None, transport=None, raise_on_error=False):
         fname = f"{'d' * 32}.jpg"

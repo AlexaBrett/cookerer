@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import mimetypes
 from functools import partial
 from pathlib import Path
@@ -51,7 +50,7 @@ def _auth_headers(api_key: str) -> dict[str, str]:
 def _extract_models(resp: httpx.Response) -> list[str]:
     try:
         data = resp.json()
-    except (json.JSONDecodeError, ValueError):
+    except ValueError:
         return []
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         return []
@@ -109,7 +108,7 @@ def _parse_whisper_response(resp: httpx.Response) -> str:
     else:
         try:
             payload = resp.json()
-        except (json.JSONDecodeError, ValueError) as exc:
+        except ValueError as exc:
             raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
         if not isinstance(payload, dict):
             raise WhisperError("Whisper returned a non-object JSON payload.")

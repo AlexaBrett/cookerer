@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from urllib.parse import urlparse
 
@@ -46,6 +45,8 @@ from app.services.prompts import (
     PREP_BOWL_RULES,
 )
 from app.services.recipe_repo import load_recipe_and_version
+
+logger = logging.getLogger(__name__)
 
 _PARSE_SYSTEM_PROMPT = (
     "You are a precise culinary recipe extractor.\n"
@@ -183,9 +184,16 @@ async def _extract_url_source(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-logger = logging.getLogger(__name__)
+    except FileNotFoundError as exc:
+        if exc.filename is None:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.exception("URL extraction failed with FileNotFoundError")
+        raise HTTPException(status_code=500, detail="Could not read server files while extracting recipe.") from exc
+    except OSError as exc:
+        if exc.filename is None:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("URL extraction failed with OSError")
+        raise HTTPException(status_code=500, detail="Could not read server files while extracting recipe.") from exc
 
 
 async def _fetch_thumbnail_best_effort(
@@ -210,9 +218,8 @@ async def _cleanup_thumbnail_task(thumb_task: asyncio.Task[str | None] | None, r
         return
     if not thumb_task.done():
         thumb_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await thumb_task
-    elif not returned_image and not thumb_task.cancelled() and not thumb_task.exception():
+        await asyncio.gather(thumb_task, return_exceptions=True)
+    if not returned_image and not thumb_task.cancelled() and not thumb_task.exception():
         if orphan := thumb_task.result():
             await asyncio.to_thread(image_store.delete_image_file, orphan)
 
@@ -271,11 +278,12 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
     except llm_client.LLMError as exc:
         if jsonld_node is not None:
             try:
-                return await _build_response("jsonld_fallback", scraper.jsonld_to_recipe_data(jsonld_node))
-            except (ValidationError, ValueError, KeyError, TypeError) as fb_exc:
+                fallback_data = scraper.jsonld_to_recipe_data(jsonld_node)
+            except (ValidationError, ValueError) as fb_exc:
                 raise HTTPException(
                     status_code=422, detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}"
                 ) from fb_exc
+            return await _build_response("jsonld_fallback", fallback_data)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
         await _cleanup_thumbnail_task(thumb_task, returned_image)

@@ -190,7 +190,7 @@ async def _fetch_single_url_reference(
         )
         kind = "Structured Recipe JSON-LD" if jsonld_node is not None else "Web Page Text"
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
-    except Exception as exc:
+    except (ValueError, TimeoutError, httpx.HTTPError, OSError) as exc:
         logger.warning("Chat URL context fetch failed for %s: %s", url, exc)
         return FetchedUrlReference(url=url, error=_safe_fetch_error_reason(exc, is_social=is_social))
 

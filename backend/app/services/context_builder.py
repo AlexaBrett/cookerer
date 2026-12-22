@@ -12,7 +12,7 @@ from app.services.diff_engine import format_diff_for_llm
 DEFAULT_MAX_HISTORY_CHARS = 12000
 
 _ACTION_TAG_NAMES = r"(?:DRAFT_VERSION|APPLY_DRAFT|START_TIMER|SAVE_NOTE)"
-_ACTION_TAG_INNER = rf"\[\[\s*{_ACTION_TAG_NAMES}\s*:[\s\S]*?"
+_ACTION_TAG_INNER = rf"\[\[\s*{_ACTION_TAG_NAMES}\s*:(?:(?!\]\](?!\])|\[\[\s*{_ACTION_TAG_NAMES}\s*:)[\s\S])*?"
 _COMPLETE_CHAT_ACTION_TAG_RE = re.compile(
     rf"(?:(?:^|(?<=\s))`{_ACTION_TAG_INNER}\]\](?!\])`|{_ACTION_TAG_INNER}\]\](?!\]))",
     re.IGNORECASE,

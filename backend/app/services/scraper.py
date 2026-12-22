@@ -130,9 +130,12 @@ def format_jsonld_for_llm(node: dict) -> str:
 def _normalize_candidate_image_url(raw_url: Any, base_url: str = "") -> str | None:
     if not isinstance(raw_url, str) or not (cleaned := raw_url.strip()) or cleaned.startswith("data:"):
         return None
-    resolved = urljoin(base_url, cleaned) if base_url else cleaned
-    parsed = urlparse(resolved)
-    return resolved if parsed.scheme in ("http", "https") and parsed.netloc else None
+    try:
+        resolved = urljoin(base_url, cleaned) if base_url else cleaned
+        parsed = urlparse(resolved)
+    except ValueError:
+        return None
+    return resolved if parsed.scheme in ("http", "https") and parsed.hostname else None
 
 
 def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | None:
@@ -223,6 +226,7 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             wall_timeout_seconds=25.0,
             allowed_ports=(80, 443),
             allowed_content_types=_ALLOWED_CONTENT_TYPES,
+            expected_label="an HTML recipe page",
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
             transport=transport,
         )

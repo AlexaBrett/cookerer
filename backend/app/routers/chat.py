@@ -213,8 +213,8 @@ def _stream_chat_response(
                     total_urls_found=total_urls,
                     cookies_path=settings.ytdlp_cookies_path,
                 )
-            except Exception as exc:
-                logger.warning("Failed to fetch referenced URL context for chat: %s", exc)
+            except Exception:
+                logger.exception("Failed to fetch referenced URL context for chat")
                 url_block = ""
             if url_block and chat_messages and chat_messages[0].get("role") == "system":
                 chat_messages[0]["content"] += url_block

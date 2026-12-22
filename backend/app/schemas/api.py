@@ -13,7 +13,6 @@ from .common import (
     OptStrippedText,
     OptTrimmedStr,
     StrippedText,
-    validate_http_url,
     validate_http_url_or_empty,
 )
 from .diff import RecipeDiff

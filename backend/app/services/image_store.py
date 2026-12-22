@@ -13,11 +13,12 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import Request
-from starlette.requests import ClientDisconnect
+from sqlalchemy.exc import SQLAlchemyError
 
 import app.db as db_module
 from app.config import settings
 from app.services import safe_http, scraper, social_extractor
+from app.services.safe_http import detect_image_extension
 
 logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
@@ -113,21 +114,6 @@ def prune_orphaned_images(referenced_filenames: set[str], max_age_seconds: int =
     return removed
 
 
-def detect_image_extension(raw_bytes: bytes) -> str | None:
-    """Validate image binary format from magic bytes (never trust URL extension or SVG)."""
-    if len(raw_bytes) < 12:
-        return None
-    if raw_bytes.startswith(b"\xff\xd8\xff"):
-        return "jpg"
-    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png"
-    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
-        return "webp"
-    if raw_bytes[:6] in (b"GIF87a", b"GIF89a"):
-        return "gif"
-    return None
-
-
 def _safe_referer_origin(referer_url: str | None, target_url: str) -> str | None:
     """Build credential-free Referer origin, suppressing HTTPS->HTTP downgrades."""
     if not referer_url:
@@ -173,7 +159,7 @@ async def store_image_bytes(raw_bytes: bytes) -> str:
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
     except OSError as exc:
-        raise ValueError(f"Could not save recipe image ({type(exc).__name__}).") from exc
+        raise OSError(f"Could not save recipe image ({type(exc).__name__}).") from exc
 
 
 async def read_limited_upload_bytes(request: Request) -> bytes:
@@ -198,9 +184,7 @@ async def read_limited_upload_bytes(request: Request) -> bytes:
                     raise ImageTooLargeError("Image exceeds the 5 MB limit.")
                 chunks.append(chunk)
     except TimeoutError as exc:
-        raise ValueError("Timed out while uploading photo.") from exc
-    except ClientDisconnect as exc:
-        raise ValueError("Photo upload was interrupted before completing.") from exc
+        raise TimeoutError("Timed out while uploading photo.") from exc
     return b"".join(chunks)
 
 
@@ -215,7 +199,7 @@ def maybe_prune_orphaned_images(
             return 0
         try:
             removed = prune_orphaned_images(referenced_loader())
-        except Exception as exc:
+        except (SQLAlchemyError, OSError) as exc:
             logger.warning("Failed to prune orphaned images: %s", exc)
             return 0
         _LAST_PRUNE_MONOTONIC = time.monotonic()
@@ -250,11 +234,10 @@ async def _fetch_thumbnail_from_web_or_image(
 
     try:
         download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
-    except ValueError as exc:
-        lower_err = str(exc).lower()
-        if "unsupported content type 'image/svg" in lower_err:
+    except safe_http.UnsupportedContentTypeError as exc:
+        if exc.content_type.startswith("image/svg"):
             raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
-        if "unsupported content type 'image/" in lower_err or "unsupported content type 'application/octet-stream'" in lower_err:
+        if exc.content_type.startswith("image/") or exc.content_type == "application/octet-stream":
             download_target = cleaned
         else:
             raise
@@ -336,5 +319,5 @@ async def download_and_store_image(
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
     except OSError as exc:
-        _fail(ValueError(f"Could not save recipe image ({type(exc).__name__})."))
+        _fail(OSError(f"Could not save recipe image ({type(exc).__name__})."))
         return None

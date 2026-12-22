@@ -455,7 +455,7 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_put.json()["whisper_model"] == "Systran/faster-whisper-medium"
 
             # Route-level tests for POST /api/settings/whisper/test (200 ok & 502 unreachable)
-            async def ok_check(_url: str):
+            async def ok_check(_url: str, *, api_key: str = ""):
                 return True, ["Systran/faster-whisper-medium"], None
 
             monkeypatch.setattr(whisper_client, "check_connection", ok_check)
@@ -464,7 +464,7 @@ def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, m
             assert r_wtest.json()["reachable"] is True
             assert r_wtest.json()["models"] == ["Systran/faster-whisper-medium"]
 
-            async def fail_check(_url: str):
+            async def fail_check(_url: str, *, api_key: str = ""):
                 return False, [], "Connection refused"
 
             monkeypatch.setattr(whisper_client, "check_connection", fail_check)

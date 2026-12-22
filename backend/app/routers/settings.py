@@ -351,11 +351,7 @@ async def test_whisper_connection(payload: EndpointTestRequest | None = None):
         saved_url,
         whisper_client.validate_api_key_format,
     )
-    reachable, models, error = (
-        await whisper_client.check_connection(target_url, api_key=target_key)
-        if target_key
-        else await whisper_client.check_connection(target_url)
-    )
+    reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
     if not reachable:
         raise HTTPException(status_code=502, detail=error or "Could not reach transcription server.")
     return WhisperTestOut(base_url=target_url, models=models)
