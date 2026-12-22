@@ -501,7 +501,7 @@ async def test_p1_audit_regressions_cstep_sni_prep_ids_and_deleted_version(clien
         with SessionLocal() as db:
             rec = db.get(Recipe, rid)
             if rec:
-                rec.active_version_id = vid
+                rec.current_version_id = vid
             v2_obj = db.get(RecipeVersion, v2_id)
             if v2_obj:
                 db.delete(v2_obj)
@@ -513,3 +513,12 @@ async def test_p1_audit_regressions_cstep_sni_prep_ids_and_deleted_version(clien
     assert resp.status_code == 200
     assert "Still saved cleanly." in resp.text
     assert '"type": "done"' in resp.text
+    with SessionLocal() as db:
+        msgs = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.recipe_id == rid)
+            .order_by(ChatMessage.created_at.asc())
+            .all()
+        )
+        assert [m.role for m in msgs[-2:]] == ["user", "assistant"]
+        assert all(m.version_id is None for m in msgs[-2:])
