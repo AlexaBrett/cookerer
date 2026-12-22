@@ -125,7 +125,7 @@ function ScaleNumberInput({
       onBlur={draft.onBlur}
       onKeyDown={draft.handleKeyDown}
       onChange={(e) => draft.handleChange(e.target.value)}
-      className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:outline-none ${toneCls}`}
+      className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus-ring ${toneCls}`}
     />
   );
 }

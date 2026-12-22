@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Alert, Button, Checkbox, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { BookOpen, ListChecks, Sparkles } from 'lucide-react';
+import { useAbortableTask } from '../hooks/useAbortableTask';
 import { useLatestRef } from '../hooks/useLatestRef';
 import type { RecipeData, RecipeEditMode } from '../types/recipe';
 import { stripStepBowlRefs } from '../utils/prepBowls';
-import { errMsg, isAbortError } from '../utils/recipeHelpers';
+import { errMsg } from '../utils/recipeHelpers';
 import { IngredientsEditorSection } from './editor/IngredientsEditorSection';
 import { PrepTasksEditorSection } from './editor/PrepTasksEditorSection';
 import {
@@ -135,20 +136,13 @@ export function RecipeEditor({
   initialLabel = '', initialChangeSummary = '', defaultEditMode = 'mise_en_place',
   defaultSyncOtherMode, onSyncModes, onDraftChange, onSubmit, onCancel,
 }: RecipeEditorProps) {
-  const syncAbortRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
+  const syncTask = useAbortableTask();
   const onDraftChangeRef = useLatestRef(onDraftChange);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; syncAbortRef.current?.abort(); };
-  }, []);
 
   const hadInitialCookbookSteps = Boolean(initialData.cookbook_steps?.some((s) => stripStepBowlRefs(s.text).trim()));
   const hadInitialMiseSteps = initialData.steps.some((s) => s.text.trim());
   const [editMode, setEditMode] = useState<RecipeEditMode>(!hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : defaultEditMode);
   const [syncOtherMode, setSyncOtherMode] = useState(Boolean(onSyncModes) && (defaultSyncOtherMode ?? true));
-  const [syncingModes, setSyncingModes] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const defaultValues = useMemo(
@@ -173,25 +167,15 @@ export function RecipeEditor({
 
   const runModeSync = async (draft: RecipeData, sourceMode: RecipeEditMode): Promise<RecipeData | null> => {
     if (!onSyncModes) return draft;
-    syncAbortRef.current?.abort();
-    const controller = new AbortController();
-    syncAbortRef.current = controller;
-    setSyncingModes(true);
-    try {
-      const synced = await onSyncModes(draft, sourceMode, controller.signal);
-      return controller.signal.aborted || !mountedRef.current ? null : synced;
-    } catch (err) {
-      if (!isAbortError(err) && mountedRef.current) {
-        setError(`${errMsg(err, 'Failed to sync other mode with AI.')} Uncheck AI sync below to save your edits without syncing.`);
-      }
-      return null;
-    } finally {
-      if (syncAbortRef.current === controller && mountedRef.current) setSyncingModes(false);
-    }
+    const res = await syncTask.run(
+      (sig) => onSyncModes(draft, sourceMode, sig),
+      { onError: (err) => setError(`${errMsg(err, 'Failed to sync other mode with AI.')} Uncheck AI sync below to save your edits without syncing.`) }
+    );
+    return !res.aborted && res.ok ? res.value : null;
   };
 
   const onValidSubmit = handleSubmit(async (formValues) => {
-    if (submitting || syncingModes) return;
+    if (submitting || syncTask.running) return;
     setError(null);
     if (!formValues.title.trim()) { setError('Recipe title is required.'); return; }
 
@@ -216,11 +200,11 @@ export function RecipeEditor({
     try {
       await onSubmit({ data: finalData, label: submitted.snapshot.label, changeSummary: submitted.snapshot.changeSummary });
     } catch (err) {
-      if (mountedRef.current) setError(errMsg(err, 'Failed to save recipe.'));
+      setError(errMsg(err, 'Failed to save recipe.'));
     }
   });
 
-  const busy = submitting || syncingModes;
+  const busy = submitting || syncTask.running;
 
   return (
     <form onSubmit={onValidSubmit} className="space-y-6">
@@ -264,7 +248,7 @@ export function RecipeEditor({
         onToggleSync={setSyncOtherMode}
         authoritativeMode={authoritativeMode}
         busy={busy}
-        syncingModes={syncingModes}
+        syncingModes={syncTask.running}
         submitting={submitting}
         submitLabel={submitLabel}
         onCancel={onCancel}

@@ -27,14 +27,14 @@ export function StepListEditor({
             <div className="flex-1 space-y-2">
               <textarea
                 rows={2} aria-label={`${itemLabelPrefix} ${idx + 1}`} placeholder={placeholder}
-                className="w-full rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus:outline-none"
+                className="w-full rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus-ring"
                 {...register(`${name}.${idx}.text`)}
               />
               <div className="flex items-center gap-2 text-xs text-ink-muted">
                 <span>Timer (optional min):</span>
                 <input
                   type="number" min={0} step="any" aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
-                  className="w-20 rounded-md border border-border-warm bg-cream px-2 py-1 text-xs focus:border-terracotta focus:outline-none"
+                  className="w-20 rounded-md border border-border-warm bg-cream px-2 py-1 text-xs focus:border-terracotta focus-ring"
                   {...register(`${name}.${idx}.timer_minutes`, {
                     setValueAs: parseOptionalStepTimer,
                   })}

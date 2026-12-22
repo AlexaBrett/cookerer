@@ -121,28 +121,21 @@ export function RecipeBackfillSection() {
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [includeUpdated, setIncludeUpdated] = useState(false);
   const [state, setState] = useState<BackfillProgress | null>(null);
-  const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      abortRef.current?.abort();
-    };
-  }, []);
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   const runBackfill = async () => {
     if (state?.running) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    const isActive = () => !controller.signal.aborted && mountedRef.current && abortRef.current === controller;
+    const isActive = () => !controller.signal.aborted && abortRef.current === controller;
     setState({ running: true, total: 0, processed: 0, updated: 0, skipped: 0, currentTitle: 'Loading recipes…', errors: [], cancelled: false });
 
     try {
       const recipes = await api.listRecipes('', '', controller.signal);
-      if (!mountedRef.current || abortRef.current !== controller) return;
+      if (abortRef.current !== controller) return;
       if (controller.signal.aborted) { setState((p) => (p ? { ...p, running: false, cancelled: true } : null)); return; }
 
       const { updated, skipped, errors } = await processRecipeBatch(recipes, includeUpdated, controller.signal, isActive, setState);
@@ -152,7 +145,7 @@ export function RecipeBackfillSection() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.recipeRoot });
         void queryClient.invalidateQueries({ queryKey: queryKeys.chatRoot });
       }
-      if (mountedRef.current && abortRef.current === controller) {
+      if (abortRef.current === controller) {
         setState({
           running: false, total: recipes.length,
           processed: controller.signal.aborted ? updated + skipped + errors.length : recipes.length,
@@ -160,7 +153,7 @@ export function RecipeBackfillSection() {
         });
       }
     } catch (err) {
-      if (!mountedRef.current || abortRef.current !== controller) return;
+      if (abortRef.current !== controller) return;
       if (controller.signal.aborted || isAbortError(err)) {
         setState((p) => (p ? { ...p, running: false, cancelled: true } : null));
         return;

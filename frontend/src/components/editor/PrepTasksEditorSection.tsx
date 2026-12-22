@@ -75,7 +75,7 @@ export function PrepTasksEditorSection({
                   <input
                     type="text" aria-label={`Prep task ${idx + 1}`}
                     placeholder="e.g. Finely mince 4 cloves of garlic and measure spices"
-                    className="min-w-0 flex-1 rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus-ring"
                     {...register(`prepTasks.${idx}.text`)}
                   />
                   <ActionIcon
@@ -93,7 +93,7 @@ export function PrepTasksEditorSection({
                   <input
                     type="text" list={bowlSuggestionsId} maxLength={60} aria-label={`Prep bowl for task ${idx + 1}`}
                     placeholder="Prep bowl (e.g. Onion & Carrot, Whole Spices...)"
-                    className="min-w-[160px] flex-1 rounded-lg border border-border-warm bg-cream px-2.5 py-1 text-xs focus:border-terracotta focus:bg-white focus:outline-none sm:max-w-xs"
+                    className="min-w-[160px] flex-1 rounded-lg border border-border-warm bg-cream px-2.5 py-1 text-xs focus:border-terracotta focus:bg-white focus-ring sm:max-w-xs"
                     {...register(`prepTasks.${idx}.bowl`, { onChange: (e) => syncBowlOnNameChange(idx, e.target.value) })}
                   />
                   <div role="group" aria-label={`Bowl color for prep task ${idx + 1}`} className="flex items-center gap-1">

@@ -9,10 +9,10 @@ import {
   buildPrepVersionPayload,
   buildSyncVersionPayload,
   errMsg,
-  isAbortError,
   type GeneratedPrepPayload,
 } from '../utils/recipeHelpers';
 import { isScaled } from '../utils/recipeScaler';
+import { useAbortableTask } from './useAbortableTask';
 import { useLatestRef } from './useLatestRef';
 
 interface UseRecipeDetailActionsArgs {
@@ -34,45 +34,30 @@ export function useRecipeDetailActions({
   setViewedVersionId, setActionError, setShowInlineDiff, setComparePair, onResetScale, onDeletedRecipe,
 }: UseRecipeDetailActionsArgs) {
   const queryClient = useQueryClient();
-  const [generatingPrep, setGeneratingPrep] = useState(false);
-  const [syncingModes, setSyncingModes] = useState(false);
+  const prepTask = useAbortableTask();
+  const syncTask = useAbortableTask();
+  const thumbTask = useAbortableTask();
   const [thumbAction, setThumbAction] = useState<PhotoAction>(null);
 
   const mountedRef = useRef(true);
-  const prepAbortRef = useRef<AbortController | null>(null);
-  const syncAbortRef = useRef<AbortController | null>(null);
-  const thumbAbortRef = useRef<AbortController | null>(null);
   const rawViewedRef = useLatestRef(viewedVersionId);
   const activeVersionIdRef = useLatestRef(viewedVersionId ?? detail?.active_version.id);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      prepAbortRef.current?.abort();
-      syncAbortRef.current?.abort();
-      thumbAbortRef.current?.abort();
-    };
-  }, []);
-
-  const abortPrep = useCallback(() => {
-    prepAbortRef.current?.abort();
-    setGeneratingPrep(false);
+    return () => { mountedRef.current = false; };
   }, []);
 
   const abortInFlightRecipeTasks = useCallback(() => {
     chat.abort();
-    prepAbortRef.current?.abort();
-    syncAbortRef.current?.abort();
-    setGeneratingPrep(false);
-    setSyncingModes(false);
-  }, [chat.abort]);
+    prepTask.abort();
+    syncTask.abort();
+  }, [chat.abort, prepTask.abort, syncTask.abort]);
 
   const abortThumbnail = useCallback(() => {
-    thumbAbortRef.current?.abort();
-    thumbAbortRef.current = null;
+    thumbTask.abort();
     setThumbAction(null);
-  }, []);
+  }, [thumbTask.abort]);
 
   const invalidateRecipe = useCallback((targetId: string, alsoCookbook = false, refetchType: 'active' | 'none' = 'active') =>
     Promise.all([
@@ -161,42 +146,25 @@ export function useRecipeDetailActions({
     fallbackMsg: string
   ) => {
     if (!id || !detail) return;
-    prepAbortRef.current?.abort();
-    syncAbortRef.current?.abort();
-    setGeneratingPrep(kind === 'prep');
-    setSyncingModes(kind === 'sync');
-    const controller = new AbortController();
-    const ref = kind === 'prep' ? prepAbortRef : syncAbortRef;
-    ref.current = controller;
+    (kind === 'prep' ? syncTask : prepTask).abort();
     setActionError(null);
-    try {
-      const createdId = await fn(id, controller.signal);
-      if (!createdId || controller.signal.aborted) return;
+    const res = await (kind === 'prep' ? prepTask : syncTask).run(
+      (sig) => fn(id, sig),
+      { onError: (err) => setActionError(errMsg(err, fallbackMsg)) }
+    );
+    if (!res.aborted && res.ok && res.value) {
       void invalidateRecipe(id, true, 'none');
       chat.abort();
-      setViewedVersionId(createdId);
-    } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted) setActionError(errMsg(err, fallbackMsg));
-    } finally {
-      if (ref.current === controller) (kind === 'prep' ? setGeneratingPrep : setSyncingModes)(false);
+      setViewedVersionId(res.value);
     }
   };
 
   const handleGenerateMiseEnPlaceForCookMode = async (): Promise<GeneratedPrepPayload | null> => {
     if (!id || !detail) return null;
-    prepAbortRef.current?.abort();
-    const controller = new AbortController();
-    prepAbortRef.current = controller;
-    setGeneratingPrep(true);
-    try {
-      const res = await api.generateMiseEnPlace(id, detail.active_version.id, controller.signal);
-      return controller.signal.aborted ? null : res;
-    } catch (err) {
-      if (isAbortError(err) || controller.signal.aborted) return null;
-      throw err;
-    } finally {
-      if (prepAbortRef.current === controller) setGeneratingPrep(false);
-    }
+    const res = await prepTask.run((sig) => api.generateMiseEnPlace(id, detail.active_version.id, sig));
+    if (res.aborted) return null;
+    if (!res.ok) throw res.error;
+    return res.value;
   };
 
   const handleSaveMiseEnPlaceTasks = async (payload: GeneratedPrepPayload) => {
@@ -242,26 +210,18 @@ export function useRecipeDetailActions({
     fallbackMsg: string
   ) => {
     if (!id || !detail || thumbAction !== null) return;
-    thumbAbortRef.current?.abort();
-    const controller = new AbortController();
-    thumbAbortRef.current = controller;
     setThumbAction(action);
     setActionError(null);
-    try {
-      const updated = await fn(controller.signal);
-      if (controller.signal.aborted) return;
+    const res = await thumbTask.run(fn, {
+      onError: (err) => setActionError(errMsg(err, fallbackMsg)),
+      onFinally: () => setThumbAction(null),
+    });
+    if (!res.aborted && res.ok) {
       queryClient.setQueriesData<RecipeDetailOut>(
         { queryKey: queryKeys.recipeAll(id) },
-        (prev) => (prev ? { ...prev, image_url: updated.image_url, updated_at: updated.updated_at } : prev)
+        (prev) => (prev ? { ...prev, image_url: res.value.image_url, updated_at: res.value.updated_at } : prev)
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
-    } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted) setActionError(errMsg(err, fallbackMsg));
-    } finally {
-      if (thumbAbortRef.current === controller) {
-        thumbAbortRef.current = null;
-        setThumbAction(null);
-      }
     }
   };
 
@@ -306,10 +266,10 @@ export function useRecipeDetailActions({
   };
 
   return {
-    generatingPrep,
-    syncingModes,
+    generatingPrep: prepTask.running,
+    syncingModes: syncTask.running,
     thumbAction,
-    abortPrep,
+    abortPrep: prepTask.abort,
     abortInFlightRecipeTasks,
     abortThumbnail,
     invalidateRecipe,

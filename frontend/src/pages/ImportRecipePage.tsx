@@ -7,10 +7,11 @@ import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
+import { useAbortableTask } from '../hooks/useAbortableTask';
 import type { RecipeData } from '../types/recipe';
 import { parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
-import { errMsg, isAbortError } from '../utils/recipeHelpers';
+import { errMsg } from '../utils/recipeHelpers';
 
 const EMPTY_RECIPE: RecipeData = {
   title: '', description: '', servings: '', prep_time_minutes: null, cook_time_minutes: null, tags: [],
@@ -49,7 +50,6 @@ export function ImportRecipePage() {
   const [scrapeUrl, setScrapeUrl] = useState('');
   const [transcribeMode, setTranscribeMode] = useState<TranscribeMode>('auto');
   const [pendingAutoUrl, setPendingAutoUrl] = useState<string | null>(null);
-  const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
@@ -57,57 +57,48 @@ export function ImportRecipePage() {
   const [photoResetKey, setPhotoResetKey] = useState(0);
   const [parsedDraft, setParsedDraft] = useState<ParsedDraftState | null>(null);
 
+  const parseTask = useAbortableTask();
+  const photoTask = useAbortableTask();
   const mountedRef = useRef(true);
-  const parseAbortRef = useRef<AbortController | null>(null);
-  const photoAbortRef = useRef<AbortController | null>(null);
   const photoSessionRef = useRef(0);
-
-  const resetPhotoState = useCallback(() => {
-    photoSessionRef.current += 1;
-    photoAbortRef.current?.abort();
-    photoAbortRef.current = null;
-    setPhotoAction(null);
-    setPhotoError(null);
-    setPhotoResetKey((k) => k + 1);
-  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      parseAbortRef.current?.abort();
-      photoAbortRef.current?.abort();
-    };
+    return () => { mountedRef.current = false; };
   }, []);
+
+  const resetPhotoState = useCallback(() => {
+    photoSessionRef.current += 1;
+    photoTask.abort();
+    setPhotoAction(null);
+    setPhotoError(null);
+    setPhotoResetKey((k) => k + 1);
+  }, [photoTask.abort]);
 
   const runParse = useCallback(
     async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: TranscribeMode) => {
-      parseAbortRef.current?.abort();
       resetPhotoState();
-      const controller = new AbortController();
-      parseAbortRef.current = controller;
       setParseError(null);
-      setParsing(true);
-      try {
-        const resp = await api.parseIngest(
-          targetMode === 'url' ? { url: targetUrl.trim(), transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: targetUrl.trim() },
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
+      const res = await parseTask.run(
+        (sig) =>
+          api.parseIngest(
+            targetMode === 'url' ? { url: targetUrl.trim(), transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: targetUrl.trim() },
+            sig
+          ),
+        {
+          onError: (err) => setParseError(errMsg(err, 'Failed to parse recipe.')),
+          onFinally: () => setPendingAutoUrl(null),
+        }
+      );
+      if (!res.aborted && res.ok) {
+        const resp = res.value;
         setParsedDraft({
           data: resp.data, sourceType: resp.source_type, sourceUrl: resp.source_url, sourceRaw: resp.source_raw,
           extractionMethod: resp.extraction_method, imageFilename: resp.image_filename ?? null, imageUrl: resp.image_url ?? null,
         });
-      } catch (err) {
-        if (!isAbortError(err) && !controller.signal.aborted) setParseError(errMsg(err, 'Failed to parse recipe.'));
-      } finally {
-        if (mountedRef.current && parseAbortRef.current === controller) {
-          setParsing(false);
-          setPendingAutoUrl(null);
-        }
       }
     },
-    [resetPhotoState]
+    [parseTask.run, resetPhotoState]
   );
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
@@ -123,17 +114,16 @@ export function ImportRecipePage() {
       setTranscribeMode('auto');
       setPendingAutoUrl(shared.url);
     } else if (shared.kind === 'text') {
-      parseAbortRef.current?.abort();
+      parseTask.abort();
       resetPhotoState();
       setParsedDraft(null);
       setParseError(null);
       setPendingAutoUrl(null);
-      setParsing(false);
       setMode('paste');
       setRawText(shared.text);
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams, resetPhotoState]);
+  }, [searchParams, setSearchParams, parseTask.abort, resetPhotoState]);
 
   useEffect(() => {
     if (pendingAutoUrl) void runParse('url', '', pendingAutoUrl, 'auto');
@@ -155,38 +145,26 @@ export function ImportRecipePage() {
     fallbackMsg: string
   ) => {
     if (photoAction !== null) return;
-    photoAbortRef.current?.abort();
-    const controller = new AbortController();
-    photoAbortRef.current = controller;
     const session = photoSessionRef.current;
     const targetDraft = parsedDraft;
     setPhotoAction(action);
     setPhotoError(null);
-    try {
-      const res = await fn(controller.signal);
-      if (controller.signal.aborted || !mountedRef.current || photoSessionRef.current !== session) return;
-      if (targetDraft) {
-        setParsedDraft((prev) => (prev === targetDraft ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url } : prev));
-      } else {
-        setManualImage({ filename: res.image_filename, url: res.image_url });
-      }
-    } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted && mountedRef.current && photoSessionRef.current === session) {
-        setPhotoError(errMsg(err, fallbackMsg));
-      }
-    } finally {
-      if (mountedRef.current && photoAbortRef.current === controller) {
-        photoAbortRef.current = null;
-        setPhotoAction(null);
-      }
+    const res = await photoTask.run(fn, {
+      onError: (err) => { if (photoSessionRef.current === session) setPhotoError(errMsg(err, fallbackMsg)); },
+      onFinally: () => setPhotoAction(null),
+    });
+    if (res.aborted || !res.ok || photoSessionRef.current !== session) return;
+    if (targetDraft) {
+      setParsedDraft((prev) => (prev === targetDraft ? { ...prev, imageFilename: res.value.image_filename, imageUrl: res.value.image_url } : prev));
+    } else {
+      setManualImage({ filename: res.value.image_filename, url: res.value.image_url });
     }
   };
 
   const switchMode = (nextMode: ImportMode) => {
-    parseAbortRef.current?.abort();
+    parseTask.abort();
     resetPhotoState();
     setPendingAutoUrl(null);
-    setParsing(false);
     setParseError(null);
     setMode(nextMode);
   };
@@ -226,7 +204,7 @@ export function ImportRecipePage() {
           pasteSourceUrl={pasteSourceUrl}
           scrapeUrl={scrapeUrl}
           transcribeMode={transcribeMode}
-          parsing={parsing}
+          parsing={parseTask.running}
           parseError={parseError}
           onChangeRawText={setRawText}
           onChangePasteSourceUrl={setPasteSourceUrl}
@@ -278,7 +256,6 @@ export function ImportRecipePage() {
             defaultSyncOtherMode={mode !== 'manual'}
             onSyncModes={async (draftData, sourceMode, signal) => (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data}
             onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
-            onCancel={() => { resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
           />
         </Paper>
       )}

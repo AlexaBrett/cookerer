@@ -90,7 +90,7 @@ export function NotesPanel({
             </div>
             <label className="inline-flex items-center gap-1 text-xs text-ink-muted">
               <Calendar className="h-3.5 w-3.5" />
-              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-xs text-ink" />
+              <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-xs text-ink focus-ring" />
             </label>
           </div>
           <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>

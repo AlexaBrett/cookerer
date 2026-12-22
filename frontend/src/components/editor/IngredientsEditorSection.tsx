@@ -34,7 +34,7 @@ export function IngredientsEditorSection({
             {ING_COLS.map((col) => (
               <input
                 key={col.field} type="text" aria-label={col.label} placeholder={col.placeholder}
-                className={`${col.cls} rounded-lg border border-border-warm px-2.5 py-1.5 text-sm focus:border-terracotta focus:outline-none`}
+                className={`${col.cls} rounded-lg border border-border-warm px-2.5 py-1.5 text-sm focus:border-terracotta focus-ring`}
                 {...register(`ingredients.${idx}.${col.field}`)}
               />
             ))}
