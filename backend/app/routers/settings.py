@@ -307,7 +307,8 @@ async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
 async def test_openai_connection(payload: EndpointTestRequest | None = None):
     """Test an OpenAI-compatible endpoint (POST keeps key out of URLs/logs; never forwards saved key to a different origin)."""
     cfg = await asyncio.to_thread(read_effective_llm_config)
-    raw_url = payload.base_url.strip() if payload and payload.base_url else cfg.openai_base_url
+    provided_url = payload.base_url.strip() if payload and payload.base_url else ""
+    raw_url = provided_url or cfg.openai_base_url
     target_url = _validate_422(openai_compat_client.validate_openai_base_url, raw_url)
     target_key = _resolve_origin_scoped_key(
         payload.api_key if payload else None,

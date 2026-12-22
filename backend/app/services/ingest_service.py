@@ -315,7 +315,7 @@ async def generate_mise_en_place_for_recipe(
                 "prep_tasks": effective_prep,
                 "steps": merged_steps if merged_steps is not None else base.steps,
                 "cookbook_steps": (
-                    mode_parity._preserve_step_ids(base.cookbook_steps, envelope.cookbook_steps)
+                    mode_parity.preserve_step_ids(base.cookbook_steps, envelope.cookbook_steps)
                     if envelope.cookbook_steps
                     else base.cookbook_steps
                 ),

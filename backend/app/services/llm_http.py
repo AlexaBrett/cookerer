@@ -22,7 +22,7 @@ E = TypeVar("E", bound=Exception)
 T = TypeVar("T", bound=BaseModel)
 
 _SIMPLE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_HTTP_IO_ERRORS = (httpx.HTTPError, OSError, json.JSONDecodeError)
+_HTTP_IO_ERRORS = (httpx.HTTPError, OSError, ValueError)
 
 
 class LLMError(Exception):

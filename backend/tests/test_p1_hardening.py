@@ -205,7 +205,7 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
     # 3-pass ID preservation: step 0 moved to step 1 while same length must NOT steal step_1 for new step 0
     existing = [StepItem(id="step_1", text="Boil water."), StepItem(id="step_2", text="Add pasta.")]
     updated = [StepItem(id="", text="Salt the pot."), StepItem(id="", text="Boil water.")]
-    preserved = mode_parity._preserve_step_ids(existing, updated)
+    preserved = mode_parity.preserve_step_ids(existing, updated)
     assert preserved[1].id == "step_1"
     assert preserved[0].id != "step_1"
 

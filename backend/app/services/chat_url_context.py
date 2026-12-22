@@ -142,6 +142,10 @@ def _sanitize_url_for_prompt(url: str, *, max_chars: int = MAX_PROMPT_URL_CHARS)
 def _safe_fetch_error_reason(exc: Exception, *, is_social: bool) -> str:
     if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
         return "timed out while loading the page"
+    if isinstance(exc, social_extractor.DependencyUnavailableError):
+        return "social video extractor (yt-dlp) is unavailable on the server"
+    if isinstance(exc, social_extractor.CookiesReadError):
+        return "server cookies.txt file could not be read for this social link"
     if isinstance(exc, ValueError):
         lower = str(exc).lower()
         if "timed out" in lower:
@@ -190,7 +194,14 @@ async def _fetch_single_url_reference(
         )
         kind = "Structured Recipe JSON-LD" if jsonld_node is not None else "Web Page Text"
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
-    except (ValueError, TimeoutError, httpx.HTTPError, OSError) as exc:
+    except (
+        ValueError,
+        TimeoutError,
+        httpx.HTTPError,
+        OSError,
+        social_extractor.DependencyUnavailableError,
+        social_extractor.CookiesReadError,
+    ) as exc:
         logger.warning("Chat URL context fetch failed for %s: %s", url, exc)
         return FetchedUrlReference(url=url, error=_safe_fetch_error_reason(exc, is_social=is_social))
 

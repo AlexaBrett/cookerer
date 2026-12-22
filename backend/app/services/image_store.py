@@ -85,7 +85,7 @@ def resolve_image_file(filename: str | None) -> Path | None:
     try:
         candidate = (img_dir / filename).resolve()  # type: ignore[operator]
         return candidate if candidate.is_relative_to(img_dir) and candidate.is_file() else None
-    except (ValueError, OSError):
+    except OSError:
         return None
 
 

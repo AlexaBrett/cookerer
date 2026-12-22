@@ -87,7 +87,7 @@ def _assign_text_matched_ids(
             used_ids.add(matched)
 
 
-def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
+def preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
     """Preserve existing step IDs in 3 passes: explicit IDs, text matches, then same-length positional fallback."""
     if not existing:
         return updated
@@ -161,13 +161,18 @@ def _collect_audit_updates(
 ) -> dict[str, object]:
     updates: dict[str, object] = {}
     if authoritative in ("both", "cookbook"):
-        allow_empty_prep = bool(audit.corrected_prep_tasks) or bool(audit.corrected_steps) or authoritative == "cookbook"
+        target_steps = audit.corrected_steps or normalized.steps
+        steps_still_use_bowls = any(sanitize_step_bowl_refs(s.text, set()) != s.text for s in target_steps)
+        allow_empty_prep = bool(audit.corrected_prep_tasks) or (
+            not steps_still_use_bowls
+            and (bool(audit.corrected_steps) or (authoritative == "cookbook" and not normalized.prep_tasks))
+        )
         if audit.corrected_prep_tasks is not None and allow_empty_prep:
             updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
         if audit.corrected_steps:
-            updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)
+            updates["steps"] = preserve_step_ids(normalized.steps, audit.corrected_steps)
     if authoritative in ("both", "mise_en_place") and audit.corrected_cookbook_steps:
-        updates["cookbook_steps"] = _preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
+        updates["cookbook_steps"] = preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
     return updates
 
 
@@ -226,7 +231,7 @@ async def sync_recipe_modes(
         if not env.cookbook_steps:
             raise llm_client.LLMError("AI did not return any Cookbook Prose steps to sync.")
         candidate = base.model_copy(
-            update={"cookbook_steps": _preserve_step_ids(base.cookbook_steps, env.cookbook_steps), "mode_sync_stale": ""}
+            update={"cookbook_steps": preserve_step_ids(base.cookbook_steps, env.cookbook_steps), "mode_sync_stale": ""}
         )
     else:
         source_md = format_recipe_markdown(base.model_copy(update={"prep_tasks": [], "steps": []}), 1, "Edited")
@@ -242,7 +247,7 @@ async def sync_recipe_modes(
             base.model_copy(
                 update={
                     "prep_tasks": _preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
-                    "steps": _preserve_step_ids(base.steps, env.steps),
+                    "steps": preserve_step_ids(base.steps, env.steps),
                     "mode_sync_stale": "",
                 }
             )

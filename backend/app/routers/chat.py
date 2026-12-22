@@ -199,28 +199,24 @@ def _stream_chat_response(
 ) -> StreamingResponse:
     async def event_stream():
         yield _sse({"type": "start", "user_message": user_msg_out, "context_summary": summary_dict})
-        detected_urls, total_urls = chat_url_context.extract_urls_with_total(user_text)
-        if detected_urls:
-            status_msg = (
-                f"Reading {len(detected_urls)} linked recipes..."
-                if len(detected_urls) > 1
-                else "Reading linked recipe..."
-            )
-            yield _sse({"type": "status", "status": status_msg})
-            try:
+        collected: list[str] = []
+        try:
+            detected_urls, total_urls = chat_url_context.extract_urls_with_total(user_text)
+            if detected_urls:
+                status_msg = (
+                    f"Reading {len(detected_urls)} linked recipes..."
+                    if len(detected_urls) > 1
+                    else "Reading linked recipe..."
+                )
+                yield _sse({"type": "status", "status": status_msg})
                 url_block = await chat_url_context.fetch_referenced_urls_context(
                     detected_urls,
                     total_urls_found=total_urls,
                     cookies_path=settings.ytdlp_cookies_path,
                 )
-            except Exception:
-                logger.exception("Failed to fetch referenced URL context for chat")
-                url_block = ""
-            if url_block and chat_messages and chat_messages[0].get("role") == "system":
-                chat_messages[0]["content"] += url_block
-            yield _sse({"type": "status", "status": ""})
-        collected: list[str] = []
-        try:
+                if url_block and chat_messages and chat_messages[0].get("role") == "system":
+                    chat_messages[0]["content"] += url_block
+                yield _sse({"type": "status", "status": ""})
             async for token in llm_client.chat_stream(config=llm_cfg, messages=chat_messages):
                 collected.append(token)
                 yield _sse({"type": "token", "token": token})

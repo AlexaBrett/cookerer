@@ -90,7 +90,7 @@ async def list_models(
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
             payload = resp.json()
-    except (httpx.HTTPError, OSError, json.JSONDecodeError) as exc:
+    except (httpx.HTTPError, OSError, ValueError) as exc:
         raise OpenAICompatError(f"Could not reach {safe_url} ({err_detail(exc)}).") from exc
 
     raw_models = payload.get("data") if isinstance(payload, dict) else payload
@@ -197,7 +197,7 @@ async def chat_structured(
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
             data = resp.json()
-    except (httpx.HTTPError, OSError, json.JSONDecodeError) as exc:
+    except (httpx.HTTPError, OSError, ValueError) as exc:
         raise OpenAICompatError(f"Failed calling {safe_url} ({err_detail(exc)}).") from exc
 
     if not isinstance(data, dict):

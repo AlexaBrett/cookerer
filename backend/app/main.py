@@ -68,7 +68,7 @@ def create_app() -> FastAPI:
                                 {"Cache-Control": "no-cache"} if candidate == index_file else None
                             )
                             return FileResponse(str(candidate), headers=headers)
-                    except (ValueError, OSError):
+                    except OSError:
                         pass
 
                 return FileResponse(

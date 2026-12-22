@@ -230,7 +230,7 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
             transport=transport,
         )
-    except (httpx.HTTPError, TimeoutError, OSError) as exc:
+    except (httpx.HTTPError, OSError) as exc:
         raise ValueError(
             f"Could not fetch URL ({type(exc).__name__}). If this is Instagram/TikTok or a login-gated site, "
             "copy and paste the caption into the Paste Text tab instead."
