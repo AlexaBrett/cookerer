@@ -36,23 +36,16 @@ def validate_ollama_base_url(raw_url: str) -> str:
     )
 
 
-async def _ensure_ollama_host_safe(
-    safe_url: str, *, transport: httpx.AsyncBaseTransport | None = None
-) -> tuple[list[str], dict[str, str], dict[str, Any]]:
-    try:
-        return await resolve_pinned_endpoint(safe_url, service_label="Ollama", transport=transport)
-    except ValueError as exc:
-        raise OllamaError(str(exc)) from exc
-
-
 async def _prepare_request(
-    base_url: str, transport: httpx.AsyncBaseTransport | None
+    base_url: str, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[str, list[str], dict[str, str], dict[str, Any]]:
     try:
         safe_url = validate_ollama_base_url(base_url)
+        pinned_bases, host_headers, extensions = await resolve_pinned_endpoint(
+            safe_url, service_label="Ollama", transport=transport
+        )
     except ValueError as exc:
         raise OllamaError(str(exc)) from exc
-    pinned_bases, host_headers, extensions = await _ensure_ollama_host_safe(safe_url, transport=transport)
     return safe_url, pinned_bases, host_headers, extensions
 
 

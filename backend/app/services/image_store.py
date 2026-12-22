@@ -129,7 +129,7 @@ def _safe_referer_origin(referer_url: str | None, target_url: str) -> str | None
         if ref.scheme == "https" and urlparse(target_url.strip()).scheme == "http":
             return None
         ascii_host, port = ref.hostname.encode("idna").decode("ascii"), ref.port
-    except (UnicodeError, ValueError):
+    except ValueError:
         return None
     host = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
     default_port = 80 if ref.scheme == "http" else 443

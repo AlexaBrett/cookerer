@@ -539,7 +539,7 @@ async def test_scraper_idn_connect_timeout_fallback_redirect_ssrf_and_ollama_dns
 
     # 4. Ollama DNS guard blocks hostname resolving to link-local metadata IP
     with pytest.raises(ollama_client.OllamaError, match="blocked"):
-        await ollama_client._ensure_ollama_host_safe("http://metadata.example:11434")
+        await ollama_client._prepare_request("http://metadata.example:11434")
 
 
 def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):

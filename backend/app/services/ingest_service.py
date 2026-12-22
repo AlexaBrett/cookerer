@@ -6,9 +6,8 @@ import asyncio
 import logging
 from urllib.parse import urlparse
 
-import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 import app.db as db_module
 from app.config import (
@@ -207,7 +206,6 @@ async def _fetch_thumbnail_best_effort(
         except (
             ValueError,
             OSError,
-            httpx.HTTPError,
             image_store.StorageError,
             social_extractor.DependencyUnavailableError,
         ) as exc:
@@ -246,7 +244,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
 
     thumb_task = (
         asyncio.create_task(_fetch_thumbnail_best_effort(candidate_image_url, source_url, source_type))
-        if (candidate_image_url or source_url)
+        if (candidate_image_url or (source_url and source_type == "paste"))
         else None
     )
     returned_image = False
@@ -282,7 +280,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
         if jsonld_node is not None:
             try:
                 fallback_data = scraper.jsonld_to_recipe_data(jsonld_node)
-            except (ValidationError, ValueError) as fb_exc:
+            except ValueError as fb_exc:
                 raise HTTPException(
                     status_code=422, detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}"
                 ) from fb_exc

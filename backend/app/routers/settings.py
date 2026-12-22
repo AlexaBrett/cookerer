@@ -22,10 +22,13 @@ from app.config import (
 from app.db import get_db
 from app.models import AppSetting
 from app.schemas import (
+    AnthropicModelInfo,
     ApiKeyTestRequest,
     CloudModelsTestOut,
     EndpointModelsTestOut,
     EndpointTestRequest,
+    EnvDefaultsOut,
+    GeminiModelInfo,
     HealthOut,
     LivenessOut,
     LLMHealthInfo,
@@ -167,17 +170,17 @@ def get_settings(db: Session = Depends(get_db)):
         cookies_file_present=cookies_file_exists(),
         ytdlp_cookies_path=settings.ytdlp_cookies_path,
         database_path=settings.database_path,
-        env_defaults={
-            "llm_provider": normalize_provider(settings.llm_provider),
-            "ollama_base_url": settings.ollama_base_url,
-            "ollama_model": settings.ollama_model,
-            "gemini_model": settings.gemini_model,
-            "openai_base_url": settings.openai_base_url,
-            "openai_model": settings.openai_model,
-            "anthropic_model": settings.anthropic_model,
-            "whisper_base_url": settings.whisper_base_url,
-            "whisper_model": settings.whisper_model,
-        },
+        env_defaults=EnvDefaultsOut(
+            llm_provider=normalize_provider(settings.llm_provider),
+            ollama_base_url=settings.ollama_base_url,
+            ollama_model=settings.ollama_model,
+            gemini_model=settings.gemini_model,
+            openai_base_url=settings.openai_base_url,
+            openai_model=settings.openai_model,
+            anthropic_model=settings.anthropic_model,
+            whisper_base_url=settings.whisper_base_url,
+            whisper_model=settings.whisper_model,
+        ),
     )
 
 
@@ -278,19 +281,20 @@ async def _test_cloud_key_provider(
     validator: Callable[[str], str],
     lister: Callable[[str], Any],
     error_cls: type[Exception],
-) -> CloudModelsTestOut:
+    response_cls: type[CloudModelsTestOut[Any]],
+) -> CloudModelsTestOut[Any]:
     provided = payload.api_key.strip() if payload and payload.api_key else ""
     target_key = provided or getattr(await asyncio.to_thread(read_effective_llm_config), config_attr)
     if not target_key:
         raise HTTPException(status_code=422, detail=f"{label} API key is not configured.")
     target_key = _validate_422(validator, target_key)
     try:
-        return CloudModelsTestOut(models=await lister(target_key))
+        return response_cls(models=await lister(target_key))
     except error_cls as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/gemini/test", response_model=CloudModelsTestOut)
+@router.post("/settings/gemini/test", response_model=CloudModelsTestOut[GeminiModelInfo])
 async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
     return await _test_cloud_key_provider(
@@ -300,6 +304,7 @@ async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
         validator=gemini_client.validate_api_key_format,
         lister=gemini_client.list_models,
         error_cls=gemini_client.GeminiError,
+        response_cls=CloudModelsTestOut[GeminiModelInfo],
     )
 
 
@@ -323,7 +328,7 @@ async def test_openai_connection(payload: EndpointTestRequest | None = None):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/anthropic/test", response_model=CloudModelsTestOut)
+@router.post("/settings/anthropic/test", response_model=CloudModelsTestOut[AnthropicModelInfo])
 async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
     return await _test_cloud_key_provider(
@@ -333,6 +338,7 @@ async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
         validator=anthropic_client.validate_api_key_format,
         lister=anthropic_client.list_models,
         error_cls=anthropic_client.AnthropicError,
+        response_cls=CloudModelsTestOut[AnthropicModelInfo],
     )
 
 

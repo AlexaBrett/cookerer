@@ -4,7 +4,6 @@ import asyncio
 import mimetypes
 from functools import partial
 from pathlib import Path
-from typing import Any
 
 import httpx
 

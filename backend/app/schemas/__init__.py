@@ -1,5 +1,6 @@
 from .api import (
     ActiveTimerContext,
+    AnthropicModelInfo,
     ApiKeyTestRequest,
     ChatContextSummary,
     ChatHistoryOut,
@@ -15,6 +16,8 @@ from .api import (
     DraftVersionResponse,
     EndpointModelsTestOut,
     EndpointTestRequest,
+    EnvDefaultsOut,
+    GeminiModelInfo,
     HealthOut,
     ImageUploadOut,
     IngestParseRequest,
@@ -29,7 +32,9 @@ from .api import (
     NoteOut,
     NoteUpdate,
     OllamaHealthInfo,
+    OllamaModelInfo,
     OllamaModelsOut,
+    OpenAIModelInfo,
     RecipeCreate,
     RecipeDetailOut,
     RecipeListItemOut,
@@ -46,6 +51,7 @@ from .api import (
 )
 from .common import OptHttpUrl, OptStrippedText, OptTrimmedStr, StrippedText, TrimmedStr
 from .diff import (
+    AddedRemovedDiff,
     FieldChange,
     IngredientDiff,
     IngredientModification,
@@ -57,6 +63,7 @@ from .diff import (
     StepModification,
     TagDiff,
     TextDiffToken,
+    ValueChange,
 )
 from .recipe import (
     IngredientItem,
@@ -70,6 +77,8 @@ from .recipe import (
 
 __all__ = [
     "ActiveTimerContext",
+    "AddedRemovedDiff",
+    "AnthropicModelInfo",
     "ApiKeyTestRequest",
     "ChatContextSummary",
     "ChatHistoryOut",
@@ -85,7 +94,9 @@ __all__ = [
     "DraftVersionResponse",
     "EndpointModelsTestOut",
     "EndpointTestRequest",
+    "EnvDefaultsOut",
     "FieldChange",
+    "GeminiModelInfo",
     "HealthOut",
     "ImageUploadOut",
     "IngestParseRequest",
@@ -105,7 +116,9 @@ __all__ = [
     "NoteOut",
     "NoteUpdate",
     "OllamaHealthInfo",
+    "OllamaModelInfo",
     "OllamaModelsOut",
+    "OpenAIModelInfo",
     "OptHttpUrl",
     "OptStrippedText",
     "OptTrimmedStr",
@@ -131,6 +144,7 @@ __all__ = [
     "ThumbnailFetchRequest",
     "TrimmedStr",
     "UpdateChatRequest",
+    "ValueChange",
     "VersionCreate",
     "VersionDeleteOut",
     "VersionDetailOut",

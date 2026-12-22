@@ -16,18 +16,15 @@ class Base(DeclarativeBase):
     pass
 
 
-def _build_sqlite_url(db_path: str, create_parent: bool = False) -> str:
+def _build_sqlite_url(db_path: str) -> str:
     if db_path == ":memory:":
         return "sqlite:///:memory:"
-    path = Path(db_path)
-    if create_parent:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    return f"sqlite:///{path.resolve()}"
+    return f"sqlite:///{Path(db_path).resolve()}"
 
 
-def make_engine(db_path: str | None = None, *, create_parent: bool = False):
+def make_engine(db_path: str | None = None):
     target_path = db_path if db_path is not None else settings.database_path
-    url = _build_sqlite_url(target_path, create_parent=create_parent)
+    url = _build_sqlite_url(target_path)
     kwargs: dict = {"connect_args": {"check_same_thread": False}}
     if url == "sqlite:///:memory:":
         kwargs["poolclass"] = StaticPool
@@ -45,7 +42,7 @@ def make_engine(db_path: str | None = None, *, create_parent: bool = False):
     return eng
 
 
-engine = make_engine(create_parent=False)
+engine = make_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 

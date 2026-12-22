@@ -101,12 +101,6 @@ def extract_urls_with_total(text: str, *, max_urls: int = MAX_CHAT_URLS) -> tupl
     return found, total
 
 
-def extract_http_urls(text: str, *, max_urls: int = MAX_CHAT_URLS) -> list[str]:
-    """Extract up to max_urls unique public-style http(s) URLs from a user chat message."""
-    urls, _ = extract_urls_with_total(text, max_urls=max_urls)
-    return urls
-
-
 def _neutralize_delimiters(text: str) -> str:
     cleaned = text or ""
     for _ in range(10):
@@ -196,8 +190,6 @@ async def _fetch_single_url_reference(
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
     except (
         ValueError,
-        TimeoutError,
-        httpx.HTTPError,
         OSError,
         social_extractor.DependencyUnavailableError,
         social_extractor.CookiesReadError,
@@ -283,26 +275,3 @@ async def fetch_referenced_urls_context(
     )
     total = total_urls_found if total_urls_found is not None else len(urls)
     return format_referenced_urls_block(list(refs), total_urls_found=total)
-
-
-async def build_referenced_urls_context(
-    user_text: str,
-    *,
-    cookies_path: str | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-    social_run_cmd: social_extractor.CommandRunner | None = None,
-    max_urls: int = MAX_CHAT_URLS,
-    timeout: float = CHAT_URL_FETCH_TIMEOUT,
-) -> str:
-    """Detect http(s) URLs in user_text, fetch them safely in parallel, and return a system-prompt context block."""
-    urls, total_found = extract_urls_with_total(user_text, max_urls=max_urls)
-    if not urls:
-        return ""
-    return await fetch_referenced_urls_context(
-        urls,
-        total_urls_found=total_found,
-        cookies_path=cookies_path,
-        transport=transport,
-        social_run_cmd=social_run_cmd,
-        timeout=timeout,
-    )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
 
@@ -337,20 +337,61 @@ class HealthOut(BaseModel):
     ollama: OllamaHealthInfo
 
 
+_ModelT = TypeVar("_ModelT")
+
+
+class OllamaModelInfo(BaseModel):
+    name: str
+    size: int | None = None
+    modified_at: str | None = None
+    parameter_size: str | None = None
+    quantization_level: str | None = None
+
+
+class GeminiModelInfo(BaseModel):
+    name: str
+    display_name: str = ""
+    description: str = ""
+    input_token_limit: int | None = None
+    output_token_limit: int | None = None
+
+
+class AnthropicModelInfo(BaseModel):
+    name: str
+    display_name: str = ""
+
+
+class OpenAIModelInfo(BaseModel):
+    name: str
+    owned_by: str = ""
+
+
+class EnvDefaultsOut(BaseModel):
+    llm_provider: LLMProvider
+    ollama_base_url: str
+    ollama_model: str
+    gemini_model: str
+    openai_base_url: str
+    openai_model: str
+    anthropic_model: str
+    whisper_base_url: str
+    whisper_model: str
+
+
 class OllamaModelsOut(BaseModel):
     base_url: str
-    models: list[dict[str, Any]] = Field(default_factory=list)
+    models: list[OllamaModelInfo] = Field(default_factory=list)
 
 
-class CloudModelsTestOut(BaseModel):
+class CloudModelsTestOut(BaseModel, Generic[_ModelT]):
     reachable: bool = True
-    models: list[dict[str, Any]] = Field(default_factory=list)
+    models: list[_ModelT] = Field(default_factory=list)
 
 
 class EndpointModelsTestOut(BaseModel):
     base_url: str
     reachable: bool = True
-    models: list[dict[str, Any]] = Field(default_factory=list)
+    models: list[OpenAIModelInfo] = Field(default_factory=list)
 
 
 class WhisperTestOut(BaseModel):
@@ -376,7 +417,7 @@ class SettingsOut(BaseModel):
     cookies_file_present: bool = False
     ytdlp_cookies_path: str = ""
     database_path: str
-    env_defaults: dict[str, str]
+    env_defaults: EnvDefaultsOut
 
 
 class SettingsUpdate(BaseModel):

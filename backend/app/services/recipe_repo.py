@@ -231,15 +231,17 @@ def list_recipe_summaries(db: Session, q: str = "", tag: str = "") -> list[Recip
 
 def sync_active_version_metadata(db: Session, recipe: Recipe, fields: set[str], payload: RecipeUpdate) -> None:
     """Keep active version's title/description and cached parent/child diffs in sync with PATCH edits."""
-    if not (("title" in fields or "description" in fields) and recipe.current_version_id):
+    has_title = "title" in fields and payload.title is not None
+    has_desc = "description" in fields and payload.description is not None
+    if not ((has_title or has_desc) and recipe.current_version_id):
         return
     active_ver = db.get(RecipeVersion, recipe.current_version_id)
     if not active_ver or active_ver.recipe_id != recipe.id:
         return
     updated_json = dict(active_ver.data_json)
-    if "title" in fields and payload.title is not None:
+    if has_title:
         updated_json["title"] = recipe.title
-    if "description" in fields and payload.description is not None:
+    if has_desc:
         updated_json["description"] = recipe.description
     active_ver.data_json = updated_json
     updated_data = RecipeData.model_validate(updated_json)
@@ -299,4 +301,4 @@ def delete_version_and_relink(db: Session, recipe_id: str, version_id: str) -> V
     db.flush()
     db.delete(target)
     db.commit()
-    return VersionDeleteOut(deleted_version_id=version_id, current_version_id=recipe.current_version_id)
+    return VersionDeleteOut(deleted_version_id=target.id, current_version_id=recipe.current_version_id)

@@ -84,6 +84,7 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
         steps=[
             StepItem(text="Preheat oven", timer_minutes=0),
             StepItem(text="Bloom yeast", timer_minutes="30 seconds"),  # type: ignore[arg-type]
+            StepItem(text="Pulse briefly", timer_minutes="20 seconds"),  # type: ignore[arg-type]
             StepItem(text="Bake loaf", timer_minutes="1h 15m"),  # type: ignore[arg-type]
             StepItem(text="Rest", timer_minutes="9" * 400),  # type: ignore[arg-type]
         ],
@@ -91,9 +92,10 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
     assert data.prep_time_minutes == 2880  # >24h NOT truncated
     assert data.cook_time_minutes == 46
     assert data.steps[0].timer_minutes is None
-    assert data.steps[1].timer_minutes is None  # 30s does NOT become 30m
-    assert data.steps[2].timer_minutes == 75
-    assert data.steps[3].timer_minutes is None  # string-parsed inf does not raise OverflowError
+    assert data.steps[1].timer_minutes == 1  # 30s half-up rounds to 1m (never 30m)
+    assert data.steps[2].timer_minutes is None  # 20s stays sub-minute None
+    assert data.steps[3].timer_minutes == 75
+    assert data.steps[4].timer_minutes is None  # string-parsed inf does not raise OverflowError
 
 
 @pytest.mark.asyncio
@@ -165,7 +167,7 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
     # gaierror must reject instead of silently bypassing
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(socket.gaierror("NXDOMAIN")))
     with pytest.raises(ollama_client.OllamaError, match="Could not resolve"):
-        await ollama_client._ensure_ollama_host_safe("http://nonexistent.invalid:11434")
+        await ollama_client._prepare_request("http://nonexistent.invalid:11434")
 
     # Multi-IP pinning: returns IPv4 + IPv6, strips default :443 from Host, sets SNI for hostname (omits for IP literal)
     fake_infos = [

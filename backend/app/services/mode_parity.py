@@ -133,21 +133,44 @@ def _merge_prep_metadata(cand: PrepTaskItem, matched: PrepTaskItem, used_ids: se
     return cand.model_copy(update=patch) if patch else cand
 
 
+def _prep_match_key(item: PrepTaskItem) -> tuple[str, str]:
+    return (item.text.strip().lower(), item.bowl.strip().lower())
+
+
+def _first_unused_prep(
+    by_key: dict[tuple[str, str], list[PrepTaskItem]], cand: PrepTaskItem, used_ids: set[str]
+) -> PrepTaskItem | None:
+    for item in by_key.get(_prep_match_key(cand), ()):
+        if not item.id or item.id not in used_ids:
+            return item
+    return None
+
+
 def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
-    """Restore stable prep_* IDs and metadata if an audit rewrite omits them."""
+    """Restore stable prep_* IDs and metadata in two passes so ID-less items cannot steal explicit IDs."""
     if not existing:
         return updated
     by_id = {p.id: p for p in existing if p.id}
-    by_key: dict[tuple[str, str], PrepTaskItem] = {}
+    by_key: dict[tuple[str, str], list[PrepTaskItem]] = {}
     for p in existing:
-        by_key.setdefault((p.text.strip().lower(), p.bowl.strip().lower()), p)
+        by_key.setdefault(_prep_match_key(p), []).append(p)
 
+    # Pass 1: reserve explicit IDs present in existing before text/bowl fallback matching
+    explicit_matches: dict[int, PrepTaskItem] = {}
     used_ids: set[str] = set()
+    for idx, cand in enumerate(updated):
+        cid = cand.id.strip()
+        if cid in by_id and cid not in used_ids:
+            explicit_matches[idx] = by_id[cid]
+            used_ids.add(cid)
+
     out: list[PrepTaskItem] = []
-    for cand in updated:
-        matched = (by_id.get(cand.id.strip()) if cand.id.strip() else None) or by_key.get(
-            (cand.text.strip().lower(), cand.bowl.strip().lower())
-        )
+    for idx, cand in enumerate(updated):
+        matched = explicit_matches.get(idx)
+        if matched is None:
+            if cand.id.strip() in used_ids:
+                cand = cand.model_copy(update={"id": ""})
+            matched = _first_unused_prep(by_key, cand, used_ids)
         if matched is not None:
             cand = _merge_prep_metadata(cand, matched, used_ids)
         if cand.id:

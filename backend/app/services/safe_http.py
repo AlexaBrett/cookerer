@@ -28,11 +28,8 @@ def err_detail(exc: Exception) -> str:
 def make_client_kwargs(
     timeout: httpx.Timeout,
     transport: httpx.AsyncBaseTransport | None = None,
-    *,
-    follow_redirects: bool = False,
-    trust_env: bool = False,
 ) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": follow_redirects, "trust_env": trust_env}
+    kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": False, "trust_env": False}
     if transport is not None:
         kwargs["transport"] = transport
     return kwargs
@@ -173,7 +170,6 @@ async def _resolve_allowed_ips(
 async def resolve_pinned_endpoint(
     safe_url: str,
     *,
-    is_blocked_ip: Callable[[str], bool] = is_blocked_local_ip,
     service_label: str,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[list[str], dict[str, str], dict[str, Any]]:
@@ -187,7 +183,7 @@ async def resolve_pinned_endpoint(
     ascii_host, ips = await _resolve_allowed_ips(
         hostname,
         explicit_port if explicit_port is not None else default_port,
-        is_allowed=lambda ip: not is_blocked_ip(ip),
+        is_allowed=lambda ip: not is_blocked_local_ip(ip),
         blocked_error=f"{service_label} host resolves to a blocked link-local, multicast, or unspecified address.",
         invalid_host_error=f"Invalid {service_label} hostname '{hostname}'.",
         unresolved_error=f"Could not resolve {service_label} hostname '{hostname}'.",
@@ -211,7 +207,8 @@ async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("URLs with embedded credentials are not allowed.")
     explicit_port = _parse_valid_port(parsed, "URL")
-    port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
+    default_port = 443 if parsed.scheme == "https" else 80
+    port = explicit_port if explicit_port is not None else default_port
     ascii_sni, ips = await _resolve_allowed_ips(
         parsed.hostname,
         port,
@@ -221,11 +218,12 @@ async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str
         unresolved_error=f"Could not resolve hostname '{parsed.hostname}'.",
     )
     port_suffix = f":{explicit_port}" if explicit_port is not None else ""
+    host_port = f":{explicit_port}" if (explicit_port is not None and explicit_port != default_port) else ""
     pinned_urls = [
         urlunparse((parsed.scheme, _format_host_port(ip, port_suffix), parsed.path or "/", parsed.params, parsed.query, ""))
         for ip in ips
     ]
-    return cleaned, pinned_urls, _format_host_port(ascii_sni, port_suffix), ascii_sni
+    return cleaned, pinned_urls, _format_host_port(ascii_sni, host_port), ascii_sni
 
 
 async def request_pinned(
@@ -404,7 +402,7 @@ async def fetch_public_bytes(
     active_resolver = resolver or resolve_and_pin_public_url
     current_url = url.strip()
     active_referer_fn = referer_fn
-    client_kwargs = make_client_kwargs(httpx.Timeout(timeout_seconds), transport, trust_env=False)
+    client_kwargs = make_client_kwargs(httpx.Timeout(timeout_seconds), transport)
     if transport is None:
         # Disable keep-alive pooling so redirect hops sharing a CDN IP negotiate fresh TLS/SNI
         client_kwargs["limits"] = httpx.Limits(max_keepalive_connections=0)

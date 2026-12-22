@@ -50,9 +50,9 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
 
 
 def _clamp_minutes(val: float, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
-    if not math.isfinite(val):
+    if not math.isfinite(val) or val < 0:
         return None
-    rounded = int(round(val))
+    rounded = int(math.floor(val + 0.5))
     min_val = 0 if allow_zero else 1
     if rounded < min_val:
         return None
