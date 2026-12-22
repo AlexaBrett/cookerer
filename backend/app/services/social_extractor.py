@@ -9,7 +9,8 @@ import shutil
 import signal
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -137,6 +138,15 @@ async def _fetch_ytdlp_metadata(
     return info, common_args
 
 
+@asynccontextmanager
+async def _async_tempdir(prefix: str) -> AsyncIterator[Path]:
+    tmp_str = await asyncio.to_thread(tempfile.mkdtemp, prefix=prefix)
+    try:
+        yield Path(tmp_str)
+    finally:
+        await asyncio.to_thread(shutil.rmtree, tmp_str, ignore_errors=True)
+
+
 async def extract_social_thumbnail_url(
     url: str,
     *,
@@ -147,9 +157,9 @@ async def extract_social_thumbnail_url(
     cleaned_url = (url or "").strip()
     if not is_social_video_url(cleaned_url):
         return None
-    with tempfile.TemporaryDirectory(prefix="cookerer_thumb_") as tmp_str:
+    async with _async_tempdir("cookerer_thumb_") as tmpdir:
         info, _ = await _fetch_ytdlp_metadata(
-            cleaned_url, Path(tmp_str), (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
+            cleaned_url, tmpdir, (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
         )
         return _pick_thumbnail_url(info) if info else None
 
@@ -410,8 +420,7 @@ async def extract_social_recipe_text(
     runner = run_cmd or _default_run_ytdlp
     cleaned_cookies = (cookies_path or "").strip() or None
 
-    with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
-        tmpdir = Path(tmp_str)
+    async with _async_tempdir("cookerer_reel_") as tmpdir:
         info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
         if info is None:
             raise ValueError("yt-dlp returned unexpected metadata format.")
