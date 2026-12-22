@@ -37,6 +37,14 @@ body {
   color: var(--color-ink);
 }
 
+/* Prevent Chromium 135+ native <select> shadow caret from overflowing below Mantine NativeSelect */
+select.mantine-NativeSelect-input {
+  overflow: hidden;
+  &::picker-icon {
+    display: none;
+  }
+}
+
 @utility font-display {
   font-family: var(--font-serif);
 }
