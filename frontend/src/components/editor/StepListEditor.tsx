@@ -1,6 +1,6 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
+import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button } from '../ui';
 import { parseOptionalStepTimer, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function StepListEditor({
@@ -16,7 +16,7 @@ export function StepListEditor({
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-lg font-semibold text-ink">{heading}</h3>
-        <Button variant="secondary" size="xs" onClick={() => append({ id: '', text: '', timer_minutes: null })} icon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="default" size="compact-xs" onClick={() => append({ id: '', text: '', timer_minutes: null })} leftSection={<Plus className="h-3.5 w-3.5" />}>
           Add Step
         </Button>
       </div>
@@ -41,15 +41,17 @@ export function StepListEditor({
                 />
               </div>
             </div>
-            <Button
-              variant="ghostDanger"
-              size="iconSm"
+            <ActionIcon
+              variant="subtle"
+              color="red"
+              size="sm"
               className="mt-1"
               onClick={() => remove(idx)}
               title="Remove step"
               aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}
-              icon={<Trash2 className="h-4 w-4" />}
-            />
+            >
+              <Trash2 className="h-4 w-4" />
+            </ActionIcon>
           </div>
         ))}
       </div>

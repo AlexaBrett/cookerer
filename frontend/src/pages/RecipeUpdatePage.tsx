@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, Paper } from '@mantine/core';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { UpdateDiffPreviewCard, UpdatePageHeader, UpdateSidebar } from '../components/update/UpdatePageSections';
-import { Alert, Card, useConfirm } from '../components/ui';
+import { confirmAction } from '../components/ui';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useStreamingChat } from '../hooks/useStreamingChat';
 import { useUpdateDraft, type DraftApplyOpts, type DraftSnapshot } from '../hooks/useUpdateDraft';
@@ -39,7 +40,7 @@ function UpdateLoadingFallback({ id, isLoading, error }: { id?: string; isLoadin
     );
   }
   return (
-    <Alert tone="error" size="lg">
+    <Alert color="red" role="alert" p="lg">
       <p className="font-medium">{error || 'Recipe not found.'}</p>
       <div className="mt-3 flex items-center gap-4 text-sm">
         {id && <Link to={`/recipes/${encodeURIComponent(id)}`} className="underline">Back to Recipe</Link>}
@@ -91,7 +92,7 @@ function UpdateEditorColumn({
           onClose={onCloseDiff}
         />
       )}
-      <Card padding="none" className="p-4 sm:p-6">
+      <Paper withBorder className="border-border-warm p-4 sm:p-6">
         <RecipeEditor
           key={`update-editor-${baseVersionId}-${editorSession}`}
           initialData={draftSeedData}
@@ -106,7 +107,7 @@ function UpdateEditorColumn({
           onSubmit={onSubmit}
           onCancel={onCancel}
         />
-      </Card>
+      </Paper>
     </div>
   );
 }
@@ -116,7 +117,6 @@ export function RecipeUpdatePage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [miseEnPlaceEnabled] = useMiseEnPlacePreference();
   const chat = useStreamingChat();
@@ -227,7 +227,7 @@ export function RecipeUpdatePage() {
   const handleBackToRecipe = async () => {
     const targetId = id;
     if (draft.hasUnsavedChanges && !savingVersion) {
-      const ok = await confirm({
+      const ok = await confirmAction({
         title: 'Discard unsaved draft?',
         message: 'You have unsaved changes to this recipe update. Discard them and go back?',
         confirmLabel: 'Discard & go back',
@@ -282,7 +282,7 @@ export function RecipeUpdatePage() {
 
   const handleResetDraft = async () => {
     const targetId = id;
-    const ok = await confirm({
+    const ok = await confirmAction({
       title: `Reset draft to v${activeVer.version_number}?`,
       message: `Reset your working draft back to v${activeVer.version_number}?`,
       confirmLabel: 'Reset draft',
@@ -310,7 +310,7 @@ export function RecipeUpdatePage() {
         onReset={() => void handleResetDraft()}
       />
 
-      {error && <Alert tone="error">{error}</Alert>}
+      {error && <Alert color="red" role="alert">{error}</Alert>}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <UpdateEditorColumn

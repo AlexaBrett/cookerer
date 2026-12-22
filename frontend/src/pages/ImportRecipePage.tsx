@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Alert, Paper } from '@mantine/core';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
-import { Alert, Card } from '../components/ui';
 import type { RecipeData } from '../types/recipe';
 import { parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
@@ -238,14 +238,17 @@ export function ImportRecipePage() {
       )}
 
       {(mode === 'manual' || parsedDraft) && (
-        <Card padding="lg" className="space-y-5">
+        <Paper withBorder p="lg" className="space-y-5 border-border-warm">
           {parsedDraft && (
-            <Alert tone="sage" size="sm" action={
-              <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-ink">
-                {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
-              </button>
-            }>
-              <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
+            <Alert color="sage" p="sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>
+                  <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
+                </span>
+                <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-ink">
+                  {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
+                </button>
+              </div>
             </Alert>
           )}
 
@@ -264,7 +267,7 @@ export function ImportRecipePage() {
             onCancelUrlFetch={resetPhotoState}
             onRemove={() => { setPhotoError(null); setImportImage(null); }}
           />
-          {photoError && <Alert tone="error" size="sm">{photoError}</Alert>}
+          {photoError && <Alert color="red" role="alert" p="sm" className="text-xs">{photoError}</Alert>}
 
           <RecipeEditor
             key={parsedDraft ? `draft-${parsedDraft.extractionMethod}-${parsedDraft.data.title}` : 'manual'}
@@ -277,7 +280,7 @@ export function ImportRecipePage() {
             onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
             onCancel={() => { resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
           />
-        </Card>
+        </Paper>
       )}
     </div>
   );

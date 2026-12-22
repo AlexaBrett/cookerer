@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button, TextInput } from '@mantine/core';
 import { ImagePlus, Link2, Loader2, RefreshCw, Upload, X } from 'lucide-react';
-import { Button } from './ui';
 
 export type PhotoAction = 'upload' | 'source' | 'url' | 'remove' | null;
 
@@ -62,13 +62,13 @@ function PhotoUrlForm({
   const busy = busyAction !== null;
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="flex flex-wrap items-center gap-2 pt-1">
-      <input
-        type="url" required aria-label="Recipe webpage or direct image URL" value={urlInput} onChange={(e) => onUrlChange(e.target.value)}
-        disabled={busy} placeholder="https://... (recipe page, Reel, or direct image URL)"
-        className="min-w-0 flex-1 rounded-lg border border-border-warm bg-white px-3 py-1.5 text-xs focus:border-terracotta focus:outline-none disabled:opacity-50"
+      <TextInput
+        type="url" required aria-label="Recipe webpage or direct image URL" value={urlInput} onChange={(e) => onUrlChange(e.currentTarget.value)}
+        disabled={busy} placeholder="https://... (recipe page, Reel, or direct image URL)" size="xs"
+        className="min-w-0 flex-1" classNames={{ input: 'bg-white text-xs' }}
       />
-      <Button type="submit" variant="primary" size="xs" loading={busyAction === 'url'} disabled={busy || !urlInput.trim()}>Grab</Button>
-      <Button variant="secondary" size="xs" onClick={onCancel}>Cancel</Button>
+      <Button type="submit" size="compact-xs" loading={busyAction === 'url'} disabled={busy || !urlInput.trim()}>Grab</Button>
+      <Button variant="default" size="compact-xs" onClick={onCancel}>Cancel</Button>
     </form>
   );
 }
@@ -83,19 +83,19 @@ function PhotoCardActions({
   const busy = busyAction !== null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <Button variant="secondary" size="xs" loading={busyAction === 'upload'} disabled={busy} icon={<Upload className="h-3 w-3 text-terracotta" />} onClick={onPickFile}>
+      <Button variant="default" size="compact-xs" loading={busyAction === 'upload'} disabled={busy} leftSection={<Upload className="h-3 w-3 text-terracotta" />} onClick={onPickFile}>
         {hasVisibleImage ? 'Replace' : 'Upload photo'}
       </Button>
       {canFetchFromSource && onFetchFromSource && (
-        <Button variant="secondary" size="xs" disabled={busy} icon={<RefreshCw className={`h-3 w-3 text-sage ${busyAction === 'source' ? 'animate-spin' : ''}`} />} onClick={onFetchFromSource}>
+        <Button variant="default" size="compact-xs" disabled={busy} leftSection={<RefreshCw className={`h-3 w-3 text-sage ${busyAction === 'source' ? 'animate-spin' : ''}`} />} onClick={onFetchFromSource}>
           Grab from source
         </Button>
       )}
-      <Button variant="secondary" size="xs" aria-expanded={showUrlForm} disabled={busy} icon={<Link2 className="h-3 w-3" />} onClick={onToggleUrlForm}>
+      <Button variant="default" size="compact-xs" aria-expanded={showUrlForm} disabled={busy} leftSection={<Link2 className="h-3 w-3" />} onClick={onToggleUrlForm}>
         From URL
       </Button>
       {hasImageUrl && onRemove && (
-        <Button variant="danger" size="xs" loading={busyAction === 'remove'} disabled={busy} icon={<X className="h-3 w-3" />} onClick={onRemove}>Remove</Button>
+        <Button variant="outline" color="red" size="compact-xs" loading={busyAction === 'remove'} disabled={busy} leftSection={<X className="h-3 w-3" />} onClick={onRemove}>Remove</Button>
       )}
     </div>
   );

@@ -1,34 +1,33 @@
+import { Alert, Button, Paper, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react';
 import { isSocialVideoUrl } from '../../utils/importUrlHelpers';
-import { Alert, Button, Card, Field, Input, SegmentedTabs, Textarea, type TabItem } from '../ui';
 
 export type ImportMode = 'paste' | 'url' | 'manual';
 export type TranscribeMode = 'auto' | 'always' | 'never';
 
-const MODE_TABS: TabItem<ImportMode>[] = [
-  { id: 'paste', label: 'Paste Text / IG', icon: <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> },
-  { id: 'url', label: 'URL / Reel', icon: <Globe className="h-4 w-4" aria-hidden="true" /> },
-  { id: 'manual', label: 'Manual Entry', icon: <FilePenLine className="h-4 w-4" aria-hidden="true" /> },
+const MODE_TABS = [
+  { value: 'paste', label: <span className="inline-flex items-center gap-1.5"><ClipboardPaste className="h-4 w-4" aria-hidden="true" />Paste Text / IG</span> },
+  { value: 'url', label: <span className="inline-flex items-center gap-1.5"><Globe className="h-4 w-4" aria-hidden="true" />URL / Reel</span> },
+  { value: 'manual', label: <span className="inline-flex items-center gap-1.5"><FilePenLine className="h-4 w-4" aria-hidden="true" />Manual Entry</span> },
 ];
 
-const TRANSCRIBE_TABS: TabItem<TranscribeMode>[] = [
-  { id: 'auto', label: 'Auto' },
-  { id: 'always', label: 'Always' },
-  { id: 'never', label: 'Off' },
+const TRANSCRIBE_TABS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'always', label: 'Always' },
+  { value: 'never', label: 'Off' },
 ];
 
 export function ImportModeTabs({ mode, onSelect }: { mode: ImportMode; onSelect: (m: ImportMode) => void }) {
   return (
-    <SegmentedTabs
-      items={MODE_TABS}
+    <SegmentedControl
+      fullWidth
+      size="md"
+      color="ink.9"
+      data={MODE_TABS}
       value={mode}
-      onChange={onSelect}
-      size="lg"
-      tone="dark"
-      surface="white"
-      layout="grid"
-      ariaLabel="Import mode"
-      className="grid-cols-3"
+      onChange={(v) => onSelect(v as ImportMode)}
+      aria-label="Import mode"
+      classNames={{ root: 'bg-white' }}
     />
   );
 }
@@ -61,80 +60,71 @@ export function ImportSourceForm({
       : 'Extracting recipe...';
 
   return (
-    <Card padding="lg">
+    <Paper withBorder p="lg" className="border-border-warm">
       <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
         {mode === 'paste' ? (
           <>
-            <Field label="Paste Recipe Text (Instagram caption, website, notes...)" htmlFor="paste-recipe-text">
-              <Textarea
-                id="paste-recipe-text"
-                surface="cream"
-                controlSize="lg"
-                rows={10}
-                value={rawText}
-                onChange={(e) => onChangeRawText(e.target.value)}
-                placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
-                className="leading-relaxed"
-                required
-              />
-            </Field>
-            <Field label="Source Link (optional, saved for reference)" htmlFor="paste-source-url">
-              <Input
-                id="paste-source-url"
-                surface="white"
-                type="url"
-                value={pasteSourceUrl}
-                onChange={(e) => onChangePasteSourceUrl(e.target.value)}
-                placeholder="https://instagram.com/p/..."
-              />
-            </Field>
+            <Textarea
+              id="paste-recipe-text"
+              label="Paste Recipe Text (Instagram caption, website, notes...)"
+              rows={10}
+              value={rawText}
+              onChange={(e) => onChangeRawText(e.currentTarget.value)}
+              placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
+              required
+            />
+            <TextInput
+              id="paste-source-url"
+              label="Source Link (optional, saved for reference)"
+              type="url"
+              value={pasteSourceUrl}
+              onChange={(e) => onChangePasteSourceUrl(e.currentTarget.value)}
+              placeholder="https://instagram.com/p/..."
+              classNames={{ input: 'bg-white' }}
+            />
           </>
         ) : (
           <div className="space-y-4">
-            <Field
+            <TextInput
+              id="scrape-recipe-url"
               label="Recipe or Social Video URL"
-              htmlFor="scrape-recipe-url"
-              hint={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + automatic Gemini / OpenAI / Groq or custom Whisper audio transcription), and standard food blogs. Share captions with a link also work.</>}
-            >
-              <Input
-                id="scrape-recipe-url"
-                controlSize="lg"
-                type="text"
-                inputMode="url"
-                value={scrapeUrl}
-                onChange={(e) => onChangeScrapeUrl(e.target.value)}
-                placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
-                required
-              />
-            </Field>
+              description={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + automatic Gemini / OpenAI / Groq or custom Whisper audio transcription), and standard food blogs. Share captions with a link also work.</>}
+              size="md"
+              type="text"
+              inputMode="url"
+              value={scrapeUrl}
+              onChange={(e) => onChangeScrapeUrl(e.currentTarget.value)}
+              placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
+              required
+            />
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3.5 py-2.5">
               <span id="reel-audio-transcription-label" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <Mic className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" /> Reel Audio Transcription
               </span>
-              <SegmentedTabs
-                items={TRANSCRIBE_TABS}
+              <SegmentedControl
+                size="xs"
+                color="ink.9"
+                data={TRANSCRIBE_TABS}
                 value={transcribeMode}
-                onChange={onChangeTranscribeMode}
-                size="sm"
-                tone="dark"
-                surface="white"
-                ariaLabelledBy="reel-audio-transcription-label"
+                onChange={(v) => onChangeTranscribeMode(v as TranscribeMode)}
+                aria-labelledby="reel-audio-transcription-label"
+                classNames={{ root: 'bg-white' }}
               />
             </div>
           </div>
         )}
 
-        {parseError && <Alert tone="error">{parseError}</Alert>}
+        {parseError && <Alert color="red" role="alert">{parseError}</Alert>}
 
         <div className="flex items-center justify-between pt-1">
           <button type="button" onClick={onSwitchManual} className="rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
             Skip AI &amp; enter manually
           </button>
-          <Button type="submit" variant="primary" size="cta" loading={parsing} disabled={parsing || !canSubmit} icon={<Sparkles className="h-4 w-4" />}>
+          <Button type="submit" size="md" loading={parsing} disabled={parsing || !canSubmit} leftSection={<Sparkles className="h-4 w-4" />}>
             {submitLabel}
           </Button>
         </div>
       </form>
-    </Card>
+    </Paper>
   );
 }

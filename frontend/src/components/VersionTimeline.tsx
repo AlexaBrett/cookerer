@@ -1,7 +1,7 @@
+import { ActionIcon, Badge, Button } from '@mantine/core';
 import { CheckCircle2, GitCompare, MessageSquareText, Trash2 } from 'lucide-react';
 import type { VersionSummaryOut } from '../types/recipe';
 import { sumDiffStats } from '../utils/recipeHelpers';
-import { Badge, Button } from './ui';
 
 interface VersionTimelineProps {
   versions: VersionSummaryOut[];
@@ -37,7 +37,7 @@ export function VersionTimeline({
               <button type="button" onClick={() => onSelectVersion(ver.id)} className="flex items-center gap-2 rounded-md text-left focus-ring">
                 <span className="rounded-md bg-ink px-2 py-0.5 font-mono text-xs font-semibold text-white">v{ver.version_number}</span>
                 <span className="text-sm font-semibold text-ink">{ver.label || `Version ${ver.version_number}`}</span>
-                {isCurrent && <Badge tone="sage"><CheckCircle2 className="h-3 w-3" /> Active</Badge>}
+                {isCurrent && <Badge variant="light" color="sage" size="sm" leftSection={<CheckCircle2 className="h-3 w-3" />}>Active</Badge>}
               </button>
               <span className="text-2xs text-ink-muted">{new Date(ver.created_at).toLocaleDateString()}</span>
             </div>
@@ -46,21 +46,23 @@ export function VersionTimeline({
 
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                {ingChanges > 0 && <Badge mono>{ingChanges} ing Δ</Badge>}
-                {prepChanges > 0 && <Badge tone="sage" mono>{prepChanges} prep Δ</Badge>}
-                {stepChanges > 0 && <Badge mono>{stepChanges} step Δ</Badge>}
-                {ver.notes_count > 0 && <Badge mono><MessageSquareText className="h-3 w-3" /> {ver.notes_count}</Badge>}
+                {ingChanges > 0 && <Badge variant="light" color="ink" size="sm" className="font-mono">{ingChanges} ing Δ</Badge>}
+                {prepChanges > 0 && <Badge variant="light" color="sage" size="sm" className="font-mono">{prepChanges} prep Δ</Badge>}
+                {stepChanges > 0 && <Badge variant="light" color="ink" size="sm" className="font-mono">{stepChanges} step Δ</Badge>}
+                {ver.notes_count > 0 && <Badge variant="light" color="ink" size="sm" leftSection={<MessageSquareText className="h-3 w-3" />} className="font-mono">{ver.notes_count}</Badge>}
               </div>
               <div className="flex items-center gap-1.5">
-                {!isViewed && <Button variant="secondary" size="xs" onClick={() => onSelectVersion(ver.id)}>View</Button>}
-                {!isCurrent && <Button variant="softSage" size="xs" onClick={() => onActivateVersion(ver.id)}>Set Active</Button>}
+                {!isViewed && <Button variant="default" size="compact-xs" onClick={() => onSelectVersion(ver.id)}>View</Button>}
+                {!isCurrent && <Button variant="light" color="sage" size="compact-xs" onClick={() => onActivateVersion(ver.id)}>Set Active</Button>}
                 {ver.id !== viewedVersionId && (
-                  <Button variant="secondary" size="xs" onClick={() => onCompareVersions(ver.id, viewedVersionId)} title="Compare with currently viewed version" icon={<GitCompare className="h-3 w-3" />}>
+                  <Button variant="default" size="compact-xs" onClick={() => onCompareVersions(ver.id, viewedVersionId)} title="Compare with currently viewed version" leftSection={<GitCompare className="h-3 w-3" />}>
                     Diff
                   </Button>
                 )}
                 {canDelete && onDeleteVersion && (
-                  <Button variant="danger" size="iconSm" disabled={deletingVersionId !== null} onClick={() => onDeleteVersion(ver)} aria-label={`Delete v${ver.version_number}`} title={`Delete v${ver.version_number}`} icon={<Trash2 className="h-3.5 w-3.5" />} />
+                  <ActionIcon variant="default" color="red" size="sm" disabled={deletingVersionId !== null} onClick={() => onDeleteVersion(ver)} aria-label={`Delete v${ver.version_number}`} title={`Delete v${ver.version_number}`}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ActionIcon>
                 )}
               </div>
             </div>

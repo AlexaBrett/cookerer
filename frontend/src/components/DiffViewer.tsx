@@ -1,8 +1,9 @@
+import { Badge } from '@mantine/core';
 import { ArrowRight, Clock, Minus, Plus, RefreshCw } from 'lucide-react';
 import type { PrepTaskDiff, RecipeDiff, StepDiff, TextDiffToken } from '../types/recipe';
 import { getBowlTheme, hashBowlName } from '../utils/prepBowls';
 import { fmtIngredient, sumDiffStats } from '../utils/recipeHelpers';
-import { Badge, BowlPill } from './ui';
+import { BowlPill } from './ui';
 
 interface DiffViewerProps {
   diff: RecipeDiff;
@@ -28,7 +29,7 @@ function SectionHeading({ title, reordered }: { title: string; reordered?: boole
   return (
     <div className="flex items-center gap-2">
       <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{title}</h4>
-      {reordered && <Badge tone="amber">Order changed</Badge>}
+      {reordered && <Badge variant="light" color="yellow" size="sm">Order changed</Badge>}
     </div>
   );
 }
@@ -60,8 +61,8 @@ function MetadataDiffSection({ diff }: { diff: RecipeDiff }) {
             <span className="font-semibold text-emerald-800">{m.after == null || m.after === '' ? '∅' : String(m.after)}</span>
           </div>
         ))}
-        {diff.tags.added.map((t) => <Badge key={`add-${t}`} tone="emerald">+ #{t}</Badge>)}
-        {diff.tags.removed.map((t) => <Badge key={`rem-${t}`} tone="rose" className="line-through">- #{t}</Badge>)}
+        {diff.tags.added.map((t) => <Badge key={`add-${t}`} variant="light" color="teal" size="sm">+ #{t}</Badge>)}
+        {diff.tags.removed.map((t) => <Badge key={`rem-${t}`} variant="light" color="red" size="sm" className="line-through">- #{t}</Badge>)}
       </div>
     </div>
   );
@@ -214,11 +215,11 @@ export function DiffViewer({ diff, fromLabel = 'Previous', toLabel = 'Current', 
           {changeSummary && <span className="font-normal italic text-ink-muted">— {changeSummary}</span>}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {(s.ingredients_added ?? 0) > 0 && <Badge tone="emerald" mono>+{s.ingredients_added} ing</Badge>}
-          {(s.ingredients_removed ?? 0) > 0 && <Badge tone="rose" mono>-{s.ingredients_removed} ing</Badge>}
-          {(s.ingredients_modified ?? 0) > 0 && <Badge tone="amber" mono>~{s.ingredients_modified} ing</Badge>}
-          {prepDelta > 0 && <Badge tone="sage" mono>{prepDelta} prep Δ</Badge>}
-          {stepDelta > 0 && <Badge tone="amber" mono>{stepDelta} step Δ</Badge>}
+          {(s.ingredients_added ?? 0) > 0 && <Badge variant="light" color="teal" size="sm" className="font-mono">+{s.ingredients_added} ing</Badge>}
+          {(s.ingredients_removed ?? 0) > 0 && <Badge variant="light" color="red" size="sm" className="font-mono">-{s.ingredients_removed} ing</Badge>}
+          {(s.ingredients_modified ?? 0) > 0 && <Badge variant="light" color="yellow" size="sm" className="font-mono">~{s.ingredients_modified} ing</Badge>}
+          {prepDelta > 0 && <Badge variant="light" color="sage" size="sm" className="font-mono">{prepDelta} prep Δ</Badge>}
+          {stepDelta > 0 && <Badge variant="light" color="yellow" size="sm" className="font-mono">{stepDelta} step Δ</Badge>}
         </div>
       </div>
 

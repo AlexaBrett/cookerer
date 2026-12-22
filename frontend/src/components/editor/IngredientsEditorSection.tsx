@@ -1,7 +1,7 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
+import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
 import type { IngredientItem } from '../../types/recipe';
-import { Button } from '../ui';
 import type { RecipeEditorFormValues } from './recipeEditorHelpers';
 
 const ING_COLS = [
@@ -24,7 +24,7 @@ export function IngredientsEditorSection({
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-lg font-semibold text-ink">Ingredients</h3>
-        <Button variant="secondary" size="xs" onClick={() => append({ id: '', item: '', amount: '', unit: '', notes: '', group: '' })} icon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="default" size="compact-xs" onClick={() => append({ id: '', item: '', amount: '', unit: '', notes: '', group: '' })} leftSection={<Plus className="h-3.5 w-3.5" />}>
           Add Ingredient
         </Button>
       </div>
@@ -38,15 +38,17 @@ export function IngredientsEditorSection({
                 {...register(`ingredients.${idx}.${col.field}`)}
               />
             ))}
-            <Button
-              variant="ghostDanger"
-              size="iconSm"
-              className="col-span-2 sm:col-span-1"
+            <ActionIcon
+              variant="subtle"
+              color="red"
+              size="sm"
+              className="col-span-2 self-center justify-self-center sm:col-span-1"
               onClick={() => remove(idx)}
               title="Remove ingredient"
               aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}
-              icon={<Trash2 className="h-4 w-4" />}
-            />
+            >
+              <Trash2 className="h-4 w-4" />
+            </ActionIcon>
           </div>
         ))}
       </div>

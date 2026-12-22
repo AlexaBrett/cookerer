@@ -4,7 +4,7 @@ import type { StepItem } from '../../types/recipe';
 import type { IngredientBowlBadge, PrepBowlGroup, StepInlinePrepBucket } from '../../utils/prepBowls';
 import { CheckablePrepTaskList, WhileRunningPrepCard } from '../InlinePrepList';
 import { StepTextWithBowls } from '../StepTextWithBowls';
-import { TimerControls } from './TimerControls';
+import { TimerPill } from './CustomTimersBar';
 
 interface CookStepCardProps {
   step: StepItem;
@@ -46,12 +46,11 @@ export function CookStepCard({
             <StepTextWithBowls text={step.text} miseEnPlaceEnabled={miseEnPlaceEnabled} bowlByLetter={bowlByLetter} />
           </p>
           {timer && step.timer_minutes && (
-            <TimerControls
+            <TimerPill
               id={step.id}
               ariaPrefix={`step ${idx + 1}`}
               minutes={step.timer_minutes}
               timer={timer}
-              size="lg"
               onToggle={onToggleTimer}
               onReset={onResetTimer}
               onDismissRinging={onDismissRingingTimer}

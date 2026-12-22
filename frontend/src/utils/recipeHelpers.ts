@@ -95,8 +95,3 @@ export function sumDiffStats(stats: Record<string, number>, prefixes: string[]):
     0
   );
 }
-
-export function resolveToolToggleVariant(open: boolean, scaled: boolean) {
-  if (open) return 'softSage' as const;
-  return scaled ? 'softTerracotta' as const : 'secondary' as const;
-}

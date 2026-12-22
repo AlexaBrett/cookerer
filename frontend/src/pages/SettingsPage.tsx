@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
+import { Alert, Button, Paper, SegmentedControl } from '@mantine/core';
 import { Bot, Globe, MessageSquare, Server, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
@@ -10,7 +11,7 @@ import {
   OpenAIPanel, toFormValues, toOrigin, WhisperSection, type CloudProviderSpec, type SettingsFormValues,
 } from '../components/settings/ProviderSettingsPanels';
 import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSection';
-import { Alert, Button, Card, SegmentedTabs, useConfirm, type TabItem } from '../components/ui';
+import { confirmAction } from '../components/ui';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useProviderTest } from '../hooks/useProviderTest';
 import type {
@@ -19,12 +20,12 @@ import type {
 import { OPENAI_OFFICIAL_BASE_URL, resolveOpenAITabSwitch, type ProviderTabId } from '../utils/audioTranscriptionStatus';
 import { errMsg } from '../utils/recipeHelpers';
 
-const PROVIDER_TABS: TabItem<ProviderTabId>[] = [
-  { id: 'gemini', label: 'Gemini', icon: <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
-  { id: 'anthropic', label: 'Claude', icon: <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
-  { id: 'chatgpt', label: 'ChatGPT', icon: <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
-  { id: 'ollama', label: 'Ollama', icon: <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
-  { id: 'openai_compatible', label: 'OpenAI API', icon: <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
+const PROVIDER_TABS = [
+  { value: 'gemini', label: <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Gemini</span> },
+  { value: 'anthropic', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" aria-hidden="true" />Claude</span> },
+  { value: 'chatgpt', label: <span className="inline-flex items-center gap-1.5"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />ChatGPT</span> },
+  { value: 'ollama', label: <span className="inline-flex items-center gap-1.5"><Server className="h-3.5 w-3.5" aria-hidden="true" />Ollama</span> },
+  { value: 'openai_compatible', label: <span className="inline-flex items-center gap-1.5"><Globe className="h-3.5 w-3.5" aria-hidden="true" />OpenAI API</span> },
 ];
 
 const GEMINI_SPEC: CloudProviderSpec = {
@@ -171,7 +172,6 @@ function ActiveProviderPanel({
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
   const { register, handleSubmit, reset, setValue, watch, formState } = useForm<SettingsFormValues>({
     defaultValues: DEFAULT_SETTINGS_FORM,
   });
@@ -349,7 +349,7 @@ export function SettingsPage() {
     const label = field === 'openai_api_key' && values.providerTab === 'chatgpt'
       ? 'OpenAI API key'
       : CLEAR_KEY_LABELS[field];
-    const ok = await confirm({
+    const ok = await confirmAction({
       title: 'Clear saved API key?',
       message: `Remove the saved ${label} from Cookerer?`,
       confirmLabel: 'Clear key',
@@ -401,26 +401,25 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <Card padding="lg">
+      <Paper withBorder p="lg" className="border-border-warm">
         <form onSubmit={onSave} className="space-y-5">
           <div className="space-y-3 border-b border-border-warm pb-4">
             <div className="flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-terracotta" aria-hidden="true" />
               <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-ink">AI Provider</h2>
             </div>
-            <SegmentedTabs
-              items={PROVIDER_TABS}
+            <SegmentedControl
+              fullWidth
+              data={PROVIDER_TABS}
               value={values.providerTab}
-              onChange={handleSelectProvider}
-              tone="dark"
-              layout="grid"
+              onChange={(v) => handleSelectProvider(v as ProviderTabId)}
+              color="ink.9"
               disabled={saving || settings === null}
-              ariaLabelledBy="ai-provider-heading"
-              className="grid-cols-2 sm:grid-cols-5"
+              aria-labelledby="ai-provider-heading"
             />
           </div>
 
-          {displayError && <Alert tone="error" size="sm">{displayError}</Alert>}
+          {displayError && <Alert color="red" role="alert" p="sm" className="text-xs">{displayError}</Alert>}
 
           <ActiveProviderPanel
             values={values} settings={settings} register={register} setValue={setValue} saving={saving}
@@ -442,12 +441,12 @@ export function SettingsPage() {
 
           <div className="flex items-center justify-between pt-2">
             {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
-            <Button type="submit" variant="primary" size="cta" disabled={saving || settings === null}>
+            <Button type="submit" size="md" loading={saving} disabled={settings === null}>
               {saving ? 'Saving...' : 'Save Settings'}
             </Button>
           </div>
         </form>
-      </Card>
+      </Paper>
 
       <RecipeBackfillSection />
       <MobileShareCard />

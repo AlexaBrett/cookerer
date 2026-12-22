@@ -1,8 +1,8 @@
 import type { RefObject } from 'react';
+import { ActionIcon, NativeSelect, Paper } from '@mantine/core';
 import { GitCompare, X } from 'lucide-react';
 import type { CompareVersionsOut, VersionSummaryOut } from '../../types/recipe';
 import { DiffViewer } from '../DiffViewer';
-import { Button, Card, Select } from '../ui';
 
 interface RecipeCompareCardProps {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -24,7 +24,7 @@ export function RecipeCompareCard({
   ];
 
   return (
-    <Card ref={containerRef} shadow="md" className="space-y-4">
+    <Paper ref={containerRef} withBorder p="md" shadow="md" className="space-y-4 border-border-warm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <GitCompare className="h-4 w-4 text-terracotta" aria-hidden="true" />
@@ -32,25 +32,24 @@ export function RecipeCompareCard({
           {selectors.map((sel, i) => (
             <span key={sel.label} className="inline-flex items-center gap-2">
               {i === 1 && <span className="text-xs text-ink-muted">to</span>}
-              <Select
-                surface="cream"
-                controlSize="sm"
-                fullWidth={false}
+              <NativeSelect
+                size="xs"
                 aria-label={sel.label}
                 value={sel.value}
-                onChange={(e) => sel.onChange(e.target.value)}
-                className="font-mono"
-              >
-                {versions.map((v) => (
-                  <option key={v.id} value={v.id} disabled={versions.length > 1 && v.id === sel.otherId}>
-                    v{v.version_number} {v.label ? `(${v.label})` : ''}
-                  </option>
-                ))}
-              </Select>
+                onChange={(e) => sel.onChange(e.currentTarget.value)}
+                data={versions.map((v) => ({
+                  value: v.id,
+                  label: `v${v.version_number}${v.label ? ` (${v.label})` : ''}`,
+                  disabled: versions.length > 1 && v.id === sel.otherId,
+                }))}
+                classNames={{ input: 'font-mono' }}
+              />
             </span>
           ))}
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close comparison" icon={<X className="h-4 w-4" />} />
+        <ActionIcon variant="subtle" color="ink" onClick={onClose} aria-label="Close comparison">
+          <X className="h-4 w-4" />
+        </ActionIcon>
       </div>
       {isFetching && !data ? (
         <div className="h-24 animate-pulse rounded-xl bg-cream" />
@@ -61,6 +60,6 @@ export function RecipeCompareCard({
           toLabel={`v${data.to_version.version_number}`}
         />
       ) : null}
-    </Card>
+    </Paper>
   );
 }

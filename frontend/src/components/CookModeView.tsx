@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ActionIcon, Button } from '@mantine/core';
+import { useFocusTrap, useHotkeys, useMergedRef } from '@mantine/hooks';
 import { Bot, Save, X } from 'lucide-react';
-import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useKitchenTimers, useScreenWakeLock, type TimerState } from '../hooks/useKitchenTimer';
 import { useLatestRef } from '../hooks/useLatestRef';
 import type { ChatContextSummary, ChatMessageOut, CookModeContext, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
@@ -22,7 +23,7 @@ import { CookPrepStage } from './cook/CookPrepStage';
 import { CookStepsStage } from './cook/CookStepsStage';
 import { CustomTimersBar, type HiddenStepTimerMeta } from './cook/CustomTimersBar';
 import { KitchenToolsPanel } from './cook/KitchenToolsPanel';
-import { Button, useConfirm } from './ui';
+import { confirmAction } from './ui';
 
 export type CookStage = 'prep' | 'cook';
 
@@ -153,7 +154,9 @@ function CookChatDrawer({
             <Bot className="h-4 w-4 text-terracotta" />
             <h3 className="font-display text-base font-semibold text-ink">Chef Chat</h3>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close Chef Chat" icon={<X className="h-4 w-4" />} />
+          <ActionIcon variant="subtle" color="ink" onClick={onClose} aria-label="Close Chef Chat">
+            <X className="h-4 w-4" />
+          </ActionIcon>
         </div>
         <div className="flex min-h-0 flex-1 flex-col p-4">
           <ChatPanel {...chat} onSend={onSend} onStartTimer={onStartTimer} onDraftFromChat={onDraftFromChat} contextStatusNote={contextStatusNote} fillHeight />
@@ -232,7 +235,7 @@ function useCookOverlayFocus(
 function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
   if (!visible) return null;
   return (
-    <Button variant="sage" size="xs" onClick={onSave} disabled={saving} icon={<Save className="h-3.5 w-3.5" />}>
+    <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving} leftSection={<Save className="h-3.5 w-3.5" />}>
       {saving ? 'Saving...' : 'Save to recipe'}
     </Button>
   );
@@ -277,7 +280,6 @@ export function CookModeView({
   recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
-  const confirm = useConfirm();
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
   const [localSteps, setLocalSteps] = useState<StepItem[]>(data.steps);
   const [localCookbookSteps, setLocalCookbookSteps] = useState<StepItem[]>(data.cookbook_steps ?? []);
@@ -330,17 +332,25 @@ export function CookModeView({
 
   const requestClose = useCallback(async () => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current, 'Exit Cook Mode?');
-    if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Exit Cook Mode' }))) return;
+    if (msg && !(await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Exit Cook Mode' }))) return;
     if (!mountedRef.current) return;
     onCloseRef.current();
-  }, [confirm, hasRunningTimerRef, prepUnsavedRef, onCloseRef]);
+  }, [hasRunningTimerRef, prepUnsavedRef, onCloseRef]);
 
   const handleDialogEscape = useCallback(() => {
     if (activePanelRef.current) setActivePanel(null);
     else void requestClose();
   }, [activePanelRef, requestClose]);
 
-  useDialogFocusTrap(dialogRef, handleDialogEscape);
+  const focusTrapRef = useFocusTrap(true);
+  const mergedDialogRef = useMergedRef(dialogRef, focusTrapRef);
+  useHotkeys([['Escape', handleDialogEscape]]);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prevOverflow; };
+  }, []);
 
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -443,7 +453,7 @@ export function CookModeView({
 
   const confirmAndLeaveForUpdate = async (cb: () => void) => {
     const msg = getLeaveCookConfirmMsg(hasRunningTimerRef.current, prepUnsavedRef.current);
-    if (msg && !(await confirm({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Leave & Update' }))) return;
+    if (msg && !(await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel: 'Leave & Update' }))) return;
     if (!mountedRef.current) return;
     cb();
   };
@@ -459,7 +469,7 @@ export function CookModeView({
   }, [miseEnPlaceEnabled, stage, activeSteps, localSteps, localCookbookSteps, timers]);
 
   return createPortal(
-    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="fixed inset-0 z-50 m-0 flex flex-col bg-cream outline-none">
+    <div ref={mergedDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="fixed inset-0 z-50 m-0 flex flex-col bg-cream outline-none">
       <div className="sr-only" role="status" aria-live="polite">{formatFinishedTimerAnnouncement(finishedTimerCount)}</div>
 
       <CookModeHeader

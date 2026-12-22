@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { ActionIcon, Button } from '@mantine/core';
 import { Minus, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { formatKitchenNumber } from '../../utils/kitchenMath';
 import {
@@ -12,7 +13,6 @@ import {
   scaleServingsText,
   stepTargetServings,
 } from '../../utils/recipeScaler';
-import { Button } from '../ui';
 
 interface RecipeScaleControlsProps {
   servings?: string;
@@ -158,23 +158,25 @@ function ServingsStepper({
   return (
     <div className="flex items-center gap-1 text-xs text-ink-muted">
       <span className="mr-0.5 hidden sm:inline">Servings:</span>
-      <Button
-        variant="secondary"
-        size="iconSm"
+      <ActionIcon
+        variant="default"
+        size="sm"
         aria-label="Decrease servings"
         disabled={current <= minServings + 1e-6}
         onClick={() => handleStep(-1)}
-        icon={<Minus className="h-3 w-3" aria-hidden="true" />}
-      />
+      >
+        <Minus className="h-3 w-3" aria-hidden="true" />
+      </ActionIcon>
       <ScaleNumberInput label="Target servings" errorId={errorId} draft={draft} />
-      <Button
-        variant="secondary"
-        size="iconSm"
+      <ActionIcon
+        variant="default"
+        size="sm"
         aria-label="Increase servings"
         disabled={current >= maxServings - 1e-6}
         onClick={() => handleStep(1)}
-        icon={<Plus className="h-3 w-3" aria-hidden="true" />}
-      />
+      >
+        <Plus className="h-3 w-3" aria-hidden="true" />
+      </ActionIcon>
       {draft.invalid && (
         <span id={errorId} role="alert" className="ml-1 text-2xs text-rose-700">
           Enter {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
@@ -231,15 +233,15 @@ export function RecipeScaleControls({
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Recipe scale presets">
           {SCALE_PRESETS.map((preset) => {
             const active = Math.abs(scaleFactor - preset) < PRESET_EPS;
-            const variant = active ? (preset === 1 ? 'dark' : 'primary') : 'secondary';
             return (
               <Button
                 key={preset}
-                variant={variant}
-                size="xs"
+                variant={active ? 'filled' : 'default'}
+                color={active ? (preset === 1 ? 'ink.9' : 'terracotta') : undefined}
+                size="compact-xs"
                 aria-pressed={active}
                 onClick={() => onScaleChange(preset)}
-                className="px-2 font-mono"
+                className="font-mono"
               >
                 {preset}×
               </Button>
@@ -271,19 +273,20 @@ export function RecipeScaleControls({
           </span>
           <div className="flex items-center gap-1.5">
             <Button
-              variant="secondary"
-              size="xs"
+              variant="default"
+              size="compact-xs"
               onClick={() => onScaleChange(1)}
-              icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
+              leftSection={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
             >
               Reset 1×
             </Button>
             {onDraftScaled && (
               <Button
-                variant="softTerracotta"
-                size="xs"
+                variant="light"
+                color="terracotta"
+                size="compact-xs"
                 disabled={inputInvalid}
-                icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
+                leftSection={<Sparkles className="h-3 w-3" aria-hidden="true" />}
                 onClick={() => onDraftScaled(buildDraftScaleInstruction(scaleFactor, servings))}
               >
                 Save as new version

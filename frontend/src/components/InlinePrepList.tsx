@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
+import { Badge } from '@mantine/core';
 import { Clock } from 'lucide-react';
 import type { PrepTaskItem } from '../types/recipe';
 import { formatPrepMinutes, isAdvancePrepTask, type IngredientBowlBadge, type InlinePrepGroup } from '../utils/prepBowls';
-import { Badge, BowlPill, CheckRow } from './ui';
+import { BowlPill, CheckRow } from './ui';
 
 export function WhileRunningPrepCard({
   totalMinutes, timerMinutes, countLabel, children,
@@ -16,8 +17,8 @@ export function WhileRunningPrepCard({
           <Clock className="h-3.5 w-3.5" /> While this runs — prep next
         </span>
         <div className="flex items-center gap-1.5">
-          <Badge tone="sage" mono>~{formatPrepMinutes(totalMinutes)} prep / {formatPrepMinutes(timerMinutes)} gap</Badge>
-          {countLabel && <Badge tone="sage" mono>{countLabel}</Badge>}
+          <Badge variant="light" color="sage" size="sm" className="font-mono">~{formatPrepMinutes(totalMinutes)} prep / {formatPrepMinutes(timerMinutes)} gap</Badge>
+          {countLabel && <Badge variant="light" color="sage" size="sm" className="font-mono">{countLabel}</Badge>}
         </div>
       </div>
       {children}
@@ -37,8 +38,8 @@ export function InlinePrepGroups({ groups, compact = false }: { groups: InlinePr
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <BowlPill name={grp.bowl.name} theme={grp.bowl.theme} compact={compact} />
-                  {!compact && grp.isAdvance && <Badge tone="amber">Ahead</Badge>}
-                  {dur && <Badge mono>~{dur}</Badge>}
+                  {!compact && grp.isAdvance && <Badge variant="light" color="yellow" size="sm">Ahead</Badge>}
+                  {dur && <Badge variant="light" color="ink" size="sm" className="font-mono">~{dur}</Badge>}
                 </div>
                 <ul className="space-y-0.5 pl-1">
                   {grp.tasks.map((task) => (
@@ -54,8 +55,8 @@ export function InlinePrepGroups({ groups, compact = false }: { groups: InlinePr
                 <span className="leading-snug">{grp.tasks[0].text}</span>
                 {((!compact && grp.isAdvance) || dur) && (
                   <span className="flex items-center gap-1.5">
-                    {!compact && grp.isAdvance && <Badge tone="amber">Ahead</Badge>}
-                    {dur && <Badge mono>~{dur}</Badge>}
+                    {!compact && grp.isAdvance && <Badge variant="light" color="yellow" size="sm">Ahead</Badge>}
+                    {dur && <Badge variant="light" color="ink" size="sm" className="font-mono">~{dur}</Badge>}
                   </span>
                 )}
               </div>
@@ -88,8 +89,8 @@ export function CheckablePrepTaskList({
               {(bowlBadge || isAdvance || dur) && (
                 <span className="mt-1 flex flex-wrap items-center gap-1.5">
                   {bowlBadge && <BowlPill name={bowlBadge.name} theme={bowlBadge.theme} compact />}
-                  {isAdvance && <Badge tone="amber">Ahead</Badge>}
-                  {dur && <Badge mono>~{dur}</Badge>}
+                  {isAdvance && <Badge variant="light" color="yellow" size="sm">Ahead</Badge>}
+                  {dur && <Badge variant="light" color="ink" size="sm" className="font-mono">~{dur}</Badge>}
                 </span>
               )}
             </CheckRow>

@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { ActionIcon, Alert, Button, SegmentedControl, Textarea } from '@mantine/core';
 import { Calendar, Sparkles, Star, Trash2 } from 'lucide-react';
 import type { NoteOut } from '../types/recipe';
 import { errMsg } from '../utils/recipeHelpers';
-import { Alert, Button, EmptyState, SegmentedTabs, Textarea } from './ui';
+import { EmptyState } from './ui';
 
 interface NotesPanelProps {
   notes: NoteOut[];
@@ -64,7 +65,7 @@ export function NotesPanel({
 
   return (
     <div className="flex h-full flex-col gap-4">
-      {noteError && <Alert tone="error" size="sm">{noteError}</Alert>}
+      {noteError && <Alert color="red" role="alert" p="sm" className="text-xs">{noteError}</Alert>}
 
       <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-border-warm bg-cream p-3.5">
         <div className="flex items-center justify-between text-xs">
@@ -74,8 +75,9 @@ export function NotesPanel({
           <span className="text-ink-muted">AI reads all version notes</span>
         </div>
         <Textarea
-          rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.target.value)}
+          rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.currentTarget.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
+          classNames={{ input: 'bg-white' }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
@@ -91,17 +93,20 @@ export function NotesPanel({
               <input type="date" aria-label="Date cooked" value={cookedAt} onChange={(e) => setCookedAt(e.target.value)} className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-xs text-ink" />
             </label>
           </div>
-          <Button type="submit" variant="dark" size="sm" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
+          <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
         </div>
       </form>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
-          size="sm" value={filterMode} onChange={setFilterMode} ariaLabel="Filter cook notes"
-          items={[{ id: 'all', label: `All versions (${notes.length})` }, { id: 'current', label: `Only v${activeVersionNumber}` }]}
+        <SegmentedControl
+          size="xs"
+          value={filterMode}
+          onChange={(v) => setFilterMode(v as 'all' | 'current')}
+          aria-label="Filter cook notes"
+          data={[{ value: 'all', label: `All versions (${notes.length})` }, { value: 'current', label: `Only v${activeVersionNumber}` }]}
         />
         {notes.length > 0 && (
-          <Button variant="softTerracotta" size="xs" onClick={onDraftFromNotes} disabled={drafting} icon={<Sparkles className="h-3.5 w-3.5" />}>
+          <Button variant="light" color="terracotta" size="compact-xs" onClick={onDraftFromNotes} disabled={drafting} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
             {drafting ? 'Drafting...' : `Draft v${nextVersionNumber} from notes`}
           </Button>
         )}
@@ -109,7 +114,7 @@ export function NotesPanel({
 
       <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         {visibleNotes.length === 0 ? (
-          <EmptyState size="spacious">
+          <EmptyState className="py-6 text-center">
             No cook notes yet. Add notes after cooking so both you and your AI chef remember what to adjust next time.
           </EmptyState>
         ) : (
@@ -127,16 +132,18 @@ export function NotesPanel({
                   )}
                   {note.cooked_at && <span className="text-ink-muted">{note.cooked_at}</span>}
                 </div>
-                <Button
-                  variant="ghostDanger"
-                  size="iconXs"
+                <ActionIcon
+                  variant="subtle"
+                  color="red"
+                  size="sm"
                   disabled={!!deletingIds[note.id]}
                   onClick={() => void handleDelete(note.id)}
                   className="focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                   title="Delete note"
                   aria-label="Delete note"
-                  icon={<Trash2 className="h-3.5 w-3.5" />}
-                />
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </ActionIcon>
               </div>
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{note.content}</p>
             </article>

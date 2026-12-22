@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@mantine/core';
 import { ArrowRight, Check, Clock, NotebookPen, Sparkles } from 'lucide-react';
 import { formatTimerDurationLabel, type ChatTimerAction } from '../../utils/chatActions';
 import { errMsg } from '../../utils/recipeHelpers';
-import { Button } from '../ui';
 
 function TimerActionButton({
   action, disabled, onStart,
@@ -26,11 +26,12 @@ function TimerActionButton({
 
   return (
     <Button
-      variant={recentlyStarted ? 'softSage' : 'secondary'}
-      size="xs"
+      variant={recentlyStarted ? 'light' : 'default'}
+      color={recentlyStarted ? 'sage' : undefined}
+      size="compact-xs"
       disabled={disabled}
       onClick={handleClick}
-      icon={recentlyStarted ? <Check className="h-3 w-3 shrink-0 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 shrink-0 text-terracotta" aria-hidden="true" />}
+      leftSection={recentlyStarted ? <Check className="h-3 w-3 shrink-0 text-sage" aria-hidden="true" /> : <Clock className="h-3 w-3 shrink-0 text-terracotta" aria-hidden="true" />}
     >
       {recentlyStarted ? `Started · ${dur} (${action.label})` : `Start ${dur} timer · ${action.label}`}
     </Button>
@@ -67,11 +68,12 @@ function SaveNoteActionCard({
       <p title={noteText} className="line-clamp-3 text-xs leading-snug text-ink-soft">“{noteText}”</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button
-          variant={isSaved ? 'softSage' : 'sage'}
-          size="xs"
+          variant={isSaved ? 'light' : 'filled'}
+          color="sage"
+          size="compact-xs"
           disabled={disabled || saving || isSaved}
           onClick={() => void handleSave()}
-          icon={isSaved ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
+          leftSection={isSaved ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
         >
           {isSaved ? `Saved to ${verLabel} notes` : saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
         </Button>
@@ -94,13 +96,14 @@ function DraftSuggestionCard({
       </div>
       <p title={suggestion} className="mt-1 line-clamp-3 text-xs leading-snug text-ink-soft">{suggestion}</p>
       <Button
-        variant="primary" size="sm" className="mt-2"
+        size="xs"
+        className="mt-2"
         onClick={() => onDraft(suggestion)}
         disabled={drafting || isStreaming}
-        icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
+        leftSection={<Sparkles className="h-3 w-3" aria-hidden="true" />}
+        rightSection={<ArrowRight className="h-3 w-3" aria-hidden="true" />}
       >
-        <span>{drafting ? 'Drafting...' : actionLabel}</span>
-        <ArrowRight className="h-3 w-3" aria-hidden="true" />
+        {drafting ? 'Drafting...' : actionLabel}
       </Button>
     </div>
   );

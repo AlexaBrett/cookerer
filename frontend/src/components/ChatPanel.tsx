@@ -1,12 +1,13 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ActionIcon, Alert, Button, Textarea } from '@mantine/core';
 import { Bot, Send, Sparkles, Square, Trash2, User } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 import { isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../utils/chatActions';
 import { getSafeExternalUrl } from '../utils/recipeHelpers';
 import { AssistantMessageActions } from './chat/ChatActionCards';
-import { Alert, Button, Textarea, useConfirm } from './ui';
+import { confirmAction } from './ui';
 
 interface ChatPanelProps {
   messages: ChatMessageOut[];
@@ -240,7 +241,6 @@ function ChatHeaderBar({
   onDraftFromChat?: (instruction?: string) => void;
   clearDisabled: boolean; clearConfirmText: string; onClear: () => Promise<void>;
 }) {
-  const confirm = useConfirm();
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -248,7 +248,7 @@ function ChatHeaderBar({
   }, []);
   const handleClear = async () => {
     if (clearDisabled) return;
-    const ok = await confirm({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' });
+    const ok = await confirmAction({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' });
     if (ok && mountedRef.current) await onClear();
   };
   return (
@@ -269,16 +269,17 @@ function ChatHeaderBar({
       {hasMessages && (
         <div className="flex items-center gap-1.5">
           {canDraft && onDraftFromChat && (
-            <Button variant="softTerracotta" size="xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} icon={<Sparkles className="h-3 w-3" />}>
+            <Button variant="light" color="terracotta" size="compact-xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} leftSection={<Sparkles className="h-3 w-3" />}>
               {drafting ? 'Drafting...' : 'Draft next version'}
             </Button>
           )}
-          <Button
-            variant="ghostDanger" size="iconXs"
+          <ActionIcon
+            variant="subtle" color="red" size="sm"
             onClick={() => void handleClear()}
             disabled={clearDisabled} title="Clear chat history" aria-label="Clear chat history"
-            icon={<Trash2 className="h-3.5 w-3.5" />}
-          />
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </ActionIcon>
         </div>
       )}
     </div>
@@ -387,37 +388,41 @@ export function ChatPanel({
           </>
         )}
         {statusBanner}
-        {error && <Alert tone="error" size="sm">{error}</Alert>}
+        {error && <Alert color="red" role="alert" p="sm" className="text-xs">{error}</Alert>}
       </div>
 
       <form onSubmit={handleSend} className="mt-3 flex items-end gap-2 border-t border-border-warm pt-3">
         <Textarea
-          rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.target.value)}
+          rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); } }}
           placeholder={placeholder} disabled={effectiveInputDisabled}
-          className="flex-1 resize-none"
+          className="flex-1" classNames={{ input: 'resize-none bg-white' }}
         />
         {isStreaming && onStop ? (
-          <Button
-            variant="danger"
-            size="iconLg"
+          <ActionIcon
+            variant="outline"
+            color="red"
+            size={40}
             className="shrink-0"
             onClick={onStop}
             title="Stop response"
             aria-label="Stop response"
-            icon={<Square className="h-3.5 w-3.5 fill-current" />}
-          />
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+          </ActionIcon>
         ) : (
-          <Button
+          <ActionIcon
             type="submit"
-            variant="primary"
-            size="iconLg"
+            variant="filled"
+            color="terracotta"
+            size={40}
             className="shrink-0"
             disabled={effectiveInputDisabled || !input.trim()}
             title="Send message"
             aria-label="Send message"
-            icon={<Send className="h-4 w-4" />}
-          />
+          >
+            <Send className="h-4 w-4" />
+          </ActionIcon>
         )}
       </form>
     </div>

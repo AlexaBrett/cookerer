@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { Button, Checkbox, Paper, Progress } from '@mantine/core';
 import { ChefHat, Sparkles } from 'lucide-react';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryClient';
 import { hasStepBowlRefs } from '../../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../../utils/prepModePreference';
 import { buildPrepVersionPayload, buildSyncVersionPayload, errMsg, isAbortError } from '../../utils/recipeHelpers';
-import { Button, Card, MiseEnPlaceToggle, ProgressBar } from '../ui';
+import { MiseEnPlaceToggle } from '../ui';
 
 interface BackfillProgress {
   running: boolean;
@@ -97,7 +98,7 @@ function BackfillStatusBox({ state }: { state: BackfillProgress }) {
             </span>
             <span className="shrink-0 font-mono text-2xs text-sage-dark">{state.updated} updated · {state.skipped} skipped</span>
           </div>
-          {state.total > 0 && <ProgressBar label="Updating existing recipes" percent={(state.processed / state.total) * 100} height="sm" />}
+          {state.total > 0 && <Progress aria-label="Updating existing recipes" value={(state.processed / state.total) * 100} color="sage" size="sm" radius="xl" />}
         </>
       ) : (
         <div className="font-medium text-sage-dark">
@@ -169,7 +170,7 @@ export function RecipeBackfillSection() {
   };
 
   return (
-    <Card padding="lg" className="space-y-3">
+    <Paper withBorder p="lg" className="space-y-3 border-border-warm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <ChefHat className="h-5 w-5 text-sage" />
@@ -198,21 +199,25 @@ export function RecipeBackfillSection() {
             </p>
           </div>
           {state?.running ? (
-            <Button variant="danger" size="sm" onClick={() => abortRef.current?.abort()}>Cancel</Button>
+            <Button variant="outline" color="red" size="xs" onClick={() => abortRef.current?.abort()}>Cancel</Button>
           ) : (
-            <Button variant="softSage" size="sm" onClick={() => void runBackfill()} icon={<Sparkles className="h-3.5 w-3.5" />}>
+            <Button variant="light" color="sage" size="xs" onClick={() => void runBackfill()} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
               Update Existing Recipes
             </Button>
           )}
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs text-ink-muted">
-          <input type="checkbox" checked={includeUpdated} disabled={Boolean(state?.running)} onChange={(e) => setIncludeUpdated(e.target.checked)} className="rounded border-border-strong accent-sage" />
-          Also re-generate recipes that already have Prep Bowls &amp; Cookbook prose
-        </label>
+        <Checkbox
+          size="xs"
+          color="sage"
+          checked={includeUpdated}
+          disabled={Boolean(state?.running)}
+          onChange={(e) => setIncludeUpdated(e.currentTarget.checked)}
+          label="Also re-generate recipes that already have Prep Bowls & Cookbook prose"
+        />
 
         {state && <BackfillStatusBox state={state} />}
       </div>
-    </Card>
+    </Paper>
   );
 }

@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
+import { Alert, Badge, Button, Paper } from '@mantine/core';
 import { ListChecks, Sparkles } from 'lucide-react';
 import type { TimerState } from '../../hooks/useKitchenTimer';
 import type { IngredientItem, ModeSyncStale, PrepTaskItem, StepItem } from '../../types/recipe';
 import { formatPrepMinutes, type IngredientBowlBadge, type PrepAsYouGoPlan, type PrepBowlGroup } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { CheckablePrepTaskList } from '../InlinePrepList';
-import { Alert, Badge, BowlPill, Button, Card } from '../ui';
+import { BowlPill } from '../ui';
 import { CookStepCard } from './CookStepCard';
 
 interface CookStepsStageProps {
@@ -60,23 +61,23 @@ function UpfrontPrepCard({
     : 'No prep tasks listed. Check Quick Peek Ingredients or plan with AI.';
 
   return (
-    <Card as="section" tone="sage" padding="sm" className="space-y-3">
+    <Paper component="section" withBorder p="md" className="space-y-3 border-sage/25 bg-sage-soft/60">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <ListChecks className="h-4 w-4 text-sage" />
           <h4 className="font-display text-base font-semibold text-ink">Before You Start</h4>
-          <Badge tone="sage" mono>{doneUpfrontCount}/{plan.upfrontTasks.length}</Badge>
-          {plan.upfrontMinutes > 0 && <Badge tone="sage" mono>~{formatPrepMinutes(plan.upfrontMinutes)} upfront</Badge>}
+          <Badge variant="light" color="sage" size="sm" className="font-mono">{doneUpfrontCount}/{plan.upfrontTasks.length}</Badge>
+          {plan.upfrontMinutes > 0 && <Badge variant="light" color="sage" size="sm" className="font-mono">~{formatPrepMinutes(plan.upfrontMinutes)} upfront</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {savePrepButton}
           {canGeneratePrep && !plan.hasSchedule && (
-            <Button variant="softSage" size="xs" onClick={onGeneratePrep} disabled={generatingPrep} icon={<Sparkles className="h-3.5 w-3.5" />}>
+            <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
               {generatingPrep ? 'Planning...' : 'Plan Prep-as-You-Go with AI'}
             </Button>
           )}
           {hasTasks && (
-            <Button variant="ghost" size="xs" aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)}>
+            <Button variant="subtle" color="ink" size="compact-xs" aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)}>
               {collapsed ? 'Show' : 'Hide'}
             </Button>
           )}
@@ -88,7 +89,7 @@ function UpfrontPrepCard({
       ) : (
         <p className="text-xs text-sage-dark">{emptyMessage}</p>
       ))}
-    </Card>
+    </Paper>
   );
 }
 
@@ -107,18 +108,18 @@ export function CookStepsStage({
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-display text-2xl font-semibold text-ink">Cooking Steps</h3>
           {scaled && (
-            <Badge tone="terracotta" mono title="Inline measurements scaled; cooking times & temperatures unchanged">
+            <Badge variant="light" color="terracotta" size="sm" className="font-mono" title="Inline measurements scaled; cooking times & temperatures unchanged">
               {formatScaleFactor(scaleFactor)} · times unchanged
             </Badge>
           )}
         </div>
-        <Button variant="secondary" aria-expanded={showIngredientsDrawer} onClick={() => setShowIngredientsDrawer((v) => !v)}>
+        <Button variant="default" size="sm" aria-expanded={showIngredientsDrawer} onClick={() => setShowIngredientsDrawer((v) => !v)}>
           {showIngredientsDrawer ? 'Hide Ingredients' : 'Quick Peek Ingredients'}
         </Button>
       </div>
 
       {showIngredientsDrawer && (
-        <Card padding="sm" shadow="sm">
+        <Paper withBorder p="md" shadow="sm" className="border-border-warm">
           <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
             {ingredients.map((ing) => {
               const qty = [ing.amount, ing.unit].filter(Boolean).join(' ');
@@ -134,13 +135,20 @@ export function CookStepsStage({
               );
             })}
           </ul>
-        </Card>
+        </Paper>
       )}
 
-      {prepError && <Alert tone="error">{prepError}</Alert>}
-      {useCookbookProse && savePrepButton && <Alert tone="sage" size="sm" action={savePrepButton}>Generated verified Cookbook prose and Prep Bowls.</Alert>}
+      {prepError && <Alert color="red" role="alert">{prepError}</Alert>}
+      {useCookbookProse && savePrepButton && (
+        <Alert color="sage" p="sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>Generated verified Cookbook prose and Prep Bowls.</span>
+            {savePrepButton}
+          </div>
+        </Alert>
+      )}
       {useCookbookProse && modeSyncStale === 'cookbook' && !prepUnsaved && (
-        <Alert tone="warning" size="sm">
+        <Alert color="yellow" p="sm" className="text-xs">
           This recipe was edited in Prepare mode — exit Cook Mode and click <strong>Sync with AI</strong> on the recipe page to refresh Cookbook steps.
         </Alert>
       )}

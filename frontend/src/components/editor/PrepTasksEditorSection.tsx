@@ -1,9 +1,10 @@
 import { useId, useMemo } from 'react';
 import { useFieldArray, type Control, type UseFormGetValues, type UseFormRegister, type UseFormSetValue } from 'react-hook-form';
+import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
 import type { PrepBowlColor, PrepTaskItem } from '../../types/recipe';
 import { BOWL_COLOR_ORDER, BOWL_THEMES, SUGGESTED_BOWL_NAMES, getBowlTheme, normBowlKey } from '../../utils/prepBowls';
-import { Button, EmptyState } from '../ui';
+import { EmptyState } from '../ui';
 import type { RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function PrepTasksEditorSection({
@@ -51,7 +52,7 @@ export function PrepTasksEditorSection({
           <h3 className="font-display text-lg font-semibold text-ink">Prepare First (Prep Bowls)</h3>
           <p className="text-xs text-ink-muted">Chopping, measuring, marinating, and preheating steps to finish before cooking.</p>
         </div>
-        <Button variant="softSage" size="xs" onClick={() => append({ id: '', text: '', ingredient_ids: [], bowl: '', bowl_color: '' })} icon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="light" color="sage" size="compact-xs" onClick={() => append({ id: '', text: '', ingredient_ids: [], bowl: '', bowl_color: '' })} leftSection={<Plus className="h-3.5 w-3.5" />}>
           Add Prep Task
         </Button>
       </div>
@@ -77,14 +78,16 @@ export function PrepTasksEditorSection({
                     className="min-w-0 flex-1 rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus:outline-none"
                     {...register(`prepTasks.${idx}.text`)}
                   />
-                  <Button
-                    variant="ghostDanger"
-                    size="iconSm"
+                  <ActionIcon
+                    variant="subtle"
+                    color="red"
+                    size="sm"
                     onClick={() => remove(idx)}
                     title="Remove prep task"
                     aria-label={`Remove prep task ${idx + 1}`}
-                    icon={<Trash2 className="h-4 w-4" />}
-                  />
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </ActionIcon>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pl-8">
                   <input

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { Alert, Paper } from '@mantine/core';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { CookModeView, type PendingKitchenTimer } from '../components/CookModeView';
@@ -11,7 +12,7 @@ import { RecipeHeader } from '../components/recipe/RecipeHeader';
 import { RecipeIngredientsCard, RecipeMetadataBar } from '../components/recipe/RecipeIngredientsCard';
 import { PrepareFirstCard, RecipeMethodCard } from '../components/recipe/RecipeMethodCard';
 import { RecipeSidebar, type RecipeSidebarTab } from '../components/recipe/RecipeSidebar';
-import { Alert, Card, useConfirm } from '../components/ui';
+import { confirmAction } from '../components/ui';
 import { useCookModeNavigation } from '../hooks/useCookModeNavigation';
 import { unlockKitchenAudio } from '../hooks/useKitchenTimer';
 import { useLatestRef } from '../hooks/useLatestRef';
@@ -48,7 +49,7 @@ function findLatestVersionCreatedAt(versions: VersionSummaryOut[] | undefined): 
 
 function RecipeRawSourceCard({ sourceRaw, open, onToggle }: { sourceRaw: string; open: boolean; onToggle: () => void }) {
   return (
-    <Card tone="translucent" padding="none" className="px-5 py-3">
+    <Paper withBorder className="border-border-warm bg-white/75 px-5 py-3">
       <button type="button" aria-expanded={open} onClick={onToggle} className="rounded-sm text-xs font-semibold text-ink-muted hover:text-ink focus-ring">
         {open ? 'Hide original pasted source' : 'View original pasted source'}
       </button>
@@ -57,7 +58,7 @@ function RecipeRawSourceCard({ sourceRaw, open, onToggle }: { sourceRaw: string;
           {sourceRaw}
         </pre>
       )}
-    </Card>
+    </Paper>
   );
 }
 
@@ -84,7 +85,7 @@ function RecipeDetailLoading() {
 
 function RecipeDetailError({ error }: { error: string | null }) {
   return (
-    <Alert tone="error" size="lg">
+    <Alert color="red" role="alert" p="lg">
       <p className="font-medium">{error || 'Recipe not found.'}</p>
       <Link to="/" className="mt-3 inline-block text-sm underline">Back to Cookbook</Link>
     </Alert>
@@ -148,14 +149,14 @@ function RecipeDetailLeftColumn({ detail, activeVer, parentVer, safeSourceUrl, d
       />
 
       {view.showInlineDiff && activeVer.diff_from_parent && (
-        <Card tone="terracotta">
+        <Paper withBorder p="md" className="border-terracotta/30">
           <DiffViewer
             diff={activeVer.diff_from_parent}
             fromLabel={parentVer ? `v${parentVer.version_number}` : 'Previous'}
             toLabel={`v${activeVer.version_number}`}
             changeSummary={activeVer.change_summary}
           />
-        </Card>
+        </Paper>
       )}
 
       <RecipeIngredientsCard
@@ -268,7 +269,6 @@ export function RecipeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const confirm = useConfirm();
   const setRecipeHeaderActions = useSetRecipeHeaderActions();
   const chat = useStreamingChat();
 
@@ -383,7 +383,7 @@ export function RecipeDetailPage() {
     if (!targetId || actions.deleteVersionMutation.isPending) return;
     const notesWarn = ver.notes_count > 0
       ? ` This will also delete ${ver.notes_count} cook note${ver.notes_count === 1 ? '' : 's'} attached to this version.` : '';
-    const ok = await confirm({
+    const ok = await confirmAction({
       title: `Delete v${ver.version_number}?`,
       message: `Delete v${ver.version_number}${ver.label ? ` (${ver.label})` : ''}?${notesWarn}`,
       confirmLabel: 'Delete version',
@@ -397,7 +397,7 @@ export function RecipeDetailPage() {
   const handleDeleteRecipe = async () => {
     const targetId = id;
     if (!targetId || !detail || actions.deleteRecipeMutation.isPending) return;
-    const ok = await confirm({
+    const ok = await confirmAction({
       title: 'Delete recipe?',
       message: `Delete "${detail.title}" and all its versions & notes?`,
       confirmLabel: 'Delete recipe',
@@ -511,7 +511,7 @@ export function RecipeDetailPage() {
           onDeleteRecipe={() => void handleDeleteRecipe()}
         />
 
-        {error && <Alert tone="error">{error}</Alert>}
+        {error && <Alert color="red" role="alert">{error}</Alert>}
 
         {comparePair && (
           <RecipeCompareCard

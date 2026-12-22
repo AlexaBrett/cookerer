@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Alert, Badge, Button, Paper, TextInput } from '@mantine/core';
 import { Clock, GitBranch, MessageSquareText, Plus, Search, Star, UtensilsCrossed, X } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
-import { Alert, Badge, Button, buttonClasses, Card } from '../components/ui';
 import { errMsg } from '../utils/recipeHelpers';
 
 export function CookbookPage() {
@@ -45,20 +45,23 @@ export function CookbookPage() {
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Your Cookbook</h1>
           <p className="mt-1 text-sm text-ink-muted">Save recipes from anywhere, track versions with diffs, and cook with confidence.</p>
         </div>
-        <Link to="/import" className={buttonClasses({ variant: 'primary', size: 'cta' })}>
-          <Plus className="h-4 w-4" aria-hidden="true" /> Add Recipe
-        </Link>
+        <Button component={Link} to="/import" size="md" leftSection={<Plus className="h-4 w-4" aria-hidden="true" />}>
+          Add Recipe
+        </Button>
       </div>
 
       <div className="space-y-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
-          <input
-            type="search" aria-label="Search recipes" value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by recipe title, ingredient, or tag..."
-            className="w-full rounded-2xl border border-border-warm bg-white py-3 pl-10 pr-4 text-sm shadow-2xs focus:border-terracotta focus:outline-none"
-          />
-        </div>
+        <TextInput
+          type="search"
+          aria-label="Search recipes"
+          value={query}
+          onChange={(e) => setQuery(e.currentTarget.value)}
+          placeholder="Search by recipe title, ingredient, or tag..."
+          size="md"
+          radius="lg"
+          leftSection={<Search className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+          classNames={{ input: 'bg-white shadow-2xs' }}
+        />
         {selectedTag && (
           <div className="flex items-center gap-2 text-xs">
             <span className="text-ink-muted">Filtered by tag:</span>
@@ -74,27 +77,27 @@ export function CookbookPage() {
         )}
       </div>
 
-      {errorText && <Alert tone="error">{errorText}</Alert>}
+      {errorText && <Alert color="red" role="alert">{errorText}</Alert>}
 
       {isPending ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((n) => <div key={n} className="h-44 animate-pulse rounded-2xl border border-border-warm bg-white/70 p-5" />)}
         </div>
       ) : recipes.length === 0 && !errorText ? (
-        <Card tone="dashed" padding="lg" className="rounded-3xl py-16 text-center">
+        <Paper withBorder p="xl" className="rounded-3xl border-dashed border-border-muted bg-white/70 py-16 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta"><UtensilsCrossed className="h-6 w-6" aria-hidden="true" /></div>
           <h2 className="font-display text-xl font-semibold text-ink">{hasFilters ? 'No matching recipes' : 'Your recipe notebook is empty'}</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-ink-muted">
             {hasFilters ? 'No recipes match your current filter.' : 'Paste an Instagram caption, food blog URL, or rough cooking notes — your AI provider will turn it into v1 with ingredients, steps, and prep bowls.'}
           </p>
           {hasFilters ? (
-            <Button variant="secondary" onClick={() => { setQuery(''); setSelectedTag(''); }} className="mt-5">Clear filters</Button>
+            <Button variant="default" onClick={() => { setQuery(''); setSelectedTag(''); }} className="mt-5">Clear filters</Button>
           ) : (
-            <Link to="/import" className={buttonClasses({ variant: 'primary', size: 'cta', className: 'mt-5' })}>
-              <Plus className="h-4 w-4" aria-hidden="true" /> Import Your First Recipe
-            </Link>
+            <Button component={Link} to="/import" size="md" leftSection={<Plus className="h-4 w-4" aria-hidden="true" />} className="mt-5">
+              Import Your First Recipe
+            </Button>
           )}
-        </Card>
+        </Paper>
       ) : (
         <div className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${isFetching ? 'opacity-60' : 'opacity-100'}`}>
           {recipes.map((recipe) => {
@@ -105,7 +108,7 @@ export function CookbookPage() {
                 {showCover && recipe.image_url && (
                   <div className="relative h-40 w-full overflow-hidden bg-sand">
                     <img src={recipe.image_url} alt="" loading="lazy" onError={() => setFailedImages((prev) => (recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev))} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
-                    <Badge tone="overlay" mono className="absolute right-3 top-3">v{recipe.current_version_number}</Badge>
+                    <Badge variant="light" color="terracotta" size="sm" className="absolute right-3 top-3 border border-white/60 bg-cream/90 font-mono shadow-xs backdrop-blur-xs">v{recipe.current_version_number}</Badge>
                   </div>
                 )}
                 <div className="flex flex-1 flex-col justify-between p-5">
@@ -116,7 +119,7 @@ export function CookbookPage() {
                           {recipe.title}
                         </Link>
                       </h2>
-                      {!showCover && <Badge tone="terracotta" mono className="shrink-0">v{recipe.current_version_number}</Badge>}
+                      {!showCover && <Badge variant="light" color="terracotta" size="sm" className="shrink-0 font-mono">v{recipe.current_version_number}</Badge>}
                     </div>
                     {recipe.description && <p className="line-clamp-2 text-sm text-ink-muted">{recipe.description}</p>}
                     {recipe.tags.length > 0 && (

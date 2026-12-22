@@ -1,8 +1,8 @@
 import type { RefObject } from 'react';
+import { ActionIcon, Badge, Button, SegmentedControl } from '@mantine/core';
 import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
-import { resolveToolToggleVariant } from '../../utils/recipeHelpers';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
-import { Badge, Button, MiseEnPlaceToggle, SegmentedTabs } from '../ui';
+import { MiseEnPlaceToggle } from '../ui';
 import type { CookStage } from '../CookModeView';
 
 export interface CookModeHeaderProps {
@@ -102,6 +102,56 @@ function resolveToolsAriaLabel(scaled: boolean, scaleFactor: number, open: boole
   return open ? 'Hide Scale & Convert' : 'Open Scale & Convert';
 }
 
+function resolveToolsButtonStyle(open: boolean, scaled: boolean) {
+  if (open) return { variant: 'light' as const, color: 'sage' };
+  if (scaled) return { variant: 'light' as const, color: 'terracotta' };
+  return { variant: 'default' as const, color: undefined };
+}
+
+function HeaderRightActions({
+  scaled, scaleFactor, kitchenTools, chatDrawer, viewMode, onRequestClose,
+}: Pick<CookModeHeaderProps, 'kitchenTools' | 'chatDrawer' | 'viewMode' | 'onRequestClose'> & { scaled: boolean; scaleFactor: number }) {
+  const toolsStyle = resolveToolsButtonStyle(kitchenTools.open, scaled);
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        ref={kitchenTools.toggleBtnRef}
+        variant={toolsStyle.variant}
+        color={toolsStyle.color}
+        size="xs"
+        className="h-9"
+        title="Scale & Convert"
+        aria-expanded={kitchenTools.open}
+        aria-label={resolveToolsAriaLabel(scaled, scaleFactor, kitchenTools.open)}
+        onClick={kitchenTools.onToggle}
+        leftSection={<Scale className="h-4 w-4" aria-hidden="true" />}
+      >
+        <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
+      </Button>
+      {chatDrawer.enabled && (
+        <Button
+          ref={chatDrawer.toggleBtnRef}
+          variant={chatDrawer.open ? 'light' : 'default'}
+          color={chatDrawer.open ? 'terracotta' : undefined}
+          size="xs"
+          className="h-9"
+          aria-expanded={chatDrawer.open}
+          aria-label={chatDrawer.open ? 'Close Chef Chat' : 'Open Chef Chat'}
+          onClick={chatDrawer.onToggle}
+          leftSection={<Bot className={`h-4 w-4 ${chatDrawer.isStreaming ? 'animate-pulse text-terracotta' : ''}`} />}
+        >
+          <span className="hidden sm:inline">Chef Chat</span>
+          {chatDrawer.messageCount > 0 && <span className="ml-1 rounded-full bg-sand px-1.5 py-0.5 font-mono text-2xs text-ink">{chatDrawer.messageCount}</span>}
+        </Button>
+      )}
+      <MiseEnPlaceToggle enabled={viewMode.miseEnPlaceEnabled} onChange={viewMode.onToggleMiseEnPlace} surface="cream" />
+      <Button variant="default" size="sm" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode" leftSection={<X className="h-4 w-4" />}>
+        <span className="hidden sm:inline">Exit</span>
+      </Button>
+    </div>
+  );
+}
+
 export function CookModeHeader({
   recipe, viewMode, timers, progress, chatDrawer, kitchenTools, onRequestClose,
 }: CookModeHeaderProps) {
@@ -113,12 +163,13 @@ export function CookModeHeader({
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm bg-white px-4 py-2.5 sm:px-6">
       <div className="flex min-w-0 max-w-[200px] items-center gap-2.5 sm:max-w-xs lg:max-w-sm">
-        <Button
-          variant="secondary" size="icon"
+        <ActionIcon
+          variant="default" size="lg"
           onClick={() => (backToPrepare ? viewMode.onStageChange('prep') : onRequestClose())}
           aria-label={backLabel} title={backLabel}
-          icon={<ArrowLeft className="h-4 w-4" />}
-        />
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </ActionIcon>
         <div className="min-w-0">
           <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink">{recipe.title}</h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -129,7 +180,7 @@ export function CookModeHeader({
               showKitchenTools={kitchenTools.open}
               onOpenTools={kitchenTools.onToggle}
             />
-            {viewMode.wakeLockActive && <Badge tone="amber"><Sun className="h-3 w-3" /> Screen awake</Badge>}
+            {viewMode.wakeLockActive && <Badge variant="light" color="yellow" size="sm" leftSection={<Sun className="h-3 w-3" />}>Screen awake</Badge>}
             <HeaderTimerStatus
               ringingTimerCount={timers.ringingCount} runningTimerCount={timers.runningCount}
               finishedTimerCount={timers.finishedCount} onDismissAllRinging={timers.onDismissAllRinging}
@@ -140,62 +191,37 @@ export function CookModeHeader({
       </div>
 
       {viewMode.miseEnPlaceEnabled ? (
-        <SegmentedTabs
+        <SegmentedControl
+          size="xs"
+          color={viewMode.stage === 'prep' ? 'sage' : 'terracotta'}
           value={viewMode.stage}
-          onChange={viewMode.onStageChange}
-          ariaLabel="Cook mode stage"
-          items={[
+          onChange={(v) => viewMode.onStageChange(v as CookStage)}
+          aria-label="Cook mode stage"
+          data={[
             {
-              id: 'prep',
-              label: '1. Prepare',
-              icon: <ListChecks className="h-4 w-4" aria-hidden="true" />,
-              badge: `${progress.donePrep}/${progress.totalPrep}`,
-              activeClassName: 'bg-sage text-white shadow-sm',
+              value: 'prep',
+              label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />1. Prepare <span className="font-mono text-2xs opacity-80">{progress.donePrep}/{progress.totalPrep}</span></span>,
             },
             {
-              id: 'cook',
-              label: '2. Cook',
-              icon: <Flame className="h-4 w-4" aria-hidden="true" />,
-              badge: `${progress.doneSteps}/${progress.localSteps}`,
-              activeClassName: 'bg-terracotta text-white shadow-sm',
+              value: 'cook',
+              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs opacity-80">{progress.doneSteps}/{progress.localSteps}</span></span>,
             },
           ]}
         />
       ) : (
-        <Badge tone="terracotta" size="md">
-          <Flame className="h-3.5 w-3.5" />{viewMode.useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'}
-          <span className="rounded-full bg-terracotta/15 px-1.5 py-0.5 font-mono text-2xs">{progress.doneSteps}/{progress.activeSteps}</span>
+        <Badge variant="light" color="terracotta" size="lg" leftSection={<Flame className="h-3.5 w-3.5" />}>
+          {viewMode.useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'} · {progress.doneSteps}/{progress.activeSteps}
         </Badge>
       )}
 
-      <div className="flex items-center gap-2">
-        <Button
-          ref={kitchenTools.toggleBtnRef}
-          variant={resolveToolToggleVariant(kitchenTools.open, scaled)} size="sm" className="h-9"
-          title="Scale & Convert"
-          aria-expanded={kitchenTools.open}
-          aria-label={resolveToolsAriaLabel(scaled, scaleFactor, kitchenTools.open)}
-          onClick={kitchenTools.onToggle}
-          icon={<Scale className="h-4 w-4" aria-hidden="true" />}
-        >
-          <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
-        </Button>
-        {chatDrawer.enabled && (
-          <Button
-            ref={chatDrawer.toggleBtnRef} variant={chatDrawer.open ? 'softTerracotta' : 'secondary'} size="sm" className="h-9"
-            aria-expanded={chatDrawer.open} aria-label={chatDrawer.open ? 'Close Chef Chat' : 'Open Chef Chat'}
-            onClick={chatDrawer.onToggle}
-            icon={<Bot className={`h-4 w-4 ${chatDrawer.isStreaming ? 'animate-pulse text-terracotta' : ''}`} />}
-          >
-            <span className="hidden sm:inline">Chef Chat</span>
-            {chatDrawer.messageCount > 0 && <span className="rounded-full bg-sand px-1.5 py-0.5 font-mono text-2xs text-ink">{chatDrawer.messageCount}</span>}
-          </Button>
-        )}
-        <MiseEnPlaceToggle enabled={viewMode.miseEnPlaceEnabled} onChange={viewMode.onToggleMiseEnPlace} surface="cream" />
-        <Button variant="secondary" size="md" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode" icon={<X className="h-4 w-4" />}>
-          <span className="hidden sm:inline">Exit</span>
-        </Button>
-      </div>
+      <HeaderRightActions
+        scaled={scaled}
+        scaleFactor={scaleFactor}
+        kitchenTools={kitchenTools}
+        chatDrawer={chatDrawer}
+        viewMode={viewMode}
+        onRequestClose={onRequestClose}
+      />
     </header>
   );
 }

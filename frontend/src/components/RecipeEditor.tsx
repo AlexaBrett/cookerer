@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
+import { Alert, Button, Checkbox, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { BookOpen, ListChecks, Sparkles } from 'lucide-react';
 import { useLatestRef } from '../hooks/useLatestRef';
 import type { RecipeData, RecipeEditMode } from '../types/recipe';
@@ -16,7 +17,6 @@ import {
   type RecipeEditorFormValues,
 } from './editor/recipeEditorHelpers';
 import { StepListEditor } from './editor/StepListEditor';
-import { Alert, Button, Field, Input, SegmentedTabs, Textarea, type TabItem } from './ui';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
@@ -33,9 +33,9 @@ interface RecipeEditorProps {
   onCancel?: () => void;
 }
 
-const MODE_TABS: TabItem<RecipeEditMode>[] = [
-  { id: 'cookbook', label: 'Cookbook Prose', icon: <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />, activeClassName: 'bg-terracotta text-white shadow-xs' },
-  { id: 'mise_en_place', label: 'Prepare & Bowls', icon: <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />, activeClassName: 'bg-sage text-white shadow-xs' },
+const MODE_TABS = [
+  { value: 'cookbook', label: <span className="inline-flex items-center gap-1.5"><BookOpen className="h-3.5 w-3.5" aria-hidden="true" />Cookbook Prose</span> },
+  { value: 'mise_en_place', label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />Prepare &amp; Bowls</span> },
 ];
 
 function EditorSyncFooter({
@@ -51,18 +51,24 @@ function EditorSyncFooter({
         {hasSync && (editedBothModes ? (
           <p className="text-xs text-ink-muted">Both views edited manually — saving both as written.</p>
         ) : (
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-ink">
-            <input type="checkbox" checked={syncOtherMode} onChange={(e) => onToggleSync(e.target.checked)} disabled={busy} className="h-4 w-4 rounded border-border-strong accent-sage" />
-            <span className="inline-flex items-center gap-1">
-              <Sparkles className="h-3.5 w-3.5 text-sage" />
-              Keep <strong>{authoritativeMode === 'cookbook' ? 'Prepare & Bowls' : 'Cookbook Prose'}</strong> in sync with AI on save
-            </span>
-          </label>
+          <Checkbox
+            size="xs"
+            color="sage"
+            checked={syncOtherMode}
+            onChange={(e) => onToggleSync(e.currentTarget.checked)}
+            disabled={busy}
+            label={
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-ink">
+                <Sparkles className="h-3.5 w-3.5 text-sage" />
+                Keep <strong>{authoritativeMode === 'cookbook' ? 'Prepare & Bowls' : 'Cookbook Prose'}</strong> in sync with AI on save
+              </span>
+            }
+          />
         ))}
       </div>
       <div className="flex items-center gap-3">
-        {onCancel && <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>}
-        <Button type="submit" variant="primary" size="cta" disabled={busy} loading={syncingModes}>
+        {onCancel && <Button variant="default" onClick={onCancel} disabled={busy}>Cancel</Button>}
+        <Button type="submit" size="md" disabled={busy} loading={syncingModes}>
           {buttonText}
         </Button>
       </div>
@@ -85,12 +91,14 @@ function EditorModePanel({
   return (
     <div className="space-y-4 rounded-2xl border border-border-warm bg-cream/70 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
+        <SegmentedControl
+          size="xs"
+          color={editMode === 'cookbook' ? 'terracotta' : 'sage'}
           value={editMode}
-          onChange={onChangeEditMode}
-          surface="white"
-          ariaLabel="Recipe editor view mode"
-          items={MODE_TABS}
+          onChange={(v) => onChangeEditMode(v as RecipeEditMode)}
+          aria-label="Recipe editor view mode"
+          data={MODE_TABS}
+          classNames={{ root: 'bg-white' }}
         />
         <p className="text-xs text-ink-muted">
           {editMode === 'cookbook' ? 'Edit flowing cookbook steps — no bowl tags needed.' : 'Edit prep bowls and bowl-annotated cooking steps.'}
@@ -100,7 +108,7 @@ function EditorModePanel({
       {editMode === 'cookbook' ? (
         <div key="cookbook" className="space-y-2.5">
           {showMissingCookbookNotice && (
-            <Alert tone="sage" size="sm">
+            <Alert color="sage" p="sm" className="text-xs">
               No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to generate them from your existing Prepare &amp; Bowls steps, or write your own below.
             </Alert>
           )}
@@ -216,34 +224,24 @@ export function RecipeEditor({
 
   return (
     <form onSubmit={onValidSubmit} className="space-y-6">
-      {error && <Alert tone="error">{error}</Alert>}
+      {error && <Alert color="red" role="alert">{error}</Alert>}
 
       {showVersionFields && (
         <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
-          <Field label="Version Label (optional)" htmlFor="editor-version-label">
-            <Input id="editor-version-label" surface="white" type="text" placeholder="e.g. More garlic & chili oil" {...register('label')} />
-          </Field>
-          <Field label="What changed & why?" htmlFor="editor-change-summary">
-            <Input id="editor-change-summary" surface="white" type="text" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" {...register('changeSummary')} />
-          </Field>
+          <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" classNames={{ input: 'bg-white' }} {...register('label')} />
+          <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" classNames={{ input: 'bg-white' }} {...register('changeSummary')} />
         </div>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Title" htmlFor="editor-title" className="sm:col-span-2">
-          <Input id="editor-title" surface="white" controlSize="title" type="text" placeholder="Spicy Chili Garlic Noodles" required {...register('title')} />
-        </Field>
-        <Field label="Short Description" htmlFor="editor-description" className="sm:col-span-2">
-          <Textarea id="editor-description" surface="white" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." {...register('description')} />
-        </Field>
+        <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'bg-white font-medium' }} {...register('title')} />
+        <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('description')} />
         <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-          <Field label="Servings" htmlFor="editor-servings"><Input id="editor-servings" surface="white" type="text" placeholder="2-4" {...register('servings')} /></Field>
-          <Field label="Prep (min)" htmlFor="editor-prep-time"><Input id="editor-prep-time" surface="white" type="number" min={0} step="any" placeholder="15" {...register('prepTime')} /></Field>
-          <Field label="Cook (min)" htmlFor="editor-cook-time"><Input id="editor-cook-time" surface="white" type="number" min={0} step="any" placeholder="20" {...register('cookTime')} /></Field>
+          <TextInput id="editor-servings" label="Servings" placeholder="2-4" classNames={{ input: 'bg-white' }} {...register('servings')} />
+          <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" classNames={{ input: 'bg-white' }} {...register('prepTime')} />
+          <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" classNames={{ input: 'bg-white' }} {...register('cookTime')} />
         </div>
-        <Field label="Tags (comma separated)" htmlFor="editor-tags" className="sm:col-span-2">
-          <Input id="editor-tags" surface="white" type="text" placeholder="noodles, spicy, weeknight" {...register('tagsText')} />
-        </Field>
+        <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('tagsText')} />
       </div>
 
       <IngredientsEditorSection control={control} register={register} ingredients={watched.ingredients ?? []} />

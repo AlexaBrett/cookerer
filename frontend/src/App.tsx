@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, MantineProvider, Paper } from '@mantine/core';
+import { ModalsProvider } from '@mantine/modals';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
-import { Button, buttonClasses, Card, ConfirmProvider, MiseEnPlaceToggle } from './components/ui';
+import { MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
 import { ImportRecipePage } from './pages/ImportRecipePage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
 import { RecipeUpdatePage } from './pages/RecipeUpdatePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { theme } from './theme';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
@@ -71,15 +74,14 @@ function HeaderNav({
       <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={onToggleMiseEnPlace} />
 
       {recipeActions ? (
-        <Button variant="sage" size="sm" onClick={recipeActions.onStartCooking} icon={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
+        <Button color="sage" size="xs" onClick={recipeActions.onStartCooking} leftSection={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
           <span className="hidden sm:inline">{miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}</span>
           <span className="sm:hidden">Cook</span>
         </Button>
       ) : (
-        <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={buttonClasses({ variant: isImportPage ? 'dark' : 'primary', size: 'sm' })}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
+        <Button component={Link} to="/import" aria-current={isImportPage ? 'page' : undefined} color={isImportPage ? 'ink.9' : 'terracotta'} size="xs" leftSection={<Plus className="h-4 w-4" aria-hidden="true" />}>
           <span className="sr-only sm:not-sr-only">Add Recipe</span>
-        </Link>
+        </Button>
       )}
 
       <Link
@@ -147,31 +149,33 @@ function Layout({ children }: { children: React.ReactNode }) {
 
 function NotFoundPage() {
   return (
-    <Card padding="lg" className="mx-auto max-w-md text-center">
+    <Paper withBorder p="xl" className="mx-auto max-w-md border-border-warm text-center">
       <h1 className="font-display text-2xl font-semibold text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-muted">The page you requested does not exist.</p>
-      <Link to="/" className={buttonClasses({ variant: 'primary', size: 'md', className: 'mt-4' })}>Back to Cookbook</Link>
-    </Card>
+      <Button component={Link} to="/" className="mt-4">Back to Cookbook</Button>
+    </Paper>
   );
 }
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <ConfirmProvider>
-          <Layout>
-            <Routes>
-              <Route path="/" element={<CookbookPage />} />
-              <Route path="/import" element={<ImportRecipePage />} />
-              <Route path="/recipes/:id" element={<RecipeDetailPage />} />
-              <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Routes>
-          </Layout>
-        </ConfirmProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <MantineProvider theme={theme}>
+      <ModalsProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <Layout>
+              <Routes>
+                <Route path="/" element={<CookbookPage />} />
+                <Route path="/import" element={<ImportRecipePage />} />
+                <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+                <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </Layout>
+          </BrowserRouter>
+        </QueryClientProvider>
+      </ModalsProvider>
+    </MantineProvider>
   );
 }

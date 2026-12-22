@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 'react-hook-form';
+import { Alert, Badge, Button, HoverCard, NativeSelect, TextInput } from '@mantine/core';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Info, KeyRound, Mic, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import type { SettingsUpdatePayload } from '../../api/client';
 import type { StatusMsg } from '../../hooks/useProviderTest';
@@ -10,8 +11,6 @@ import {
   resolveInitialProviderTab,
   type ProviderTabId,
 } from '../../utils/audioTranscriptionStatus';
-import { Alert, Badge, Button, Field, HoverCard, Input, Select } from '../ui';
-import { PresetChipGroup } from './PresetChipGroup';
 
 export interface SettingsFormValues {
   providerTab: ProviderTabId;
@@ -120,11 +119,40 @@ export function buildSettingsPayload(formData: SettingsFormValues): SettingsUpda
   return payload;
 }
 
+function PresetChips<T extends { label: string; url: string }>({
+  heading, presets, currentUrl, disabled = false, onSelect,
+}: { heading: string; presets: readonly T[]; currentUrl: string; disabled?: boolean; onSelect: (p: T) => void }) {
+  const cur = currentUrl.trim().replace(/\/+$/, '');
+  return (
+    <div>
+      <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">{heading}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {presets.map((p) => {
+          const active = cur === p.url;
+          return (
+            <Button
+              key={p.label}
+              size="compact-xs"
+              variant={active ? 'filled' : 'default'}
+              color={active ? 'ink.9' : undefined}
+              disabled={disabled}
+              aria-pressed={active}
+              onClick={() => onSelect(p)}
+            >
+              {p.label}
+            </Button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function StatusBanner({ status }: { status: StatusMsg }) {
   if (!status) return null;
   return (
-    <Alert tone={status.ok ? 'success' : 'error'} size="sm" live>
-      <div className="flex items-start gap-2">
+    <Alert color={status.ok ? 'teal' : 'red'} p="sm" role={status.ok ? 'status' : 'alert'} aria-live={status.ok ? 'polite' : undefined}>
+      <div className="flex items-start gap-2 text-xs">
         {status.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />}
         <span>{status.msg}</span>
       </div>
@@ -132,33 +160,23 @@ export function StatusBanner({ status }: { status: StatusMsg }) {
   );
 }
 
-function DisconnectedModelIndicator({
-  connectionFailed,
-  connectHint,
-}: {
-  connectionFailed: boolean;
-  connectHint: string;
-}) {
+function DisconnectedModelIndicator({ connectionFailed, connectHint }: { connectionFailed: boolean; connectHint: string }) {
   return (
-    <HoverCard
-      align="field"
-      width="md"
-      triggerAriaLabel={connectionFailed ? 'Provider connection failed — view details' : 'Provider not yet tested — view details'}
-      trigger={
-        connectionFailed
-          ? <AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" />
-          : <Info className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-      }
-    >
-      <div className="space-y-1.5">
-        <p className="font-semibold text-ink">
-          {connectionFailed ? 'Provider connection failed' : 'Provider not connected yet'}
-        </p>
+    <HoverCard width={288} position="top-start">
+      <HoverCard.Target>
+        <button
+          type="button"
+          aria-label={connectionFailed ? 'Provider connection failed — view details' : 'Provider not yet tested — view details'}
+          className="inline-flex cursor-help items-center rounded-full focus-ring"
+        >
+          {connectionFailed ? <AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" /> : <Info className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+        </button>
+      </HoverCard.Target>
+      <HoverCard.Dropdown className="space-y-1.5 border-border-warm text-xs text-ink-muted">
+        <p className="font-semibold text-ink">{connectionFailed ? 'Provider connection failed' : 'Provider not connected yet'}</p>
         <p>Models appear as a dropdown once this provider is connected. {connectHint}</p>
-        <p className="border-t border-sand pt-1.5 text-2xs">
-          Until connected, you can still type any model name manually below.
-        </p>
-      </div>
+        <p className="border-t border-sand pt-1.5 text-2xs">Until connected, you can still type any model name manually below.</p>
+      </HoverCard.Dropdown>
     </HoverCard>
   );
 }
@@ -175,28 +193,23 @@ export function ModelPickerField({
   const known = options.some((o) => o.value === value);
   const showDisconnected = Boolean(connectHint) && !testing && !status?.ok;
   return (
-    <Field
-      label={label}
-      htmlFor={id}
-      labelSuffix={
-        showDisconnected && connectHint ? (
-          <DisconnectedModelIndicator connectionFailed={status?.ok === false} connectHint={connectHint} />
-        ) : undefined
-      }
-    >
+    <div>
+      <div className="mb-1 flex items-center gap-1.5">
+        <label htmlFor={id} className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</label>
+        {showDisconnected && connectHint && <DisconnectedModelIndicator connectionFailed={status?.ok === false} connectHint={connectHint} />}
+      </div>
       {options.length > 0 && (
-        <Select
+        <NativeSelect
           aria-label={selectAriaLabel}
           value={known ? value : '__custom__'}
-          onChange={(e) => e.target.value !== '__custom__' && onSelectOption(e.target.value)}
-          className="mb-2 px-3.5 py-2.5 font-mono"
-        >
-          {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          {!known && <option value="__custom__">Custom: {value.trim() || '(default)'}</option>}
-        </Select>
+          onChange={(e) => e.currentTarget.value !== '__custom__' && onSelectOption(e.currentTarget.value)}
+          data={known ? options : [...options, { value: '__custom__', label: `Custom: ${value.trim() || '(default)'}` }]}
+          className="mb-2"
+          classNames={{ input: 'bg-white font-mono' }}
+        />
       )}
-      <Input id={id} type="text" placeholder={placeholder} className="font-mono" required={required} {...registration} />
-    </Field>
+      <TextInput id={id} placeholder={placeholder} required={required} classNames={{ input: 'font-mono' }} {...registration} />
+    </div>
   );
 }
 
@@ -214,19 +227,20 @@ function ApiKeyRow({
           {optional && <span className="font-normal normal-case tracking-normal">(optional for local servers)</span>}
         </label>
         <div className="flex items-center gap-2">
-          <Badge tone={keySet ? 'emerald' : optional ? 'neutral' : 'amber'}>{keySet ? 'API key saved' : 'No key saved'}</Badge>
+          <Badge variant="light" color={keySet ? 'teal' : optional ? 'ink' : 'yellow'} size="sm">{keySet ? 'API key saved' : 'No key saved'}</Badge>
           {keySet && (
-            <Button variant="ghostDanger" size="xs" className="text-rose-700" onClick={onClear} disabled={saving} icon={<Trash2 className="h-3 w-3" />}>
+            <Button variant="subtle" color="red" size="compact-xs" onClick={onClear} disabled={saving} leftSection={<Trash2 className="h-3 w-3" />}>
               Clear key
             </Button>
           )}
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <Input
+        <TextInput
           id={id} type="password" autoComplete="new-password" required={!optional && !keySet}
           placeholder={keySet ? 'Saved (enter a new key only to replace it)' : placeholder}
-          className="min-w-0 flex-1 font-mono"
+          className="min-w-0 flex-1"
+          classNames={{ input: 'font-mono' }}
           {...registration}
         />
         {action}
@@ -282,11 +296,11 @@ export function CloudApiKeyProviderPanel({
         onClear={onClearKey}
         action={
           <Button
-            variant="secondary"
+            variant="default"
             size="sm"
             onClick={onTest}
             disabled={testing || saving || (!keyInputValue.trim() && !keySet)}
-            icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}
+            leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}
           >
             Test &amp; Load Models
           </Button>
@@ -317,18 +331,16 @@ export function OllamaPanel({
 }: ProviderPanelBase & { testing: boolean; status: StatusMsg; items: OllamaModelInfo[]; onTest: () => void }) {
   return (
     <div className="space-y-4">
-      <Field
-        label="Ollama Base URL"
-        htmlFor="ollama-base-url"
-        hint={<>On Unraid: use your server LAN IP (e.g. <code className="font-mono">http://192.168.1.x:11434</code>) or container name (<code className="font-mono">http://ollama:11434</code>).</>}
-      >
+      <div>
+        <label htmlFor="ollama-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">Ollama Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className="min-w-0 flex-1 font-mono" required {...register('baseUrl')} />
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !values.baseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
+          <TextInput id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className="min-w-0 flex-1" classNames={{ input: 'font-mono' }} required {...register('baseUrl')} />
+          <Button variant="default" size="sm" onClick={onTest} disabled={testing || saving || !values.baseUrl.trim()} leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
             Test &amp; Refresh
           </Button>
         </div>
-      </Field>
+        <p className="mt-1 text-xs text-ink-muted">On Unraid: use your server LAN IP (e.g. <code className="font-mono">http://192.168.1.x:11434</code>) or container name (<code className="font-mono">http://ollama:11434</code>).</p>
+      </div>
       <StatusBanner status={status} />
       <ModelPickerField
         id="ollama-model" label="Active Ollama Model" selectAriaLabel="Select installed Ollama model"
@@ -356,7 +368,7 @@ export function OpenAIPanel({
 
   return (
     <div className="space-y-4">
-      <PresetChipGroup
+      <PresetChips
         heading="Quick Presets"
         presets={OPENAI_COMPAT_PRESETS}
         currentUrl={values.openaiBaseUrl}
@@ -370,18 +382,16 @@ export function OpenAIPanel({
         }}
       />
 
-      <Field
-        label="OpenAI-Compatible Base URL"
-        htmlFor="openai-base-url"
-        hint={<>Works with OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp, LocalAI, and LiteLLM (include <code className="font-mono">/v1</code>).</>}
-      >
+      <div>
+        <label htmlFor="openai-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">OpenAI-Compatible Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input id="openai-base-url" type="url" placeholder="https://openrouter.ai/api/v1" className="min-w-0 flex-1 font-mono" required {...register('openaiBaseUrl')} />
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !values.openaiBaseUrl.trim()} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
+          <TextInput id="openai-base-url" type="url" placeholder="https://openrouter.ai/api/v1" className="min-w-0 flex-1" classNames={{ input: 'font-mono' }} required {...register('openaiBaseUrl')} />
+          <Button variant="default" size="sm" onClick={onTest} disabled={testing || saving || !values.openaiBaseUrl.trim()} leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
             Test &amp; Load Models
           </Button>
         </div>
-      </Field>
+        <p className="mt-1 text-xs text-ink-muted">Works with OpenRouter, Groq, DeepSeek, Mistral, xAI, LM Studio, vLLM, llama.cpp, LocalAI, and LiteLLM (include <code className="font-mono">/v1</code>).</p>
+      </div>
 
       <ApiKeyRow
         id="openai-api-key" label="API Key" keySet={effectiveKeySet} optional saving={saving}
@@ -422,7 +432,7 @@ function WhisperCustomControls({
 
   return (
     <div id="whisper-custom-controls" className="space-y-4">
-      <PresetChipGroup
+      <PresetChips
         heading="Transcription Presets"
         presets={WHISPER_PRESETS}
         currentUrl={values.whisperBaseUrl}
@@ -436,17 +446,15 @@ function WhisperCustomControls({
         }}
       />
 
-      <Field
-        label="Custom Transcription Base URL"
-        htmlFor="whisper-base-url"
-        hint={<>Leave blank for automatic / captions-only, or point to Groq, OpenAI, or a local <code className="font-mono">speaches</code> / <code className="font-mono">faster-whisper-server</code> container.</>}
-      >
+      <div>
+        <label htmlFor="whisper-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">Custom Transcription Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
+          <TextInput
             id="whisper-base-url"
             type="url"
             placeholder="Leave blank for automatic / captions-only"
-            className="min-w-0 flex-1 font-mono"
+            className="min-w-0 flex-1"
+            classNames={{ input: 'font-mono' }}
             {...register('whisperBaseUrl', {
               onChange: (e) => {
                 if (!e.target.value.trim()) {
@@ -457,11 +465,12 @@ function WhisperCustomControls({
               },
             })}
           />
-          <Button variant="secondary" size="sm" onClick={onTest} disabled={testing || saving || !hasCustomUrl} icon={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
+          <Button variant="default" size="sm" onClick={onTest} disabled={testing || saving || !hasCustomUrl} leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
             Test Endpoint
           </Button>
         </div>
-      </Field>
+        <p className="mt-1 text-xs text-ink-muted">Leave blank for automatic / captions-only, or point to Groq, OpenAI, or a local <code className="font-mono">speaches</code> / <code className="font-mono">faster-whisper-server</code> container.</p>
+      </div>
 
       {hasCustomUrl && (
         <>
@@ -513,23 +522,24 @@ export function WhisperSection(props: ProviderPanelBase & {
         <div className="flex flex-wrap items-center gap-2">
           <Mic className="h-5 w-5 text-sage" aria-hidden="true" />
           <h2 className="font-display text-lg font-semibold text-ink">Audio Transcription</h2>
-          {summary.builtInLabel && <Badge tone="sage">{summary.builtInLabel}</Badge>}
+          {summary.builtInLabel && <Badge variant="light" color="sage" size="sm">{summary.builtInLabel}</Badge>}
         </div>
         {canCollapse && (
           <Button
-            variant="ghost"
-            size="xs"
+            variant="subtle"
+            color="ink"
+            size="compact-xs"
             aria-expanded={overrideOpen}
             aria-controls="whisper-custom-controls"
             onClick={() => setOverrideOpen((v) => !v)}
-            icon={overrideOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+            leftSection={overrideOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
           >
             {overrideOpen ? 'Hide' : 'Override'}
           </Button>
         )}
       </div>
 
-      <Alert tone={summary.tone === 'sage' ? 'sage' : 'info'} size="sm">{summary.text}</Alert>
+      <Alert color={summary.tone === 'sage' ? 'sage' : 'ink'} p="sm" className="text-xs">{summary.text}</Alert>
 
       {isExpanded && <WhisperCustomControls {...props} onKeepExpanded={() => setOverrideOpen(true)} />}
     </div>

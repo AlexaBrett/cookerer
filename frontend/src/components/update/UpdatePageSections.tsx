@@ -1,9 +1,9 @@
+import { ActionIcon, Badge, Button, Paper, SegmentedControl } from '@mantine/core';
 import { ArrowLeft, Bot, GitBranch, Loader2, MessageSquareText, RefreshCw, RotateCcw, X } from 'lucide-react';
 import type { ChatContextSummary, ChatMessageOut, NoteOut, RecipeDiff } from '../../types/recipe';
 import { ChatPanel } from '../ChatPanel';
 import { DiffViewer } from '../DiffViewer';
 import { NotesPanel } from '../NotesPanel';
-import { Badge, Button, Card, SegmentedTabs } from '../ui';
 
 const UPDATE_STARTER_PROMPTS = [
   'Review this recipe — what is one thing worth improving?',
@@ -27,8 +27,8 @@ export function UpdatePageHeader({
         </button>
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="font-display text-2xl font-semibold text-ink sm:text-3xl">Update: {title}</h1>
-          <Badge tone="terracotta" size="md" mono>v{baseVersionNumber} → v{nextVersionNumber}</Badge>
-          {hasUnsavedChanges && <Badge tone="amber">Unsaved draft</Badge>}
+          <Badge variant="light" color="terracotta" size="md" className="font-mono">v{baseVersionNumber} → v{nextVersionNumber}</Badge>
+          {hasUnsavedChanges && <Badge variant="light" color="yellow" size="sm">Unsaved draft</Badge>}
         </div>
         <p className="text-xs text-ink-muted">
           Discuss changes with AI on the right, tweak the recipe directly on the left, and commit as <strong>v{nextVersionNumber}</strong> when ready.
@@ -36,11 +36,11 @@ export function UpdatePageHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant={diffOpen ? 'softTerracotta' : 'secondary'} aria-expanded={diffOpen} onClick={onToggleDiff} disabled={diffLoading} icon={<GitBranch className="h-4 w-4" />}>
+        <Button variant={diffOpen ? 'light' : 'default'} color={diffOpen ? 'terracotta' : undefined} size="sm" aria-expanded={diffOpen} onClick={onToggleDiff} disabled={diffLoading} leftSection={<GitBranch className="h-4 w-4" />}>
           {diffLoading ? 'Checking...' : diffOpen ? 'Hide Diff' : 'Preview Diff'}
         </Button>
         {hasUnsavedChanges && (
-          <Button variant="secondary" disabled={busy} onClick={onReset} icon={<RotateCcw className="h-4 w-4" />}>
+          <Button variant="default" size="sm" disabled={busy} onClick={onReset} leftSection={<RotateCcw className="h-4 w-4" />}>
             Reset
           </Button>
         )}
@@ -56,14 +56,16 @@ export function UpdateDiffPreviewCard({
   previewDiff: RecipeDiff | null; previewSummary: string; onRefresh: () => void; onClose: () => void;
 }) {
   return (
-    <Card tone="terracotta" className="space-y-3">
+    <Paper withBorder p="md" className="space-y-3 border-terracotta/30">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-2.5">
         <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Diff Preview vs v{baseVersionNumber}</span>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="xs" onClick={onRefresh} disabled={diffLoading} icon={<RefreshCw className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`} />}>
+          <Button variant="default" size="compact-xs" onClick={onRefresh} disabled={diffLoading} leftSection={<RefreshCw className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`} />}>
             Refresh
           </Button>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close diff preview" icon={<X className="h-4 w-4" />} />
+          <ActionIcon variant="subtle" color="ink" onClick={onClose} aria-label="Close diff preview">
+            <X className="h-4 w-4" />
+          </ActionIcon>
         </div>
       </div>
       {diffLoading && !previewDiff ? (
@@ -71,7 +73,7 @@ export function UpdateDiffPreviewCard({
       ) : previewDiff ? (
         <DiffViewer diff={previewDiff} fromLabel={`v${baseVersionNumber}`} toLabel={`Draft v${nextVersionNumber}`} changeSummary={previewSummary} compact />
       ) : null}
-    </Card>
+    </Paper>
   );
 }
 
@@ -91,15 +93,17 @@ export function UpdateSidebar({
 }) {
   return (
     <aside className="min-w-0 lg:col-span-5">
-      <Card padding="sm" className="sticky top-20 flex flex-col lg:h-[calc(100vh-6rem)]">
-        <SegmentedTabs
+      <Paper withBorder p="md" className="sticky top-20 flex flex-col border-border-warm lg:h-[calc(100vh-6rem)]">
+        <SegmentedControl
+          fullWidth
+          size="xs"
           className="mb-3 shrink-0"
-          ariaLabel="Update panels"
+          aria-label="Update panels"
           value={rightTab}
-          onChange={onTabChange}
-          items={[
-            { id: 'chat', label: 'Update Chat', icon: <Bot className="h-3.5 w-3.5" />, count: messages.length },
-            { id: 'notes', label: 'Notes', icon: <MessageSquareText className="h-3.5 w-3.5" />, count: notes.length },
+          onChange={(v) => onTabChange(v as 'chat' | 'notes')}
+          data={[
+            { value: 'chat', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" />Update Chat{messages.length > 0 && <span className="font-mono text-2xs opacity-70">({messages.length})</span>}</span> },
+            { value: 'notes', label: <span className="inline-flex items-center gap-1.5"><MessageSquareText className="h-3.5 w-3.5" />Notes{notes.length > 0 && <span className="font-mono text-2xs opacity-70">({notes.length})</span>}</span> },
           ]}
         />
         {rightTab === 'chat' ? (
@@ -131,7 +135,7 @@ export function UpdateSidebar({
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-terracotta" />
                     Updating recipe draft &amp; checking diff...
                   </span>
-                  <Button variant="danger" size="xs" onClick={onCancelDraft}>Cancel</Button>
+                  <Button variant="outline" color="red" size="compact-xs" onClick={onCancelDraft}>Cancel</Button>
                 </div>
               ) : null}
               fillHeight
@@ -151,7 +155,7 @@ export function UpdateSidebar({
             />
           </div>
         )}
-      </Card>
+      </Paper>
     </aside>
   );
 }
