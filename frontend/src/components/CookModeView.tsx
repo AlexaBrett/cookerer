@@ -5,7 +5,7 @@ import { Save } from 'lucide-react';
 import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
 import type { RecipeData } from '../types/recipe';
 import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
-import { buildPrepAsYouGoPlan, groupPrepTasksByBowl } from '../utils/prepBowls';
+import { buildPrepAsYouGoPlanWithGroups, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { formatScaleFactor, isScaled, scaleRecipeData, scaleServingsText } from '../utils/recipeScaler';
 import { CookChatDrawer, type CookModeChatProps } from './cook/CookChatDrawer';
@@ -100,7 +100,10 @@ export function CookModeView({
     () => groupPrepTasksByBowl(effectivePrepTasks, scaledData.ingredients),
     [effectivePrepTasks, scaledData.ingredients]
   );
-  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(effectivePrepTasks, scaledData.steps), [effectivePrepTasks, scaledData.steps]);
+  const prepAsYouGoPlan = useMemo(
+    () => buildPrepAsYouGoPlanWithGroups(effectivePrepTasks, scaledData.steps, hasBowls, prepBowlGroups),
+    [effectivePrepTasks, scaledData.steps, hasBowls, prepBowlGroups]
+  );
   const groupedIngredients = useMemo(() => groupIngredients(scaledData.ingredients), [scaledData.ingredients]);
 
   const {

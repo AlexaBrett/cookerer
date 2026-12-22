@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryClient';
 import type { RecipeDetailOut, VersionDetailOut, VersionSummaryOut } from '../../types/recipe';
-import { buildPrepAsYouGoPlan, groupInlinePrepTasks, groupPrepTasksByBowl } from '../../utils/prepBowls';
+import { buildPrepAsYouGoPlanWithGroups, groupInlinePrepTasks, groupPrepTasksByBowl } from '../../utils/prepBowls';
 import { computeNextVersionNumber, errMsg, getSafeExternalUrl, groupIngredients } from '../../utils/recipeHelpers';
 import { scaleRecipeData } from '../../utils/recipeScaler';
 
@@ -81,7 +81,10 @@ export function useRecipeDetailDerived(
   const scaledData = useMemo(() => (activeVer ? scaleRecipeData(activeVer.data, scaleFactor) : null), [activeVer, scaleFactor]);
   const groupedIngredients = useMemo(() => (scaledData ? groupIngredients(scaledData.ingredients) : []), [scaledData]);
   const prepBowlData = useMemo(() => groupPrepTasksByBowl(scaledData?.prep_tasks ?? [], scaledData?.ingredients), [scaledData]);
-  const prepAsYouGoPlan = useMemo(() => buildPrepAsYouGoPlan(scaledData?.prep_tasks ?? [], scaledData?.steps ?? []), [scaledData]);
+  const prepAsYouGoPlan = useMemo(
+    () => buildPrepAsYouGoPlanWithGroups(scaledData?.prep_tasks ?? [], scaledData?.steps ?? [], prepBowlData.hasBowls, prepBowlData.groups),
+    [scaledData, prepBowlData.hasBowls, prepBowlData.groups]
+  );
   const upfrontInlineGroups = useMemo(() => groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId), [prepAsYouGoPlan]);
   const safeSourceUrl = useMemo(() => getSafeExternalUrl(detail?.source_url), [detail?.source_url]);
   const savedNoteContents = useMemo(

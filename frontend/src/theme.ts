@@ -3,14 +3,11 @@ import {
   Badge,
   Button,
   Drawer,
+  Input,
   Modal,
-  NativeSelect,
   Paper,
-  PasswordInput,
   Popover,
   SegmentedControl,
-  Textarea,
-  TextInput,
   createTheme,
   type MantineColorsTuple,
 } from '@mantine/core';
@@ -30,13 +27,15 @@ const ink: MantineColorsTuple = [
   '#9E9388', '#6B6056', '#4E453E', '#332D28', '#1F1B18',
 ];
 
-const inputDefaults = {
-  radius: 'md' as const,
-  classNames: {
-    label: 'mb-1 text-xs font-semibold uppercase tracking-wider text-ink-muted',
-    input: 'border-border-warm bg-cream text-ink focus:border-terracotta focus:bg-white',
-    description: 'text-xs text-ink-muted',
-  },
+// Accessible warm amber mapped to `yellow` (shade 6 #9A4608 clears WCAG AA on filled buttons & light badges)
+const amber: MantineColorsTuple = [
+  '#FFFBEB', '#FEF3C7', '#FDE68A', '#FCD34D', '#FBBF24',
+  '#D97706', '#9A4608', '#7C3706', '#612B05', '#451A03',
+];
+
+const inputClassNames = {
+  label: 'mb-1 text-xs font-semibold uppercase tracking-wider text-ink-muted',
+  description: 'text-xs text-ink-muted',
 };
 
 export const theme = createTheme({
@@ -48,16 +47,13 @@ export const theme = createTheme({
     fontFamily: '"Fraunces", Georgia, Cambria, "Times New Roman", serif',
   },
   defaultRadius: 'md',
-  colors: { terracotta, sage, ink },
+  colors: { terracotta, sage, ink, yellow: amber },
   components: {
     Paper: Paper.extend({ defaultProps: { radius: 'lg' }, classNames: { root: 'border-border-warm' } }),
     Button: Button.extend({ defaultProps: { radius: 'md', fw: 600 } }),
     Badge: Badge.extend({ defaultProps: { radius: 'xl', tt: 'none', fw: 600 } }),
     Alert: Alert.extend({ defaultProps: { radius: 'md', variant: 'light' } }),
-    TextInput: TextInput.extend({ defaultProps: inputDefaults }),
-    PasswordInput: PasswordInput.extend({ defaultProps: inputDefaults }),
-    Textarea: Textarea.extend({ defaultProps: inputDefaults }),
-    NativeSelect: NativeSelect.extend({ defaultProps: inputDefaults }),
+    InputWrapper: Input.Wrapper.extend({ classNames: inputClassNames }),
     SegmentedControl: SegmentedControl.extend({
       defaultProps: { radius: 'md' },
       classNames: { root: 'border border-border-warm bg-cream' },

@@ -55,6 +55,7 @@ export function ImportRecipePage() {
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoResetKey, setPhotoResetKey] = useState(0);
+  const [syncingModes, setSyncingModes] = useState(false);
   const [parsedDraft, setParsedDraft] = useState<ParsedDraftState | null>(null);
 
   const parseTask = useAbortableTask();
@@ -145,7 +146,7 @@ export function ImportRecipePage() {
     fn: (signal: AbortSignal) => Promise<{ image_filename: string; image_url: string }>,
     fallbackMsg: string
   ) => {
-    if (photoAction !== null) return;
+    if (photoAction !== null || saveOrSyncBusy) return;
     const session = photoSessionRef.current;
     const forParsedDraft = Boolean(parsedDraft);
     setPhotoAction(action);
@@ -187,6 +188,8 @@ export function ImportRecipePage() {
     },
   });
 
+  const saveOrSyncBusy = createMutation.isPending || syncingModes;
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
@@ -196,7 +199,7 @@ export function ImportRecipePage() {
         </p>
       </div>
 
-      {!parsedDraft && <ImportModeTabs mode={mode} disabled={createMutation.isPending} onSelect={switchMode} />}
+      {!parsedDraft && <ImportModeTabs mode={mode} disabled={saveOrSyncBusy} onSelect={switchMode} />}
 
       {!parsedDraft && mode !== 'manual' && (
         <ImportSourceForm
@@ -224,7 +227,7 @@ export function ImportRecipePage() {
                 <span>
                   <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
                 </span>
-                <button type="button" disabled={createMutation.isPending} onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
+                <button type="button" disabled={saveOrSyncBusy} onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
                   {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
                 </button>
               </div>
@@ -237,6 +240,7 @@ export function ImportRecipePage() {
             alt={parsedDraft?.data.title || 'Recipe thumbnail preview'}
             resetKey={photoResetKey}
             busyAction={photoAction}
+            disabled={saveOrSyncBusy}
             emptyLabel="Optional dish photo"
             onValidationError={setPhotoError}
             onUploadFile={(file) => void runPhotoTask('upload', (sig) => api.uploadStandaloneImage(file, sig), 'Could not upload photo.')}
@@ -251,9 +255,17 @@ export function ImportRecipePage() {
             initialData={parsedDraft?.data ?? EMPTY_RECIPE}
             submitLabel="Save Recipe as v1"
             submitting={createMutation.isPending}
+            disabled={photoAction !== null}
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
             defaultSyncOtherMode={mode !== 'manual'}
-            onSyncModes={async (draftData, sourceMode, signal) => (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data}
+            onSyncModes={async (draftData, sourceMode, signal) => {
+              setSyncingModes(true);
+              try {
+                return (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data;
+              } finally {
+                setSyncingModes(false);
+              }
+            }}
             onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
           />
         </Paper>

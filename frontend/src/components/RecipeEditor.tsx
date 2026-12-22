@@ -23,6 +23,7 @@ interface RecipeEditorProps {
   initialData: RecipeData;
   submitLabel: string;
   submitting?: boolean;
+  disabled?: boolean;
   showVersionFields?: boolean;
   initialLabel?: string;
   initialChangeSummary?: string;
@@ -132,7 +133,7 @@ function EditorModePanel({
 }
 
 export function RecipeEditor({
-  initialData, submitLabel, submitting = false, showVersionFields = false,
+  initialData, submitLabel, submitting = false, disabled = false, showVersionFields = false,
   initialLabel = '', initialChangeSummary = '', defaultEditMode = 'mise_en_place',
   defaultSyncOtherMode, onSyncModes, onDraftChange, onSubmit, onCancel,
 }: RecipeEditorProps) {
@@ -177,7 +178,7 @@ export function RecipeEditor({
   const submitInFlightRef = useRef(false);
 
   const onValidSubmit = handleSubmit(async (formValues) => {
-    if (submitInFlightRef.current || submitting || syncTask.running) return;
+    if (submitInFlightRef.current || submitting || disabled || syncTask.running) return;
     setError(null);
     if (!formValues.title.trim()) { setError('Recipe title is required.'); return; }
 
@@ -209,7 +210,7 @@ export function RecipeEditor({
     }
   });
 
-  const busy = submitting || syncTask.running;
+  const busy = submitting || disabled || syncTask.running;
 
   return (
     <form onSubmit={onValidSubmit} className="space-y-6">

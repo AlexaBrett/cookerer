@@ -9,6 +9,7 @@ export interface CookModeChatProps {
   streamingText: string;
   streamingStatus?: string | null;
   isStreaming: boolean;
+  inputDisabled?: boolean;
   error: string | null;
   onSend: (message: string, cookContext?: CookModeContext) => Promise<boolean | void>;
   onStop?: () => void;

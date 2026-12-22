@@ -9,6 +9,7 @@ interface RecipePhotoCardProps {
   alt: string;
   variant?: 'cover' | 'compact';
   busyAction: PhotoAction;
+  disabled?: boolean;
   canFetchFromSource?: boolean;
   onUploadFile: (file: File) => void;
   onValidationError?: (msg: string) => void;
@@ -26,14 +27,14 @@ const OVERLAY_BTN =
   'inline-flex items-center gap-1 rounded-lg border border-white/60 bg-cream/90 px-2.5 py-1 text-xs font-medium shadow-xs backdrop-blur-xs focus-ring disabled:opacity-50';
 
 function CoverPhotoBanner({
-  imageUrl, alt, busyAction, canFetchFromSource, onUploadFile, onFetchFromSource, onRemove, onError,
+  imageUrl, alt, busyAction, disabled, canFetchFromSource, onUploadFile, onFetchFromSource, onRemove, onError,
 }: {
-  imageUrl: string; alt: string; busyAction: PhotoAction; canFetchFromSource: boolean;
+  imageUrl: string; alt: string; busyAction: PhotoAction; disabled: boolean; canFetchFromSource: boolean;
   onUploadFile: (file: File | null) => void; onFetchFromSource?: () => void; onRemove?: () => void; onError: () => void;
 }) {
   const resetRef = useRef<() => void>(null);
-  const busy = busyAction !== null;
-  const hoverVis = busy
+  const busy = disabled || busyAction !== null;
+  const hoverVis = busyAction !== null
     ? 'opacity-100'
     : 'opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100';
   return (
@@ -63,11 +64,11 @@ function CoverPhotoBanner({
 }
 
 function PhotoUrlForm({
-  busyAction, urlInput, onUrlChange, onSubmit, onCancel,
+  busyAction, disabled, urlInput, onUrlChange, onSubmit, onCancel,
 }: {
-  busyAction: PhotoAction; urlInput: string; onUrlChange: (v: string) => void; onSubmit: () => void; onCancel: () => void;
+  busyAction: PhotoAction; disabled: boolean; urlInput: string; onUrlChange: (v: string) => void; onSubmit: () => void; onCancel: () => void;
 }) {
-  const busy = busyAction !== null;
+  const busy = disabled || busyAction !== null;
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="flex flex-wrap items-center gap-2 pt-1">
       <TextInput
@@ -82,14 +83,14 @@ function PhotoUrlForm({
 }
 
 function PhotoCardActions({
-  hasVisibleImage, hasImageUrl, busyAction, canFetchFromSource, showUrlForm,
+  hasVisibleImage, hasImageUrl, busyAction, disabled, canFetchFromSource, showUrlForm,
   onUploadFile, onFetchFromSource, onToggleUrlForm, onRemove,
 }: {
-  hasVisibleImage: boolean; hasImageUrl: boolean; busyAction: PhotoAction; canFetchFromSource: boolean; showUrlForm: boolean;
+  hasVisibleImage: boolean; hasImageUrl: boolean; busyAction: PhotoAction; disabled: boolean; canFetchFromSource: boolean; showUrlForm: boolean;
   onUploadFile: (file: File | null) => void; onFetchFromSource?: () => void; onToggleUrlForm: () => void; onRemove?: () => void;
 }) {
   const resetRef = useRef<() => void>(null);
-  const busy = busyAction !== null;
+  const busy = disabled || busyAction !== null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <FileButton resetRef={resetRef} accept={IMAGE_ACCEPT} onChange={(f) => { resetRef.current?.(); onUploadFile(f); }}>
@@ -115,7 +116,7 @@ function PhotoCardActions({
 }
 
 export function RecipePhotoCard({
-  imageUrl, alt, variant = 'cover', busyAction, canFetchFromSource = false,
+  imageUrl, alt, variant = 'cover', busyAction, disabled = false, canFetchFromSource = false,
   onUploadFile, onValidationError, onFetchFromSource, onFetchFromUrl, onCancelUrlFetch, onRemove,
   emptyLabel = 'Add a dish photo for your cookbook', resetKey,
 }: RecipePhotoCardProps) {
@@ -130,7 +131,7 @@ export function RecipePhotoCard({
   }, [imageUrl, resetKey]);
 
   const handleFile = (file: File | null) => {
-    if (!file) return;
+    if (!file || disabled || busyAction !== null) return;
     if (file.size > MAX_PHOTO_BYTES) {
       onValidationError?.('Photo must be 5 MB or smaller.');
       return;
@@ -146,7 +147,7 @@ export function RecipePhotoCard({
   if (variant === 'cover' && hasVisibleImage && imageUrl) {
     return (
       <CoverPhotoBanner
-        imageUrl={imageUrl} alt={alt} busyAction={busyAction} canFetchFromSource={canFetchFromSource}
+        imageUrl={imageUrl} alt={alt} busyAction={busyAction} disabled={disabled} canFetchFromSource={canFetchFromSource}
         onUploadFile={handleFile} onFetchFromSource={onFetchFromSource}
         onRemove={onRemove} onError={() => setLoadFailedForUrl(imageUrl)}
       />
@@ -169,6 +170,7 @@ export function RecipePhotoCard({
           hasVisibleImage={hasVisibleImage}
           hasImageUrl={Boolean(imageUrl)}
           busyAction={busyAction}
+          disabled={disabled}
           canFetchFromSource={canFetchFromSource}
           showUrlForm={showUrlForm}
           onUploadFile={handleFile}
@@ -179,8 +181,8 @@ export function RecipePhotoCard({
       </div>
       {showUrlForm && (
         <PhotoUrlForm
-          busyAction={busyAction} urlInput={urlInput} onUrlChange={setUrlInput}
-          onSubmit={() => { const t = urlInput.trim(); if (t) onFetchFromUrl(t); }}
+          busyAction={busyAction} disabled={disabled} urlInput={urlInput} onUrlChange={setUrlInput}
+          onSubmit={() => { if (disabled || busyAction !== null) return; const t = urlInput.trim(); if (t) onFetchFromUrl(t); }}
           onCancel={() => { if (busyAction === 'url') onCancelUrlFetch?.(); setShowUrlForm(false); setUrlInput(''); }}
         />
       )}

@@ -220,8 +220,6 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
     draft.resetDraftSeed(loadedVer.data);
   };
 
-  const editorSubmitting = savingVersion || draft.draftingAi;
-
   return (
     <div className="space-y-6">
       <UpdatePageHeader
@@ -231,7 +229,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
         hasUnsavedChanges={draft.hasUnsavedChanges}
         diffOpen={draft.diffOpen}
         diffLoading={draft.diffLoading}
-        busy={editorSubmitting || syncingModes || chat.isStreaming}
+        busy={saveOrSyncBusy || draft.draftingAi || chat.isStreaming}
         onBack={() => void handleBackToRecipe()}
         onToggleDiff={() => (draft.diffOpen ? draft.setDiffOpen(false) : void draft.refreshDiff())}
         onReset={() => void handleResetDraft()}
@@ -257,7 +255,8 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
               key={`update-editor-${loadedVer.id}-${draft.editorSession}`}
               initialData={loadedSeedData}
               submitLabel={`Save as v${nextVersionNumber}`}
-              submitting={editorSubmitting}
+              submitting={savingVersion}
+              disabled={draft.draftingAi}
               showVersionFields
               initialLabel={draft.draftSeedLabel}
               initialChangeSummary={draft.draftSeedSummary}
