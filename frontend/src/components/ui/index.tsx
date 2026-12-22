@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Paper, Switch, Text } from '@mantine/core';
+import { Paper, Switch, Text, type PaperProps } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { Check } from 'lucide-react';
 import type { BowlColorTheme } from '../../utils/prepBowls';
@@ -122,17 +122,23 @@ export function MiseEnPlaceToggle({ enabled, onChange, surface = 'white', classN
   );
 }
 
-export function EmptyState({ tone = 'neutral', className = '', children }: {
+export function EmptyState({
+  tone = 'neutral', size = 'xs', p = 'sm', py, className = '', children,
+}: {
   tone?: 'neutral' | 'sage';
+  size?: 'xs' | 'sm';
+  p?: PaperProps['p'];
+  py?: PaperProps['py'];
   className?: string;
   children: ReactNode;
 }) {
   return (
     <Paper
       withBorder
-      p="sm"
+      p={p}
+      py={py}
       radius="md"
-      className={`border-dashed text-xs ${
+      className={`border-dashed ${size === 'sm' ? 'text-sm' : 'text-xs'} ${
         tone === 'sage' ? 'border-sage/30 bg-sage-soft/40 text-sage-dark' : 'border-border-warm bg-white text-ink-muted'
       } ${className}`}
     >

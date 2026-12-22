@@ -2,7 +2,7 @@ import { Paper } from '@mantine/core';
 import { api } from '../../api/client';
 import type { useRecipeDetailActions } from '../../hooks/useRecipeDetailActions';
 import type { RecipeData, RecipeDetailOut, VersionDetailOut, VersionSummaryOut } from '../../types/recipe';
-import type { buildPrepAsYouGoPlan, groupInlinePrepTasks, groupPrepTasksByBowl } from '../../utils/prepBowls';
+import type { groupInlinePrepTasks, groupPrepTasksByBowl, PrepAsYouGoPlan } from '../../utils/prepBowls';
 import type { groupIngredients } from '../../utils/recipeHelpers';
 import { DiffViewer } from '../DiffViewer';
 import { RecipePhotoCard } from '../RecipePhotoCard';
@@ -20,7 +20,7 @@ export function RecipeDetailLeftColumn({
     scaledData: RecipeData;
     groupedIngredients: ReturnType<typeof groupIngredients>;
     prepBowlData: ReturnType<typeof groupPrepTasksByBowl>;
-    prepAsYouGoPlan: ReturnType<typeof buildPrepAsYouGoPlan>;
+    prepAsYouGoPlan: PrepAsYouGoPlan;
     upfrontInlineGroups: ReturnType<typeof groupInlinePrepTasks>;
   };
   scale: { factor: number; onChange: (factor: number) => void; onDraft: (instruction: string) => void };

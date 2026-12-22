@@ -14,6 +14,7 @@ interface CookPrepStageProps {
   savePrepButton: ReactNode;
   canGeneratePrep: boolean;
   generatingPrep: boolean;
+  savingPrep?: boolean;
   onGeneratePrep: () => void;
   effectivePrepTasks: PrepTaskItem[];
   prepBowlGroups: PrepBowlGroup[];
@@ -29,7 +30,7 @@ interface CookPrepStageProps {
 }
 
 export function CookPrepStage({
-  scaleFactor = 1, prepPercent, prepError, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep,
+  scaleFactor = 1, prepPercent, prepError, savePrepButton, canGeneratePrep, generatingPrep, savingPrep = false, onGeneratePrep,
   effectivePrepTasks, prepBowlGroups, hasBowls, checkedPrep, checkedIngredients,
   groupedIngredients, ingredientBowls, onTogglePrepTask, onToggleBowlTasks, onToggleIngredient,
   onStartCookSteps,
@@ -57,14 +58,14 @@ export function CookPrepStage({
             <div className="flex items-center gap-1.5">
               {savePrepButton}
               {canGeneratePrep && (
-                <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+                <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
                   {generatingPrep ? 'Organizing prep...' : 'Generate with AI'}
                 </Button>
               )}
             </div>
           </div>
           {effectivePrepTasks.length === 0 ? (
-            <EmptyState className="p-4 text-sm">
+            <EmptyState p="md" size="sm">
               No separate prep tasks listed. Check off your ingredients on the right, or click <strong>Generate with AI</strong> to build a color-coded prep bowl checklist.
             </EmptyState>
           ) : (

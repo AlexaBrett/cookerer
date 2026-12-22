@@ -19,7 +19,12 @@ import { useStreamingChat } from '../hooks/useStreamingChat';
 import type { VersionSummaryOut } from '../types/recipe';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { useSetRecipeHeaderActions } from '../utils/recipeHeaderContext';
+import { errMsg } from '../utils/recipeHelpers';
 import { clampScaleFactor, formatScaleFactor, isScaled } from '../utils/recipeScaler';
+
+function resolveChatError(chatError: string | null, queryError: unknown, hasMessages: boolean): string | null {
+  return chatError ?? (queryError && !hasMessages ? errMsg(queryError, 'Failed to load chat history.') : null);
+}
 
 function RecipeDetailFallback({ loading, error }: { loading: boolean; error: string | null }) {
   if (loading) {
@@ -192,7 +197,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
     streamingStatus: chat.streamingStatus,
     isStreaming: chat.isStreaming,
     inputDisabled: actions.clearingChat,
-    error: chat.error,
+    error: resolveChatError(chat.error, chatQuery.error, chat.messages.length > 0),
     onSend: actions.handleSendChat,
     onStop: chat.abort,
     onClear: actions.handleClearChat,

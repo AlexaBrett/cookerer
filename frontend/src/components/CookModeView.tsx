@@ -51,10 +51,10 @@ function formatFinishedTimerAnnouncement(count: number): string {
   return count > 0 ? `${count} cooking timer${count === 1 ? '' : 's'} finished.` : '';
 }
 
-function renderSavePrepButton(visible: boolean, saving: boolean, onSave: () => void) {
+function renderSavePrepButton(visible: boolean, saving: boolean, generating: boolean, onSave: () => void) {
   if (!visible) return null;
   return (
-    <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving} leftSection={<Save className="h-3.5 w-3.5" />}>
+    <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving || generating} leftSection={<Save className="h-3.5 w-3.5" />}>
       {saving ? 'Saving...' : 'Save to recipe'}
     </Button>
   );
@@ -134,7 +134,7 @@ export function CookModeView({
   const showPrepStage = miseEnPlaceEnabled && stage === 'prep';
   const togglePanel = (target: 'chat' | 'tools') => setActivePanel((p) => (p === target ? null : target));
 
-  const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, () => void handleSavePrep());
+  const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, generatingPrep, () => void handleSavePrep());
 
   const hiddenStepTimers = useMemo(() => {
     const visibleIds = showPrepStage ? new Set<string>() : new Set(activeSteps.map((s) => s.id));
@@ -204,7 +204,7 @@ export function CookModeView({
               scaleFactor={scaleFactor}
               prepPercent={prepPercent} prepError={prepError} savePrepButton={savePrepButton}
               canGeneratePrep={Boolean(onGenerateMiseEnPlace && localPrepTasks.length === 0)}
-              generatingPrep={generatingPrep} onGeneratePrep={() => void onGeneratePrep()}
+              generatingPrep={generatingPrep} savingPrep={savingPrep} onGeneratePrep={() => void onGeneratePrep()}
               effectivePrepTasks={effectivePrepTasks} prepBowlGroups={prepBowlGroups} hasBowls={hasBowls}
               checkedPrep={prepChecklist.prep} checkedIngredients={prepChecklist.ingredients}
               groupedIngredients={groupedIngredients} ingredientBowls={ingredientBowls}
@@ -218,7 +218,7 @@ export function CookModeView({
               miseEnPlaceEnabled={miseEnPlaceEnabled} useCookbookProse={useCookbookProse}
               modeSyncStale={data.mode_sync_stale} prepUnsaved={prepUnsaved} prepError={prepError}
               savePrepButton={savePrepButton} canGeneratePrep={Boolean(onGenerateMiseEnPlace)}
-              generatingPrep={generatingPrep} onGeneratePrep={() => void onGeneratePrep()}
+              generatingPrep={generatingPrep} savingPrep={savingPrep} onGeneratePrep={() => void onGeneratePrep()}
               prepAsYouGoPlan={prepAsYouGoPlan} ingredientBowls={ingredientBowls} bowlByLetter={bowlByLetter}
               checkedPrep={prepChecklist.prep} checkedSteps={checkedSteps} timers={timers}
               onTogglePrepTask={togglePrepTask}

@@ -19,7 +19,7 @@
   --color-ink: #1F1B18;
   --color-ink-soft: #4E453E;
   --color-ink-muted: #6B6056;
-  --color-terracotta: #C8553D;
+  --color-terracotta: #BD4B33;
   --color-terracotta-dark: #A9422D;
   --color-terracotta-deep: #8F3523;
   --color-terracotta-soft: #FDF1EE;
@@ -38,6 +38,19 @@ body {
 }
 
 @layer mantine {
+  [data-mantine-color-scheme='light'] .mantine-Paper-root {
+    --paper-border-color: var(--color-border-warm);
+  }
+  [data-mantine-color-scheme='light'] .mantine-SegmentedControl-root {
+    background-color: var(--color-cream);
+    border: 1px solid var(--color-border-warm);
+  }
+  .mantine-Alert-root {
+    font-size: var(--mantine-font-size-sm);
+  }
+  .mantine-Alert-message {
+    font-size: inherit;
+  }
   [data-mantine-color-scheme='light'] .mantine-Input-wrapper[data-variant='default'] {
     --input-bg: var(--color-cream);
   }

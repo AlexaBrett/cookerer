@@ -22,6 +22,7 @@ interface CookStepsStageProps {
   savePrepButton: ReactNode;
   canGeneratePrep: boolean;
   generatingPrep: boolean;
+  savingPrep?: boolean;
   onGeneratePrep: () => void;
   prepAsYouGoPlan: PrepAsYouGoPlan;
   ingredientBowls: Map<string, IngredientBowlBadge[]>;
@@ -48,10 +49,10 @@ function UpfrontPrepHint({ plan, hasTasks, canGeneratePrep }: { plan: PrepAsYouG
 }
 
 function UpfrontPrepCard({
-  plan, checkedPrep, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep, onTogglePrepTask,
+  plan, checkedPrep, savePrepButton, canGeneratePrep, generatingPrep, savingPrep = false, onGeneratePrep, onTogglePrepTask,
 }: {
   plan: PrepAsYouGoPlan; checkedPrep: Record<string, boolean>; savePrepButton: ReactNode;
-  canGeneratePrep: boolean; generatingPrep: boolean; onGeneratePrep: () => void; onTogglePrepTask: (id: string) => void;
+  canGeneratePrep: boolean; generatingPrep: boolean; savingPrep?: boolean; onGeneratePrep: () => void; onTogglePrepTask: (id: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const doneUpfrontCount = plan.upfrontTasks.filter((t) => checkedPrep[t.id]).length;
@@ -72,7 +73,7 @@ function UpfrontPrepCard({
         <div className="flex flex-wrap items-center gap-1.5">
           {savePrepButton}
           {canGeneratePrep && !plan.hasSchedule && (
-            <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+            <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
               {generatingPrep ? 'Planning...' : 'Plan Prep-as-You-Go with AI'}
             </Button>
           )}
@@ -95,7 +96,7 @@ function UpfrontPrepCard({
 
 export function CookStepsStage({
   scaleFactor = 1, ingredients, activeSteps, effectivePrepTasks, miseEnPlaceEnabled, useCookbookProse, modeSyncStale,
-  prepUnsaved, prepError, savePrepButton, canGeneratePrep, generatingPrep, onGeneratePrep,
+  prepUnsaved, prepError, savePrepButton, canGeneratePrep, generatingPrep, savingPrep = false, onGeneratePrep,
   prepAsYouGoPlan, ingredientBowls, bowlByLetter, checkedPrep, checkedSteps, timers,
   onTogglePrepTask, onToggleStep, onToggleTimer, onResetTimer, onDismissRingingTimer,
 }: CookStepsStageProps) {
@@ -140,7 +141,7 @@ export function CookStepsStage({
 
       {prepError && <Alert color="red" role="alert">{prepError}</Alert>}
       {useCookbookProse && savePrepButton && (
-        <Alert color="sage" p="sm">
+        <Alert color="sage" role="status" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>Generated verified Cookbook prose and Prep Bowls.</span>
             {savePrepButton}
@@ -148,7 +149,7 @@ export function CookStepsStage({
         </Alert>
       )}
       {useCookbookProse && modeSyncStale === 'cookbook' && !prepUnsaved && (
-        <Alert color="yellow" p="sm" className="text-xs">
+        <Alert color="yellow" role="note" p="sm" className="text-xs">
           This recipe was edited in Prepare mode — exit Cook Mode and click <strong>Sync with AI</strong> on the recipe page to refresh Cookbook steps.
         </Alert>
       )}
@@ -156,7 +157,7 @@ export function CookStepsStage({
       {!miseEnPlaceEnabled && !useCookbookProse && (effectivePrepTasks.length > 0 || canGeneratePrep) && (
         <UpfrontPrepCard
           plan={prepAsYouGoPlan} checkedPrep={checkedPrep} savePrepButton={savePrepButton}
-          canGeneratePrep={canGeneratePrep} generatingPrep={generatingPrep}
+          canGeneratePrep={canGeneratePrep} generatingPrep={generatingPrep} savingPrep={savingPrep}
           onGeneratePrep={onGeneratePrep} onTogglePrepTask={onTogglePrepTask}
         />
       )}

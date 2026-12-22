@@ -23,13 +23,13 @@ export interface EditorInitialSnaps {
   cookbook: string;
 }
 
-export const serializeIngredients = (list: IngredientItem[]) =>
+const serializeIngredients = (list: IngredientItem[]) =>
   JSON.stringify(list.filter((i) => i.item.trim()).map((i) => [i.item.trim(), i.amount.trim(), i.unit.trim(), i.notes.trim(), i.group.trim()]));
 
-export const serializePrep = (list: PrepTaskItem[]) =>
+const serializePrep = (list: PrepTaskItem[]) =>
   JSON.stringify(list.filter((p) => p.text.trim()).map((p) => [p.text.trim(), (p.bowl ?? '').trim().replace(/\s+/g, ' '), (p.bowl ?? '').trim() ? p.bowl_color ?? '' : '']));
 
-export const serializeSteps = (list: StepItem[], stripBowls = false) =>
+const serializeSteps = (list: StepItem[], stripBowls = false) =>
   JSON.stringify(
     list
       .map((s) => ({

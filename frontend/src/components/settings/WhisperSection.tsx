@@ -40,6 +40,7 @@ function WhisperCustomControls({
         disabled={saving}
         onSelect={(preset) => {
           const originChanged = toOrigin(values.whisperBaseUrl) !== toOrigin(preset.url);
+          if (!preset.url) onKeepExpanded();
           onResetTest();
           setValue('whisperBaseUrl', preset.url, { shouldDirty: true });
           if (!preset.url || originChanged) setValue('whisperApiKeyInput', '');
@@ -140,7 +141,7 @@ export function WhisperSection(props: ProviderPanelBase & {
         )}
       </div>
 
-      <Alert color={summary.tone === 'sage' ? 'sage' : 'ink'} p="sm" className="text-xs">{summary.text}</Alert>
+      <Alert color={summary.tone === 'sage' ? 'sage' : 'ink'} role="note" p="sm" className="text-xs">{summary.text}</Alert>
 
       {isExpanded && <WhisperCustomControls {...props} onKeepExpanded={() => setOverrideOpen(true)} />}
     </div>

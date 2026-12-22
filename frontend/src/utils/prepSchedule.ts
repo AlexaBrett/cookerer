@@ -7,8 +7,8 @@ import {
   type PrepBowlGroup,
 } from './prepBowlThemes.ts';
 
-export const DEFAULT_PREP_TASK_MINUTES = 3;
-export const MUST_BE_UPFRONT_RE =
+const DEFAULT_PREP_TASK_MINUTES = 3;
+const MUST_BE_UPFRONT_RE =
   /\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|preheat(?:ed|ing|s)?|overnight|thaw(?:ed|ing|s)?|defrost(?:ed|ing|s)?|refrigerat(?:e[ds]?|ing|ion)|chill(?:ed|ing|s)?|proof(?:ed|ing|s)?)\b/i;
 
 export function formatPrepMinutes(minutes: number | null | undefined): string {

@@ -24,7 +24,7 @@ export function RecipeCompareCard({
   ];
 
   return (
-    <Paper ref={containerRef} withBorder p="md" shadow="md" className="space-y-4">
+    <Paper ref={containerRef} withBorder p="md" shadow="md" className="scroll-mt-20 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <GitCompare className="h-4 w-4 text-terracotta" aria-hidden="true" />

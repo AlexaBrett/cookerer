@@ -211,7 +211,7 @@ export function DiffViewer({ diff, fromLabel = 'Previous', toLabel = 'Current', 
         <div className="flex items-center gap-2 text-sm font-medium text-ink">
           <span className="rounded-md bg-sand px-2 py-0.5 font-mono text-xs">{fromLabel}</span>
           <ArrowRight className="h-3.5 w-3.5 text-ink-muted" />
-          <span className="rounded-md bg-terracotta-soft px-2 py-0.5 font-mono text-xs text-terracotta">{toLabel}</span>
+          <span className="rounded-md bg-terracotta-soft px-2 py-0.5 font-mono text-xs text-terracotta-dark">{toLabel}</span>
           {changeSummary && <span className="font-normal italic text-ink-muted">— {changeSummary}</span>}
         </div>
         <div className="flex flex-wrap gap-1.5">

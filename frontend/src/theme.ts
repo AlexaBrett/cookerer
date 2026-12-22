@@ -14,7 +14,7 @@ import {
 
 const terracotta: MantineColorsTuple = [
   '#FDF1EE', '#FBE4DF', '#F5C4B9', '#EE9E8D', '#E67A63',
-  '#DC644B', '#C8553D', '#A9422D', '#8F3523', '#732A1C',
+  '#DC644B', '#BD4B33', '#A9422D', '#8F3523', '#732A1C',
 ];
 
 const sage: MantineColorsTuple = [
@@ -49,17 +49,14 @@ export const theme = createTheme({
   defaultRadius: 'md',
   colors: { terracotta, sage, ink, yellow: amber },
   components: {
-    Paper: Paper.extend({ defaultProps: { radius: 'lg' }, classNames: { root: 'border-border-warm' } }),
+    Paper: Paper.extend({ defaultProps: { radius: 'lg' } }),
     Button: Button.extend({ defaultProps: { radius: 'md', fw: 600 } }),
     Badge: Badge.extend({ defaultProps: { radius: 'xl', tt: 'none', fw: 600 } }),
     Alert: Alert.extend({ defaultProps: { radius: 'md', variant: 'light' } }),
     InputWrapper: Input.Wrapper.extend({ classNames: inputClassNames }),
-    SegmentedControl: SegmentedControl.extend({
-      defaultProps: { radius: 'md' },
-      classNames: { root: 'border border-border-warm bg-cream' },
-    }),
+    SegmentedControl: SegmentedControl.extend({ defaultProps: { radius: 'md' } }),
     Popover: Popover.extend({ defaultProps: { shadow: 'md', radius: 'md', withArrow: true } }),
-    Modal: Modal.extend({ defaultProps: { radius: 'lg', centered: true } }),
-    Drawer: Drawer.extend({ defaultProps: { position: 'right' } }),
+    Modal: Modal.extend({ defaultProps: { radius: 'lg', centered: true, closeButtonProps: { 'aria-label': 'Close' } } }),
+    Drawer: Drawer.extend({ defaultProps: { position: 'right', closeButtonProps: { 'aria-label': 'Close' } } }),
   },
 });

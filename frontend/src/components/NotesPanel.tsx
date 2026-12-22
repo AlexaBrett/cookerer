@@ -77,7 +77,7 @@ export function NotesPanel({
       <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-border-warm bg-cream p-3.5">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-ink">
-            Log a note against <span className="rounded bg-terracotta-soft px-1.5 py-0.5 font-mono text-terracotta">v{activeVersionNumber}</span>
+            Log a note against <span className="rounded bg-terracotta-soft px-1.5 py-0.5 font-mono text-terracotta-dark">v{activeVersionNumber}</span>
           </span>
           <span className="text-ink-muted">AI reads all version notes</span>
         </div>
@@ -127,7 +127,7 @@ export function NotesPanel({
 
       <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         {visibleNotes.length === 0 ? (
-          <EmptyState className="py-6 text-center">
+          <EmptyState py="lg" className="text-center">
             No cook notes yet. Add notes after cooking so both you and your AI chef remember what to adjust next time.
           </EmptyState>
         ) : (
@@ -135,11 +135,11 @@ export function NotesPanel({
             <article key={note.id} className="group rounded-xl border border-border-warm bg-white p-3.5 shadow-xs">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${note.version_id === activeVersionId ? 'bg-terracotta-soft text-terracotta' : 'bg-sand text-ink-muted'}`}>
+                  <span className={`rounded-md px-1.5 py-0.5 font-mono font-semibold ${note.version_id === activeVersionId ? 'bg-terracotta-soft text-terracotta-dark' : 'bg-sand text-ink-muted'}`}>
                     v{note.version_number ?? '?'}
                   </span>
                   {note.rating != null && (
-                    <span className="inline-flex items-center gap-0.5 font-medium text-amber-600">
+                    <span className="inline-flex items-center gap-0.5 font-medium text-amber-700">
                       <Star className="h-3 w-3 fill-amber-400 text-amber-500" />{note.rating}/5
                     </span>
                   )}

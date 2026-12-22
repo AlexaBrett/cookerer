@@ -8,6 +8,7 @@ import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
 import { useAbortableTask } from '../hooks/useAbortableTask';
+import { useMountedRef } from '../hooks/useMountedRef';
 import type { RecipeData } from '../types/recipe';
 import { extractFirstHttpUrl, parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
@@ -60,13 +61,8 @@ export function ImportRecipePage() {
 
   const parseTask = useAbortableTask();
   const photoTask = useAbortableTask();
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const photoSessionRef = useRef(0);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
 
   const resetPhotoState = useCallback(() => {
     photoSessionRef.current += 1;
@@ -222,7 +218,7 @@ export function ImportRecipePage() {
       {(mode === 'manual' || parsedDraft) && (
         <Paper withBorder p="lg" className="space-y-5">
           {parsedDraft && (
-            <Alert color="sage" p="sm">
+            <Alert color="sage" role="status" p="sm">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span>
                   <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.

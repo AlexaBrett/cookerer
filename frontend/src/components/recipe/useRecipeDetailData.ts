@@ -15,7 +15,7 @@ export function readNavState(state: unknown) {
   };
 }
 
-export function findLatestVersionCreatedAt(versions: VersionSummaryOut[] | undefined): string | null {
+function findLatestVersionCreatedAt(versions: VersionSummaryOut[] | undefined): string | null {
   if (!versions?.length) return null;
   let latest: string | null = null;
   let latestMs = -Infinity;

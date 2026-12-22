@@ -16,6 +16,7 @@ import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSect
 import { WhisperSection } from '../components/settings/WhisperSection';
 import { confirmAction } from '../components/ui';
 import { useLatestRef } from '../hooks/useLatestRef';
+import { useMountedRef } from '../hooks/useMountedRef';
 import { useProviderTest } from '../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
@@ -82,12 +83,7 @@ function SettingsFormCard({
   const [savedToast, setSavedToast] = useState(false);
   const { start: scheduleHideToast, clear: clearHideToast } = useTimeout(() => setSavedToast(false), 3000);
   const hydratedAtRef = useRef(0);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const loadModels = useCallback(
     (url: string) =>
@@ -206,7 +202,7 @@ function SettingsFormCard({
       map[0].reset();
       setValue(map[1], '');
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear API key.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to clear API key.')),
   });
 
   const saveMutation = useMutation({
@@ -223,7 +219,7 @@ function SettingsFormCard({
       clearHideToast();
       scheduleHideToast();
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to save settings.')),
   });
 
   const saving = saveMutation.isPending || clearKeyMutation.isPending;

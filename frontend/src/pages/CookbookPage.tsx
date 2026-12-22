@@ -80,7 +80,7 @@ export function CookbookPage() {
           {[1, 2, 3].map((n) => <Skeleton key={n} height={176} radius="lg" />)}
         </div>
       ) : recipes.length === 0 && !errorText ? (
-        <Paper withBorder p="xl" className="rounded-3xl border-dashed border-border-muted bg-white/70 py-16 text-center">
+        <Paper withBorder className="rounded-3xl border-dashed border-border-muted bg-white/70 px-8 py-16 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta"><UtensilsCrossed className="h-6 w-6" aria-hidden="true" /></div>
           <h2 className="font-display text-xl font-semibold text-ink">{hasFilters ? 'No matching recipes' : 'Your recipe notebook is empty'}</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-ink-muted">
@@ -143,10 +143,10 @@ export function CookbookPage() {
                     <div className="flex items-center gap-3">
                       {totalTime > 0 && <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" aria-hidden="true" /> {totalTime}m</span>}
                       <span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" aria-hidden="true" /> {recipe.versions_count} {recipe.versions_count === 1 ? 'ver' : 'vers'}</span>
-                      <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" /> {recipe.notes_count}</span>
+                      <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" /> {recipe.notes_count}<span className="sr-only"> {recipe.notes_count === 1 ? 'note' : 'notes'}</span></span>
                     </div>
                     {recipe.latest_rating != null && (
-                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden="true" /> {recipe.latest_rating}/5</span>
+                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden="true" /> {recipe.latest_rating}/5</span>
                     )}
                   </div>
                 </div>

@@ -120,7 +120,9 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
   }
   if (!resp.ok || !resp.body) {
     const raw = await resp.text().catch(() => '');
-    if (!signal?.aborted) callbacks.onError?.(extractErrorMessage(raw, resp.status));
+    if (!signal?.aborted) {
+      callbacks.onError?.(resp.ok ? 'Streaming response body was unavailable.' : extractErrorMessage(raw, resp.status));
+    }
     return;
   }
   await consumeChatStream(resp.body, callbacks, signal);

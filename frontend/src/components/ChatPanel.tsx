@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActionIcon, Alert, Button, Textarea } from '@mantine/core';
 import { Bot, Send, Sparkles, Square, Trash2 } from 'lucide-react';
+import { useMountedRef } from '../hooks/useMountedRef';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 import { isChatDraftActionActive, parseChatMessage } from '../utils/chatActions';
 import { ChatMessageBubble, StreamingBubble } from './chat/ChatMessageBubble';
@@ -52,11 +53,7 @@ function ChatHeaderBar({
   onDraftFromChat?: (instruction?: string) => void;
   clearDisabled: boolean; clearConfirmText: string; onClear: () => void | Promise<void>;
 }) {
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const mountedRef = useMountedRef();
   const handleClear = async () => {
     if (clearDisabled) return;
     const ok = await confirmAction({ title: 'Clear chat history?', message: clearConfirmText, confirmLabel: 'Clear chat', tone: 'danger' });
@@ -110,17 +107,29 @@ export function ChatPanel({
   contextStatusNote, statusBanner, fillHeight = false,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const lastAnnouncedIdRef = useRef<string | null>(messages[messages.length - 1]?.id ?? null);
+  const wasStreamingRef = useRef(isStreaming);
   const effectiveInputDisabled = isStreaming || inputDisabled;
   const hasActiveDraftableChat = messages.some(
     (m) => !m.id.startsWith('temp-') && isChatDraftActionActive(m, activeVersionId, latestVersionCreatedAt)
   );
-  const latestAssistantAnnouncement = (() => {
+
+  useEffect(() => {
     const last = messages[messages.length - 1];
-    if (!last || last.role !== 'assistant' || isStreaming) return '';
-    return parseChatMessage(last.content, false).displayText;
-  })();
+    if (!last) {
+      lastAnnouncedIdRef.current = null;
+      setAnnouncement('');
+    } else if (last.role === 'assistant' && last.id !== lastAnnouncedIdRef.current) {
+      lastAnnouncedIdRef.current = last.id;
+      if ((wasStreamingRef.current && !isStreaming) || last.id.startsWith('update-summary-')) {
+        setAnnouncement(parseChatMessage(last.content, false).displayText);
+      }
+    }
+    wasStreamingRef.current = isStreaming;
+  }, [messages, isStreaming]);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -151,7 +160,7 @@ export function ChatPanel({
         onDraftFromChat={onDraftFromChat} clearDisabled={effectiveInputDisabled}
         clearConfirmText={clearConfirmText} onClear={onClear}
       />
-      <div className="sr-only" aria-live="polite" aria-atomic="true">{latestAssistantAnnouncement}</div>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
 
       <div ref={listRef} onScroll={handleScroll} role="log" aria-live="off" aria-label="Chef chat messages" className="flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && !isStreaming && !statusBanner ? (

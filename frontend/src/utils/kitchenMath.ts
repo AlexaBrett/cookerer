@@ -34,8 +34,8 @@ export interface IngredientDensityOption {
   gramsPerCup: number;
 }
 
-export const US_CUP_ML = 236.5882365;
-export const METRIC_CUP_ML = 250.0;
+const US_CUP_ML = 236.5882365;
+const METRIC_CUP_ML = 250.0;
 
 // Aligned 1:1 with backend/app/services/kitchen_math/densities.py (USDA FoodData Central & King Arthur Baking).
 export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [

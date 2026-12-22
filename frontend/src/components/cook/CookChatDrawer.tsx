@@ -42,6 +42,7 @@ export function CookChatDrawer({
       zIndex={170}
       trapFocus={!modalOpen}
       closeOnEscape={!modalOpen}
+      closeButtonProps={{ 'aria-label': 'Close Chef Chat' }}
       title={
         <span className="inline-flex items-center gap-2 font-display text-base font-semibold text-ink">
           <Bot className="h-4 w-4 text-terracotta" /> Chef Chat

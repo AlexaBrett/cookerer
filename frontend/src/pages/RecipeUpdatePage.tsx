@@ -7,6 +7,7 @@ import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { UpdateDiffPreviewCard, UpdatePageHeader, UpdateSidebar } from '../components/update/UpdatePageSections';
 import { confirmAction } from '../components/ui';
+import { useMountedRef } from '../hooks/useMountedRef';
 import { useStreamingChat } from '../hooks/useStreamingChat';
 import { useUpdateDraft, type DraftApplyOpts } from '../hooks/useUpdateDraft';
 import type { ChatContextSummary, RecipeData, RecipeDetailOut, VersionDetailOut } from '../types/recipe';
@@ -124,12 +125,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   const [rightTab, setRightTab] = useState<'chat' | 'notes'>('chat');
   const [syncingModes, setSyncingModes] = useState(false);
 
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const recipeQuery = useQuery({
     queryKey: queryKeys.recipe(id ?? '', requestedBaseId),

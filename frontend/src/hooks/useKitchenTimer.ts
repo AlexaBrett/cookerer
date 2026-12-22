@@ -128,7 +128,7 @@ export function useKitchenTimers(steps: StepItem[]) {
     }
   }, []);
 
-  const playBeepPattern = async () => {
+  const playBeepPattern = useCallback(async () => {
     const seq = ++beepSeqRef.current;
     try { navigator.vibrate?.([180, 80, 180, 80, 180]); } catch { /* ignore */ }
     try {
@@ -163,7 +163,7 @@ export function useKitchenTimers(steps: StepItem[]) {
         }
       }
     } catch { /* ignore */ }
-  };
+  }, [stopActiveBeep]);
 
   useEffect(() => () => { stopActiveBeep(); }, [stopActiveBeep]);
 
@@ -230,7 +230,7 @@ export function useKitchenTimers(steps: StepItem[]) {
     return () => window.clearInterval(id);
   }, [hasRunningTimer]);
 
-  const clearAllRinging = () =>
+  const clearAllRinging = useCallback(() =>
     setTimers((prev) => {
       let changed = false;
       const next: Record<string, TimerState> = {};
@@ -239,7 +239,7 @@ export function useKitchenTimers(steps: StepItem[]) {
         else next[k] = t;
       }
       return changed ? next : prev;
-    });
+    }), []);
 
   // Repeating beep while ringing (auto-silences after ~65s)
   const prevRingingRef = useRef(0);
@@ -254,7 +254,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       void playBeepPattern();
     }, 2200);
     return () => window.clearInterval(id);
-  }, [ringingKey, ringingTimerCount]);
+  }, [ringingKey, ringingTimerCount, stopActiveBeep, playBeepPattern, clearAllRinging]);
 
   const dismissRingingTimer = (stepId: string) => {
     stopActiveBeep();

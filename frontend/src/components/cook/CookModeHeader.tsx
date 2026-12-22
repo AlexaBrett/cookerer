@@ -56,14 +56,14 @@ function HeaderTimerStatus({
       <button
         type="button"
         onClick={() => { onDismissAllRinging(); onOpenCookStage(); }}
-        className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-600 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-700 focus-ring"
+        className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-700 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-800 focus-ring"
       >
         <BellOff className="h-3 w-3" /> Silence ({ringingTimerCount} done!)
       </button>
     );
   }
   if (runningTimerCount === 0 && finishedTimerCount === 0) return null;
-  const doneCls = finishedTimerCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-terracotta/30 bg-terracotta-soft text-terracotta';
+  const doneCls = finishedTimerCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-terracotta/30 bg-terracotta-soft text-terracotta-dark';
   return (
     <button type="button" onClick={onOpenCookStage} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono focus-ring ${doneCls}`}>
       <Clock className="h-3 w-3" />

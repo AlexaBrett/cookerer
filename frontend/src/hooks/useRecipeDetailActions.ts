@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
@@ -14,6 +14,7 @@ import {
 import { isScaled } from '../utils/recipeScaler';
 import { useAbortableTask } from './useAbortableTask';
 import { useLatestRef } from './useLatestRef';
+import { useMountedRef } from './useMountedRef';
 
 interface UseRecipeDetailActionsArgs {
   id: string | undefined;
@@ -39,14 +40,9 @@ export function useRecipeDetailActions({
   const thumbTask = useAbortableTask();
   const [thumbAction, setThumbAction] = useState<PhotoAction>(null);
 
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const rawViewedRef = useLatestRef(viewedVersionId);
   const activeVersionIdRef = useLatestRef(viewedVersionId ?? detail?.active_version.id);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
 
   const abortInFlightRecipeTasks = useCallback(() => {
     chat.abort();
@@ -140,7 +136,7 @@ export function useRecipeDetailActions({
       chat.setError(null);
     },
     onSuccess: (_, targetId) => {
-      if (mountedRef.current) chat.setMessages([]);
+      chat.setMessages([]);
       queryClient.setQueriesData<ChatHistoryOut>(
         { queryKey: queryKeys.chatAll(targetId) },
         (prev) => (prev ? { ...prev, messages: [] } : prev)

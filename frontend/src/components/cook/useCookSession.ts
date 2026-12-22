@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimerState } from '../../hooks/useKitchenTimer';
 import { useLatestRef } from '../../hooks/useLatestRef';
+import { useMountedRef } from '../../hooks/useMountedRef';
 import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../../types/recipe';
 import { computeSyncedIngredientChecks } from '../../utils/prepBowls';
 import { errMsg, type GeneratedPrepPayload } from '../../utils/recipeHelpers';
@@ -84,12 +85,7 @@ export function useConsumePendingTimer(
 
 export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boolean, onClose: () => void) {
   const confirmOpenRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const confirmLeave = useCallback(async (action: () => void, confirmLabel: string, question?: string) => {
     if (confirmOpenRef.current) return;
@@ -125,6 +121,7 @@ export function useCookPrepState(
   const prevVersionKeyRef = useRef(versionKey);
   const savedFromKeyRef = useRef<string | null>(null);
   const savingPrepRef = useRef(false);
+  const generatingPrepRef = useRef(false);
   const prepUnsavedRef = useLatestRef(prepUnsaved);
 
   useEffect(() => {
@@ -139,7 +136,8 @@ export function useCookPrepState(
   }, [versionKey, data.prep_tasks, data.steps, data.cookbook_steps, prepUnsavedRef]);
 
   const handleGeneratePrep = async (): Promise<boolean> => {
-    if (!onGenerateMiseEnPlace) return false;
+    if (!onGenerateMiseEnPlace || savingPrepRef.current || generatingPrepRef.current) return false;
+    generatingPrepRef.current = true;
     savedFromKeyRef.current = null;
     setPrepError(null);
     try {
@@ -155,12 +153,14 @@ export function useCookPrepState(
       setPrepError('AI did not return any prep tasks for this recipe.');
     } catch (err) {
       setPrepError(errMsg(err, 'Failed to generate preparation tasks.'));
+    } finally {
+      generatingPrepRef.current = false;
     }
     return false;
   };
 
   const handleSavePrep = async () => {
-    if (savingPrepRef.current || !onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
+    if (savingPrepRef.current || generatingPrepRef.current || !onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
     const startKey = versionKey;
     savingPrepRef.current = true;
     savedFromKeyRef.current = startKey;

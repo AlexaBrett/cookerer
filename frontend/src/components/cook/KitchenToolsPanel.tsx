@@ -9,10 +9,10 @@ import {
   INGREDIENT_DENSITIES,
   isCrossMassVolume,
   KITCHEN_UNIT_OPTIONS,
-  parseKitchenNumber,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
 import { clampScaleFactor, isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { parseScaleNumberInput } from '../../utils/scaleFormat';
 import { RecipeScaleControls } from '../recipe/RecipeScaleControls';
 
 interface KitchenToolsPanelProps {
@@ -73,7 +73,7 @@ function UnitConverterTab() {
   const [toUnit, setToUnit] = useState<KitchenUnit>('g');
   const [densityId, setDensityId] = useState('flour_ap');
 
-  const parsedAmount = parseKitchenNumber(amountInput);
+  const parsedAmount = parseScaleNumberInput(amountInput);
   const needsDensity = isCrossMassVolume(fromUnit, toUnit);
   const result = parsedAmount !== null ? convertKitchenValue(parsedAmount, fromUnit, toUnit, densityId) : null;
 

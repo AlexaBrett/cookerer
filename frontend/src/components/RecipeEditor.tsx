@@ -70,7 +70,7 @@ function EditorSyncFooter({
       </div>
       <div className="flex items-center gap-3">
         {onCancel && <Button variant="default" onClick={onCancel} disabled={busy}>Cancel</Button>}
-        <Button type="submit" size="md" disabled={busy} loading={syncingModes}>
+        <Button type="submit" size="md" disabled={busy} loading={syncingModes || submitting}>
           {buttonText}
         </Button>
       </div>
@@ -79,11 +79,12 @@ function EditorSyncFooter({
 }
 
 function EditorModePanel({
-  editMode, onChangeEditMode, showMissingCookbookNotice, control, register, getValues, setValue, prepTasks,
+  editMode, onChangeEditMode, showMissingCookbookNotice, disabled, control, register, getValues, setValue, prepTasks,
 }: {
   editMode: RecipeEditMode;
   onChangeEditMode: (m: RecipeEditMode) => void;
   showMissingCookbookNotice: boolean;
+  disabled: boolean;
   control: ReturnType<typeof useForm<RecipeEditorFormValues>>['control'];
   register: ReturnType<typeof useForm<RecipeEditorFormValues>>['register'];
   getValues: ReturnType<typeof useForm<RecipeEditorFormValues>>['getValues'];
@@ -98,6 +99,7 @@ function EditorModePanel({
           color={editMode === 'cookbook' ? 'terracotta' : 'sage'}
           value={editMode}
           onChange={(v) => onChangeEditMode(v as RecipeEditMode)}
+          disabled={disabled}
           aria-label="Recipe editor view mode"
           data={MODE_TABS}
           classNames={{ root: 'bg-white' }}
@@ -110,7 +112,7 @@ function EditorModePanel({
       {editMode === 'cookbook' ? (
         <div key="cookbook" className="space-y-2.5">
           {showMissingCookbookNotice && (
-            <Alert color="sage" p="sm" className="text-xs">
+            <Alert color="sage" role="note" p="sm" className="text-xs">
               No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to generate them from your existing Prepare &amp; Bowls steps, or write your own below.
             </Alert>
           )}
@@ -216,36 +218,39 @@ export function RecipeEditor({
     <form onSubmit={onValidSubmit} className="space-y-6">
       {error && <Alert color="red" role="alert">{error}</Alert>}
 
-      {showVersionFields && (
-        <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
-          <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" classNames={{ input: 'bg-white' }} {...register('label')} />
-          <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" classNames={{ input: 'bg-white' }} {...register('changeSummary')} />
+      <fieldset disabled={busy} className="min-w-0 space-y-6 disabled:opacity-75">
+        {showVersionFields && (
+          <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
+            <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" classNames={{ input: 'bg-white' }} {...register('label')} />
+            <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" classNames={{ input: 'bg-white' }} {...register('changeSummary')} />
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'bg-white font-medium' }} {...register('title')} />
+          <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('description')} />
+          <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+            <TextInput id="editor-servings" label="Servings" placeholder="2-4" classNames={{ input: 'bg-white' }} {...register('servings')} />
+            <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" classNames={{ input: 'bg-white' }} {...register('prepTime')} />
+            <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" classNames={{ input: 'bg-white' }} {...register('cookTime')} />
+          </div>
+          <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('tagsText')} />
         </div>
-      )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'bg-white font-medium' }} {...register('title')} />
-        <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('description')} />
-        <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-          <TextInput id="editor-servings" label="Servings" placeholder="2-4" classNames={{ input: 'bg-white' }} {...register('servings')} />
-          <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" classNames={{ input: 'bg-white' }} {...register('prepTime')} />
-          <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" classNames={{ input: 'bg-white' }} {...register('cookTime')} />
-        </div>
-        <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('tagsText')} />
-      </div>
+        <IngredientsEditorSection control={control} register={register} ingredients={watched.ingredients ?? []} />
 
-      <IngredientsEditorSection control={control} register={register} ingredients={watched.ingredients ?? []} />
-
-      <EditorModePanel
-        editMode={editMode}
-        onChangeEditMode={setEditMode}
-        showMissingCookbookNotice={!hadInitialCookbookSteps && hadInitialMiseSteps && !cleanedParts.cookbookChanged}
-        control={control}
-        register={register}
-        getValues={getValues}
-        setValue={setValue}
-        prepTasks={watched.prepTasks ?? []}
-      />
+        <EditorModePanel
+          editMode={editMode}
+          onChangeEditMode={setEditMode}
+          showMissingCookbookNotice={!hadInitialCookbookSteps && hadInitialMiseSteps && !cleanedParts.cookbookChanged}
+          disabled={busy}
+          control={control}
+          register={register}
+          getValues={getValues}
+          setValue={setValue}
+          prepTasks={watched.prepTasks ?? []}
+        />
+      </fieldset>
 
       <EditorSyncFooter
         hasSync={Boolean(onSyncModes)}

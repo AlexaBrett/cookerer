@@ -54,7 +54,7 @@ export function PrepareFirstCard({
       </div>
 
       {data.mode_sync_stale === 'mise_en_place' && (
-        <Alert color="yellow" p="sm">
+        <Alert color="yellow" role="note" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>Updated in <strong>Cookbook</strong> mode — Prep Bowls &amp; steps may be out of sync.</span>
             <Button
@@ -193,7 +193,7 @@ export function RecipeMethodCard({
       </div>
 
       {useCookbookProse && data.mode_sync_stale === 'cookbook' && (
-        <Alert color="yellow" p="sm">
+        <Alert color="yellow" role="note" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>Updated in <strong>Prepare</strong> mode — Cookbook prose may be out of sync.</span>
             <Button color="yellow" size="compact-xs" onClick={onSyncFromPrep} disabled={syncingModes || generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
