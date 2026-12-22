@@ -60,8 +60,8 @@ def _headers(safe_url: str, api_key: str, *, json_body: bool = True) -> dict[str
 
 
 async def _prepare(
-    base_url: str, api_key: str, timeout: httpx.Timeout, transport: httpx.AsyncBaseTransport | None
-) -> tuple[str, list[str], str, dict[str, str], dict[str, Any], dict[str, Any]]:
+    base_url: str, api_key: str, transport: httpx.AsyncBaseTransport | None
+) -> tuple[str, list[str], str, dict[str, str], dict[str, Any]]:
     try:
         safe_url = validate_openai_base_url(base_url)
         clean_key = validate_api_key_format(api_key)
@@ -70,17 +70,15 @@ async def _prepare(
         )
     except ValueError as exc:
         raise OpenAICompatError(str(exc)) from exc
-    return safe_url, pinned_bases, clean_key, host_headers, extensions, make_client_kwargs(timeout, transport)
+    return safe_url, pinned_bases, clean_key, host_headers, extensions
 
 
 async def list_models(
     base_url: str, api_key: str = "", *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[dict[str, Any]]:
-    safe_url, pinned_bases, clean_key, host_headers, extensions, client_kwargs = await _prepare(
-        base_url, api_key, httpx.Timeout(12.0), transport
-    )
+    safe_url, pinned_bases, clean_key, host_headers, extensions = await _prepare(base_url, api_key, transport)
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(12.0), transport)) as client:
             resp = await request_pinned(
                 client,
                 "GET",
@@ -172,9 +170,7 @@ async def chat_structured(
     """Call /chat/completions expecting JSON matching response_model, falling back cleanly if response_format is unsupported."""
     if not (model_id := (model or "").strip()):
         raise OpenAICompatError("Model name is not configured.")
-    safe_url, pinned_bases, clean_key, host_headers, extensions, client_kwargs = await _prepare(
-        base_url, api_key, httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport
-    )
+    safe_url, pinned_bases, clean_key, host_headers, extensions = await _prepare(base_url, api_key, transport)
     hdrs = {**host_headers, **_headers(safe_url, clean_key)}
     payload: dict[str, Any] = {
         "model": model_id,
@@ -185,7 +181,9 @@ async def chat_structured(
     }
 
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with httpx.AsyncClient(
+            **make_client_kwargs(httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport)
+        ) as client:
             resp = await request_pinned(
                 client, "POST", pinned_bases, "/chat/completions", headers=hdrs, extensions=extensions, json=payload
             )
@@ -243,7 +241,7 @@ async def chat_stream(
     if not (model_id := (model or "").strip()):
         raise OpenAICompatError("Model name is not configured.")
     timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
-    safe_url, pinned_bases, clean_key, host_headers, extensions, _ = await _prepare(base_url, api_key, timeout, transport)
+    safe_url, pinned_bases, clean_key, host_headers, extensions = await _prepare(base_url, api_key, transport)
     payload = {"model": model_id, "messages": messages, "stream": True, "temperature": temperature}
     saw_done = yielded_any = False
 

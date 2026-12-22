@@ -32,6 +32,10 @@ class ImageTooLargeError(ValueError):
     """Raised when an uploaded or downloaded image exceeds MAX_IMAGE_BYTES."""
 
 
+class StorageError(RuntimeError):
+    """Raised when writing an image to local server storage fails."""
+
+
 class _UnsupportedImageFormatError(ValueError):
     """Raised when fetched bytes do not match JPEG/PNG/WebP/GIF magic headers."""
 
@@ -118,12 +122,12 @@ def _safe_referer_origin(referer_url: str | None, target_url: str) -> str | None
     """Build credential-free Referer origin, suppressing HTTPS->HTTP downgrades."""
     if not referer_url:
         return None
-    ref = urlparse(referer_url.strip())
-    if ref.scheme not in ("http", "https") or not ref.hostname:
-        return None
-    if ref.scheme == "https" and urlparse(target_url.strip()).scheme == "http":
-        return None
     try:
+        ref = urlparse(referer_url.strip())
+        if ref.scheme not in ("http", "https") or not ref.hostname:
+            return None
+        if ref.scheme == "https" and urlparse(target_url.strip()).scheme == "http":
+            return None
         ascii_host, port = ref.hostname.encode("idna").decode("ascii"), ref.port
     except (UnicodeError, ValueError):
         return None
@@ -159,7 +163,8 @@ async def store_image_bytes(raw_bytes: bytes) -> str:
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
     except OSError as exc:
-        raise OSError(f"Could not save recipe image ({type(exc).__name__}).") from exc
+        logger.exception("Failed to write uploaded recipe image")
+        raise StorageError("Could not save recipe image.") from exc
 
 
 async def read_limited_upload_bytes(request: Request) -> bytes:
@@ -225,7 +230,8 @@ def _looks_like_direct_image_url(url: str) -> bool:
 async def _fetch_thumbnail_from_web_or_image(
     cleaned: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> str:
-    if _looks_like_direct_image_url(cleaned):
+    tried_direct = _looks_like_direct_image_url(cleaned)
+    if tried_direct:
         try:
             return await download_and_store_image(cleaned, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
         except _UnsupportedImageFormatError:
@@ -238,6 +244,8 @@ async def _fetch_thumbnail_from_web_or_image(
         if exc.content_type.startswith("image/svg"):
             raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
         if exc.content_type.startswith("image/") or exc.content_type == "application/octet-stream":
+            if tried_direct:
+                raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
             download_target = cleaned
         else:
             raise
@@ -318,6 +326,7 @@ async def download_and_store_image(
         return None
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
-    except OSError as exc:
-        _fail(OSError(f"Could not save recipe image ({type(exc).__name__})."))
+    except OSError:
+        logger.exception("Failed to write downloaded recipe image")
+        _fail(StorageError("Could not save recipe image."))
         return None

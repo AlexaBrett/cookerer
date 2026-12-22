@@ -1,43 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
-from starlette.requests import ClientDisconnect
 
 from app.config import settings
+from app.routers import run_image_acquire
 from app.schemas import ImageUploadOut, ThumbnailFetchRequest
 from app.services import image_store
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/images", tags=["images"])
-
-
-async def run_image_acquire(acquire: Callable[[], Awaitable[str]]) -> str:
-    """Execute an image upload/fetch callable and map domain vs infrastructure errors cleanly."""
-    try:
-        return await acquire()
-    except image_store.ImageTooLargeError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(status_code=408, detail=str(exc) or "Timed out while uploading photo.") from exc
-    except ClientDisconnect as exc:
-        raise HTTPException(status_code=499, detail="Photo upload was interrupted before completing.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        if exc.filename is None:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        logger.exception("Image acquisition failed with FileNotFoundError")
-        raise HTTPException(status_code=500, detail="Could not save recipe image.") from exc
-    except OSError as exc:
-        if exc.filename is None:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        logger.exception("Image acquisition failed with OSError")
-        raise HTTPException(status_code=500, detail="Could not save recipe image.") from exc
 
 
 async def _store_standalone_image(acquire: Callable[[], Awaitable[str]]) -> ImageUploadOut:

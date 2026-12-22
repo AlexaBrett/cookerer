@@ -17,7 +17,7 @@ from app.schemas import (
     RecipeUpdate,
     ThumbnailFetchRequest,
 )
-from app.routers.images import run_image_acquire
+from app.routers import run_image_acquire
 from app.services import image_store
 from app.services.prep_planner import ensure_item_ids
 from app.services.recipe_repo import (
@@ -108,6 +108,12 @@ def delete_recipe(recipe_id: str, db: Session = Depends(get_db)):
     _cleanup_unused_image(db, old_image)
 
 
+def _ensure_recipe_exists(recipe_id: str) -> None:
+    with db_module.db_session() as db:
+        if db.get(Recipe, recipe_id) is None:
+            raise HTTPException(status_code=404, detail="Recipe not found.")
+
+
 def _read_recipe_source_url(recipe_id: str) -> str | None:
     with db_module.db_session() as db:
         if not (recipe := db.get(Recipe, recipe_id)):
@@ -152,7 +158,7 @@ async def fetch_recipe_thumbnail(recipe_id: str, payload: ThumbnailFetchRequest)
 
 @router.post("/{recipe_id}/thumbnail/upload", response_model=RecipeDetailOut)
 async def upload_recipe_thumbnail(recipe_id: str, request: Request):
-    await asyncio.to_thread(_read_recipe_source_url, recipe_id)
+    await asyncio.to_thread(_ensure_recipe_exists, recipe_id)
 
     async def _store() -> str:
         return await image_store.store_image_bytes(await image_store.read_limited_upload_bytes(request))

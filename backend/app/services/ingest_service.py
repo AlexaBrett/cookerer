@@ -184,14 +184,11 @@ async def _extract_url_source(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        if exc.filename is None:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        logger.exception("URL extraction failed with FileNotFoundError")
-        raise HTTPException(status_code=500, detail="Could not read server files while extracting recipe.") from exc
+    except social_extractor.DependencyUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except social_extractor.CookiesReadError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     except OSError as exc:
-        if exc.filename is None:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
         logger.exception("URL extraction failed with OSError")
         raise HTTPException(status_code=500, detail="Could not read server files while extracting recipe.") from exc
 
@@ -207,7 +204,13 @@ async def _fetch_thumbnail_best_effort(
             return await image_store.fetch_and_store_thumbnail_from_url(
                 source_url, cookies_path=settings.ytdlp_cookies_path
             )
-        except (ValueError, OSError, httpx.HTTPError) as exc:
+        except (
+            ValueError,
+            OSError,
+            httpx.HTTPError,
+            image_store.StorageError,
+            social_extractor.DependencyUnavailableError,
+        ) as exc:
             logger.warning("Optional thumbnail fetch failed for %s: %s", source_url, exc)
             return None
     return None
@@ -311,7 +314,11 @@ async def generate_mise_en_place_for_recipe(
             update={
                 "prep_tasks": effective_prep,
                 "steps": merged_steps if merged_steps is not None else base.steps,
-                "cookbook_steps": envelope.cookbook_steps or base.cookbook_steps,
+                "cookbook_steps": (
+                    mode_parity._preserve_step_ids(base.cookbook_steps, envelope.cookbook_steps)
+                    if envelope.cookbook_steps
+                    else base.cookbook_steps
+                ),
                 "mode_sync_stale": "",
             }
         )

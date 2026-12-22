@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -19,6 +20,16 @@ from urllib.parse import urlparse
 import httpx
 
 from app.services import gemini_client, whisper_client
+
+logger = logging.getLogger(__name__)
+
+
+class DependencyUnavailableError(RuntimeError):
+    """Raised when a required server dependency (e.g. yt-dlp) is missing."""
+
+
+class CookiesReadError(RuntimeError):
+    """Raised when a mounted cookies.txt file cannot be read on the server."""
 
 MAX_VIDEO_DURATION_SECONDS = 600  # 10 minutes max for recipe reels/shorts
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB cap
@@ -104,10 +115,11 @@ async def _build_common_ytdlp_args(
             args.extend(["--cookies", str(temp_cookies)])
         except OSError as exc:
             if strict_cookies:
-                raise OSError(
-                    f"Could not read cookies file ({type(exc).__name__}). "
-                    "Check file permissions on the mounted cookies.txt."
+                logger.exception("Failed to read cookies file")
+                raise CookiesReadError(
+                    "Could not read cookies file. Check file permissions on the mounted cookies.txt."
                 ) from exc
+            logger.warning("Could not read cookies file: %s", type(exc).__name__)
     return args
 
 
@@ -125,6 +137,8 @@ async def _fetch_ytdlp_metadata(
         YTDLP_METADATA_TIMEOUT,
     )
     if rc != 0 or not stdout.strip():
+        if "no module named yt_dlp" in f"{stdout}\n{stderr}".lower():
+            raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
         if strict:
             raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
         return None, common_args
@@ -235,7 +249,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
             start_new_session=(os.name == "posix"),
         )
     except FileNotFoundError as exc:
-        raise FileNotFoundError(
+        raise DependencyUnavailableError(
             "yt-dlp is not installed on the server. Rebuild the container or install yt-dlp."
         ) from exc
 
@@ -248,11 +262,12 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
         await _kill_process_group(proc)
         raise
 
-    return (
-        proc.returncode if proc.returncode is not None else 1,
-        stdout_b.decode("utf-8", errors="replace"),
-        stderr_b.decode("utf-8", errors="replace"),
-    )
+    rc = proc.returncode if proc.returncode is not None else 1
+    stdout_s = stdout_b.decode("utf-8", errors="replace")
+    stderr_s = stderr_b.decode("utf-8", errors="replace")
+    if rc != 0 and "no module named yt_dlp" in f"{stdout_s}\n{stderr_s}".lower():
+        raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
+    return rc, stdout_s, stderr_s
 
 
 def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | None = None) -> str:
