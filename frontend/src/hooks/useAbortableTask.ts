@@ -16,7 +16,7 @@ export function useAbortableTask() {
     setRunning(false);
   }, []);
 
-  useEffect(() => () => { abortRef.current?.abort(); abortRef.current = null; }, []);
+  useEffect(() => abort, [abort]);
 
   const run = useCallback(async <T>(
     fn: (signal: AbortSignal) => Promise<T>,

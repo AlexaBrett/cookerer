@@ -8,6 +8,7 @@ interface VersionTimelineProps {
   viewedVersionId: string;
   currentVersionId: string | null;
   deletingVersionId?: string | null;
+  activatingVersion?: boolean;
   onSelectVersion: (versionId: string) => void;
   onActivateVersion: (versionId: string) => void;
   onCompareVersions: (fromId: string, toId: string) => void;
@@ -15,7 +16,7 @@ interface VersionTimelineProps {
 }
 
 export function VersionTimeline({
-  versions, viewedVersionId, currentVersionId, deletingVersionId = null,
+  versions, viewedVersionId, currentVersionId, deletingVersionId = null, activatingVersion = false,
   onSelectVersion, onActivateVersion, onCompareVersions, onDeleteVersion,
 }: VersionTimelineProps) {
   const newestFirst = [...versions].sort((a, b) => b.version_number - a.version_number);
@@ -53,7 +54,7 @@ export function VersionTimeline({
               </div>
               <div className="flex items-center gap-1.5">
                 {!isViewed && <Button variant="default" size="compact-xs" onClick={() => onSelectVersion(ver.id)}>View</Button>}
-                {!isCurrent && <Button variant="light" color="sage" size="compact-xs" onClick={() => onActivateVersion(ver.id)}>Set Active</Button>}
+                {!isCurrent && <Button variant="light" color="sage" size="compact-xs" disabled={activatingVersion} onClick={() => onActivateVersion(ver.id)}>Set Active</Button>}
                 {ver.id !== viewedVersionId && (
                   <Button variant="default" size="compact-xs" onClick={() => onCompareVersions(ver.id, viewedVersionId)} title="Compare with currently viewed version" leftSection={<GitCompare className="h-3 w-3" />}>
                     Diff

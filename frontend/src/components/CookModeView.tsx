@@ -147,31 +147,29 @@ export function CookModeView({
 
   return (
     <>
-      <Modal
+      <Modal.Root
         opened
         fullScreen
-        withCloseButton={false}
         closeOnClickOutside={false}
         closeOnEscape={modalActive}
         trapFocus={modalActive}
         zIndex={150}
-        padding={0}
-        radius={0}
         onClose={handleModalClose}
-        aria-label={`Prepare and Cook mode for ${recipeTitle}`}
-        classNames={{ content: 'flex flex-col bg-cream', body: 'flex min-h-0 flex-1 flex-col p-0' }}
       >
-        <div className="sr-only" role="status" aria-live="polite">{timerAnnouncement}</div>
+        <Modal.Overlay />
+        <Modal.Content radius={0} aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="flex flex-col bg-cream">
+          <Modal.Body className="flex min-h-0 flex-1 flex-col p-0">
+            <div className="sr-only" role="status" aria-live="polite">{timerAnnouncement}</div>
 
-        <CookModeHeader
-          recipe={{ title: recipeTitle, versionNumber, scaleFactor, scaledServingsLabel }}
-          viewMode={{ stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive }}
-          timers={{ ringingCount: ringingTimerCount, runningCount: runningTimerCount, finishedCount: finishedTimerCount, onDismissAllRinging: dismissAllRinging }}
-          progress={{ donePrep: donePrepChecklist, totalPrep: totalPrepChecklist, doneSteps: liveCookContext.done_steps_count, localSteps: localSteps.length, activeSteps: activeSteps.length }}
-          chatDrawer={{ enabled: Boolean(chat), isStreaming: Boolean(chat?.isStreaming), messageCount: chat?.messages.length ?? 0, open: showChatDrawer, onToggle: () => togglePanel('chat') }}
-          kitchenTools={{ open: showKitchenTools, onToggle: () => togglePanel('tools') }}
-          onRequestClose={() => void requestClose()}
-        />
+            <CookModeHeader
+              recipe={{ title: recipeTitle, versionNumber, scaleFactor, scaledServingsLabel }}
+              viewMode={{ stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive }}
+              timers={{ ringingCount: ringingTimerCount, runningCount: runningTimerCount, finishedCount: finishedTimerCount, onDismissAllRinging: dismissAllRinging }}
+              progress={{ donePrep: donePrepChecklist, totalPrep: totalPrepChecklist, doneSteps: liveCookContext.done_steps_count, activeSteps: activeSteps.length }}
+              chatDrawer={{ enabled: Boolean(chat), isStreaming: Boolean(chat?.isStreaming), messageCount: chat?.messages.length ?? 0, open: showChatDrawer, onToggle: () => togglePanel('chat') }}
+              kitchenTools={{ open: showKitchenTools, onToggle: () => togglePanel('tools') }}
+              onRequestClose={() => void requestClose()}
+            />
 
         {showKitchenTools && (
           <div className="shrink-0 max-h-[45vh] overflow-y-auto border-b border-border-warm bg-cream/95 px-4 py-3 shadow-xs sm:px-8">
@@ -225,8 +223,10 @@ export function CookModeView({
               onToggleTimer={toggleTimer} onResetTimer={resetTimer} onDismissRingingTimer={dismissRingingTimer}
             />
           )}
-        </div>
-      </Modal>
+            </div>
+          </Modal.Body>
+        </Modal.Content>
+      </Modal.Root>
 
       {chat && (
         <CookChatDrawer

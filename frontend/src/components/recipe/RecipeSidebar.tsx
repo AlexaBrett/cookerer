@@ -16,6 +16,7 @@ interface RecipeSidebarProps {
   nextVersionNumber: number;
   chatProps: ComponentProps<typeof ChatPanel>;
   deletingVersionId: string | null;
+  activatingVersion?: boolean;
   onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onDraftFromNotes: () => void;
@@ -26,7 +27,7 @@ interface RecipeSidebarProps {
 }
 
 export function RecipeSidebar({
-  activeTab, onTabChange, detail, activeVer, nextVersionNumber, chatProps, deletingVersionId,
+  activeTab, onTabChange, detail, activeVer, nextVersionNumber, chatProps, deletingVersionId, activatingVersion = false,
   onAddNote, onDeleteNote, onDraftFromNotes, onSelectVersion, onActivateVersion, onDeleteVersion, onCompareVersions,
 }: RecipeSidebarProps) {
   return (
@@ -64,6 +65,7 @@ export function RecipeSidebar({
               viewedVersionId={activeVer.id}
               currentVersionId={detail.current_version_id}
               deletingVersionId={deletingVersionId}
+              activatingVersion={activatingVersion}
               onSelectVersion={onSelectVersion}
               onActivateVersion={onActivateVersion}
               onDeleteVersion={onDeleteVersion}

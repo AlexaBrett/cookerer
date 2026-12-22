@@ -371,11 +371,17 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
             nextVersionNumber={nextVersionNumber}
             chatProps={{ ...sharedChatProps, contextStatusNote: scaleStatusNote, onStartTimer: handleStartTimerFromDetailChat }}
             deletingVersionId={actions.deleteVersionMutation.isPending ? (actions.deleteVersionMutation.variables?.ver.id ?? null) : null}
+            activatingVersion={actions.activateVersionMutation.isPending}
             onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await actions.invalidateRecipe(id, true); }}
             onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
             onDraftFromNotes={() => openUpdatePage('notes')}
             onSelectVersion={handleSelectVersion}
-            onActivateVersion={(versionId) => { if (!id) return; actions.abortInFlightRecipeTasks(); setActionError(null); actions.activateVersionMutation.mutate({ targetId: id, versionId }); }}
+            onActivateVersion={(versionId) => {
+              if (!id || actions.activateVersionMutation.isPending) return;
+              actions.abortInFlightRecipeTasks();
+              setActionError(null);
+              actions.activateVersionMutation.mutate({ targetId: id, versionId });
+            }}
             onDeleteVersion={(ver) => void handleDeleteVersion(ver)}
             onCompareVersions={(aId, bId) => {
               const [fromId, toId] = orderComparePair(detail.versions, aId, bId);

@@ -29,7 +29,6 @@ export interface CookModeHeaderProps {
     donePrep: number;
     totalPrep: number;
     doneSteps: number;
-    localSteps: number;
     activeSteps: number;
   };
   chatDrawer: {
@@ -206,7 +205,7 @@ export function CookModeHeader({
             },
             {
               value: 'cook',
-              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs opacity-80">{progress.doneSteps}/{progress.localSteps}</span></span>,
+              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs opacity-80">{progress.doneSteps}/{progress.activeSteps}</span></span>,
             },
           ]}
         />

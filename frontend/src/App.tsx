@@ -115,7 +115,7 @@ function HeaderNav({
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const qc = useQueryClient();
-  const prevPathRef = useRef(location.pathname);
+  const prevLocRef = useRef({ pathname: location.pathname, search: location.search });
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [recipeActions, setRecipeActions] = useState<RecipeHeaderActions | null>(null);
 
@@ -127,11 +127,13 @@ function Layout({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
-    if (prevPathRef.current === location.pathname) return;
-    prevPathRef.current = location.pathname;
+    const prev = prevLocRef.current;
+    const pathChanged = prev.pathname !== location.pathname;
+    if (!pathChanged && prev.search === location.search) return;
+    prevLocRef.current = { pathname: location.pathname, search: location.search };
     modals.closeAll();
-    void qc.invalidateQueries({ queryKey: queryKeys.health });
-  }, [location.pathname, qc]);
+    if (pathChanged) void qc.invalidateQueries({ queryKey: queryKeys.health });
+  }, [location.pathname, location.search, qc]);
 
   const llmStatus = getLlmStatus(healthQuery.isError ? null : healthQuery.data ?? null);
 

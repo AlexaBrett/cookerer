@@ -126,8 +126,10 @@ export function useRecipeDetailActions({
       api.createVersion(targetId, buildPrepVersionPayload(detail!.active_version.id, detail!.active_version.data, payload)),
     onSuccess: (created, { targetId }) => {
       void invalidateRecipe(targetId, true, 'none');
-      chat.abort();
-      setViewedVersionId(created.id);
+      if (mountedRef.current) {
+        chat.abort();
+        setViewedVersionId(created.id);
+      }
     },
   });
 

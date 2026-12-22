@@ -9,8 +9,9 @@ import { queryKeys } from '../api/queryClient';
 import { ContainerEnvironmentCard, MobileShareCard } from '../components/settings/MobileShareCard';
 import {
   ActiveProviderPanel, buildSettingsPayload, DEFAULT_SETTINGS_FORM, PROVIDER_TABS,
-  toFormValues, toOrigin, type ClearKeyTarget, type SettingsFormValues,
+  toFormValues, toOrigin,
 } from '../components/settings/ProviderSettingsPanels';
+import type { ClearKeyTarget, SettingsFormValues } from '../components/settings/ProviderSharedFields';
 import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSection';
 import { WhisperSection } from '../components/settings/WhisperSection';
 import { confirmAction } from '../components/ui';

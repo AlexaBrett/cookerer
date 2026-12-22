@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActionIcon, Alert, Button, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { Calendar, Sparkles, Star, Trash2 } from 'lucide-react';
 import type { NoteOut } from '../types/recipe';
@@ -32,11 +32,15 @@ export function NotesPanel({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'all' | 'current'>('all');
 
+  const savingRef = useRef(false);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
+
   const visibleNotes = filterMode === 'current' ? notes.filter((n) => n.version_id === activeVersionId) : notes;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving || !content.trim()) return;
+    if (savingRef.current || !content.trim()) return;
+    savingRef.current = true;
     setSaving(true);
     setNoteError(null);
     try {
@@ -46,12 +50,14 @@ export function NotesPanel({
     } catch (err) {
       setNoteError(errMsg(err, 'Failed to save note.'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async (noteId: string) => {
-    if (deletingIds[noteId]) return;
+    if (deletingIdsRef.current.has(noteId)) return;
+    deletingIdsRef.current.add(noteId);
     setDeletingIds((prev) => ({ ...prev, [noteId]: true }));
     setNoteError(null);
     try {
@@ -59,6 +65,7 @@ export function NotesPanel({
     } catch (err) {
       setNoteError(errMsg(err, 'Failed to delete note.'));
     } finally {
+      deletingIdsRef.current.delete(noteId);
       setDeletingIds((prev) => { const { [noteId]: _, ...rest } = prev; return rest; });
     }
   };

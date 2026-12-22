@@ -146,7 +146,7 @@ export function ImportRecipePage() {
   ) => {
     if (photoAction !== null) return;
     const session = photoSessionRef.current;
-    const targetDraft = parsedDraft;
+    const forParsedDraft = Boolean(parsedDraft);
     setPhotoAction(action);
     setPhotoError(null);
     const res = await photoTask.run(fn, {
@@ -154,8 +154,8 @@ export function ImportRecipePage() {
       onFinally: () => setPhotoAction(null),
     });
     if (res.aborted || !res.ok || photoSessionRef.current !== session) return;
-    if (targetDraft) {
-      setParsedDraft((prev) => (prev === targetDraft ? { ...prev, imageFilename: res.value.image_filename, imageUrl: res.value.image_url } : prev));
+    if (forParsedDraft) {
+      setParsedDraft((prev) => (prev ? { ...prev, imageFilename: res.value.image_filename, imageUrl: res.value.image_url } : prev));
     } else {
       setManualImage({ filename: res.value.image_filename, url: res.value.image_url });
     }

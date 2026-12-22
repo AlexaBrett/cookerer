@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Alert, Button, Checkbox, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { BookOpen, ListChecks, Sparkles } from 'lucide-react';
@@ -174,33 +174,38 @@ export function RecipeEditor({
     return !res.aborted && res.ok ? res.value : null;
   };
 
+  const submitInFlightRef = useRef(false);
+
   const onValidSubmit = handleSubmit(async (formValues) => {
-    if (submitting || syncTask.running) return;
+    if (submitInFlightRef.current || submitting || syncTask.running) return;
     setError(null);
     if (!formValues.title.trim()) { setError('Recipe title is required.'); return; }
 
-    const submitted = buildCleanedParts(formValues, initialData, hadInitialCookbookSteps, initialSnaps);
-    const plan = resolveModeSyncPlan({
-      cleaned: submitted,
-      initialStale: initialData.mode_sync_stale ?? '',
-      hadInitialCookbookSteps,
-      hadInitialMiseSteps,
-      editMode,
-      hasSyncHandler: Boolean(onSyncModes),
-      syncOtherMode,
-    });
-
-    let finalData: RecipeData = { ...submitted.snapshot.data, title: formValues.title.trim(), mode_sync_stale: plan.modeSyncStale };
-    if (plan.shouldAutoSync) {
-      const synced = await runModeSync(finalData, plan.authoritativeMode);
-      if (!synced) return;
-      finalData = synced;
-    }
-
+    submitInFlightRef.current = true;
     try {
+      const submitted = buildCleanedParts(formValues, initialData, hadInitialCookbookSteps, initialSnaps);
+      const plan = resolveModeSyncPlan({
+        cleaned: submitted,
+        initialStale: initialData.mode_sync_stale ?? '',
+        hadInitialCookbookSteps,
+        hadInitialMiseSteps,
+        editMode,
+        hasSyncHandler: Boolean(onSyncModes),
+        syncOtherMode,
+      });
+
+      let finalData: RecipeData = { ...submitted.snapshot.data, title: formValues.title.trim(), mode_sync_stale: plan.modeSyncStale };
+      if (plan.shouldAutoSync) {
+        const synced = await runModeSync(finalData, plan.authoritativeMode);
+        if (!synced) return;
+        finalData = synced;
+      }
+
       await onSubmit({ data: finalData, label: submitted.snapshot.label, changeSummary: submitted.snapshot.changeSummary });
     } catch (err) {
       setError(errMsg(err, 'Failed to save recipe.'));
+    } finally {
+      submitInFlightRef.current = false;
     }
   });
 

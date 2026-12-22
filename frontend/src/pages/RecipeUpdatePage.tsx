@@ -41,14 +41,18 @@ function useAutoInitialDraft(
   useEffect(() => {
     const draftSource = parseInitialDraftSource(trigger);
     if (!ready || firedRef.current || draftSource === null) return;
-    firedRef.current = true;
-    const { instruction, cleanedState } = extractIncomingInstruction(location.state);
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('draft');
-    const nextQs = nextParams.toString();
-    navigate(`${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`, { replace: true, state: cleanedState });
-    if (draftSource === 'scale' && !instruction) return;
-    void applyAiUpdate({ source: draftSource, customInstruction: instruction });
+    const timer = window.setTimeout(() => {
+      if (firedRef.current) return;
+      firedRef.current = true;
+      const { instruction, cleanedState } = extractIncomingInstruction(location.state);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('draft');
+      const nextQs = nextParams.toString();
+      navigate(`${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`, { replace: true, state: cleanedState });
+      if (draftSource === 'scale' && !instruction) return;
+      void applyAiUpdate({ source: draftSource, customInstruction: instruction });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [ready, trigger, applyAiUpdate, searchParams, location, navigate]);
 }
 
@@ -170,7 +174,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   const readyState = resolveUpdateReadyState(recipeQuery.isPending, detail, draft.draftSeedData);
   const error = resolveUpdateError(actionError, recipeQuery.error);
 
-  useUnsavedBeforeUnload(draft.hasUnsavedChanges && !saveOrSyncBusy);
+  useUnsavedBeforeUnload(draft.hasUnsavedChanges && !savingVersion);
   useAutoInitialDraft(Boolean(readyState), draft.applyAiUpdate);
 
   const contextSummary = useMemo(
@@ -179,7 +183,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   );
 
   const handleBackToRecipe = async () => {
-    if (draft.hasUnsavedChanges && !saveOrSyncBusy) {
+    if (draft.hasUnsavedChanges && !savingVersion) {
       const ok = await confirmAction({
         title: 'Discard unsaved draft?',
         message: 'You have unsaved changes to this recipe update. Discard them and go back?',

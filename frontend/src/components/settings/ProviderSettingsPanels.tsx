@@ -21,8 +21,6 @@ import {
   type SettingsFormValues,
 } from './ProviderSharedFields';
 
-export type { ClearKeyTarget, SettingsFormValues };
-
 export const DEFAULT_SETTINGS_FORM: SettingsFormValues = {
   providerTab: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '', geminiModel: 'gemini-2.5-flash',
   openaiBaseUrl: OPENAI_OFFICIAL_BASE_URL, openaiApiKeyInput: '', openaiModel: 'gpt-4o-mini',

@@ -84,6 +84,12 @@ export function useConsumePendingTimer(
 
 export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boolean, onClose: () => void) {
   const confirmOpenRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const confirmLeave = useCallback(async (action: () => void, confirmLabel: string, question?: string) => {
     if (confirmOpenRef.current) return;
@@ -91,7 +97,7 @@ export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boole
     if (!msg) { action(); return; }
     confirmOpenRef.current = true;
     try {
-      if (await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel })) action();
+      if ((await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel })) && mountedRef.current) action();
     } finally {
       confirmOpenRef.current = false;
     }
@@ -118,6 +124,7 @@ export function useCookPrepState(
   const [prepError, setPrepError] = useState<string | null>(null);
   const prevVersionKeyRef = useRef(versionKey);
   const savedFromKeyRef = useRef<string | null>(null);
+  const savingPrepRef = useRef(false);
   const prepUnsavedRef = useLatestRef(prepUnsaved);
 
   useEffect(() => {
@@ -153,8 +160,9 @@ export function useCookPrepState(
   };
 
   const handleSavePrep = async () => {
-    if (!onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
+    if (savingPrepRef.current || !onSaveMiseEnPlace || (localPrepTasks.length === 0 && localCookbookSteps.length === 0)) return;
     const startKey = versionKey;
+    savingPrepRef.current = true;
     savedFromKeyRef.current = startKey;
     setSavingPrep(true);
     setPrepError(null);
@@ -169,6 +177,7 @@ export function useCookPrepState(
       if (savedFromKeyRef.current === startKey) savedFromKeyRef.current = null;
       setPrepError(errMsg(err, 'Failed to save prep tasks to recipe.'));
     } finally {
+      savingPrepRef.current = false;
       setSavingPrep(false);
     }
   };

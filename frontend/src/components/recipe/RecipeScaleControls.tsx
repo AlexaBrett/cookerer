@@ -90,8 +90,10 @@ function useScaleDraftInput({
     onInvalidChange(false);
   };
 
+  const dirtyOrInvalid = raw !== formattedValue || invalid;
+
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape' && (raw !== formattedValue || invalid)) {
+    if (e.key === 'Escape' && dirtyOrInvalid) {
       e.preventDefault();
       e.stopPropagation();
       setRaw(formattedValue);
@@ -100,7 +102,7 @@ function useScaleDraftInput({
     }
   };
 
-  return { raw, invalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
+  return { raw, invalid, dirtyOrInvalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
 }
 
 function ScaleNumberInput({
@@ -120,6 +122,7 @@ function ScaleNumberInput({
       aria-label={label}
       aria-invalid={draft.invalid}
       aria-describedby={draft.invalid ? errorId : undefined}
+      data-mantine-stop-propagation={draft.dirtyOrInvalid ? 'true' : undefined}
       value={draft.raw}
       onFocus={draft.onFocus}
       onBlur={draft.onBlur}

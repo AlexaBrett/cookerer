@@ -35,7 +35,7 @@ export function MobileShareCard() {
   );
 }
 
-function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
+function CookiesStatusBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
   return (
     <Popover width={320} position="top-end">
       <Popover.Target>
@@ -79,7 +79,7 @@ export function ContainerEnvironmentCard({ settings }: { settings: SettingsOut }
       <div>SQLite database: <code className="font-mono text-ink">{settings.database_path}</code></div>
       <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
         <span>Cookies file path: <code className="break-all font-mono text-ink">{settings.ytdlp_cookies_path}</code></span>
-        <CookiesStatusHoverBadge present={settings.cookies_file_present} cookiesPath={settings.ytdlp_cookies_path} />
+        <CookiesStatusBadge present={settings.cookies_file_present} cookiesPath={settings.ytdlp_cookies_path} />
       </div>
       <div>
         Env defaults: <code className="font-mono">{settings.env_defaults.llm_provider ?? 'ollama'}</code> ·{' '}
