@@ -140,7 +140,7 @@ def _sanitize_url_for_prompt(url: str, *, max_chars: int = MAX_PROMPT_URL_CHARS)
 
 
 def _safe_fetch_error_reason(exc: Exception, *, is_social: bool) -> str:
-    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+    if isinstance(exc, TimeoutError):
         return "timed out while loading the page"
     if isinstance(exc, social_extractor.DependencyUnavailableError):
         return "social video extractor (yt-dlp) is unavailable on the server"

@@ -54,29 +54,33 @@ def _is_type(node_type: Any, expected: str) -> bool:
     return any(_matches(t) for t in node_type) if isinstance(node_type, list) else _matches(node_type)
 
 
-def _find_recipe_jsonld(data: Any) -> dict | None:
+def _find_recipe_jsonld(data: Any, *, max_depth: int = 32) -> dict | None:
+    if max_depth <= 0:
+        return None
     if isinstance(data, dict):
         if _is_type(data.get("@type"), "Recipe"):
             return data
         for key in ("@graph", "mainEntity", "itemListElement"):
-            if key in data and (found := _find_recipe_jsonld(data[key])):
+            if key in data and (found := _find_recipe_jsonld(data[key], max_depth=max_depth - 1)):
                 return found
     elif isinstance(data, list):
         for item in data:
-            if found := _find_recipe_jsonld(item):
+            if found := _find_recipe_jsonld(item, max_depth=max_depth - 1):
                 return found
     return None
 
 
-def _extract_instructions_list(raw: Any) -> list[str]:
+def _extract_instructions_list(raw: Any, *, max_depth: int = 32) -> list[str]:
+    if max_depth <= 0:
+        return []
     if isinstance(raw, str):
         return [c for line in raw.splitlines() if (c := _clean_html_text(line))]
     if isinstance(raw, dict):
         if _is_type(raw.get("@type"), "HowToSection") and raw.get("itemListElement"):
-            return _extract_instructions_list(raw["itemListElement"])
+            return _extract_instructions_list(raw["itemListElement"], max_depth=max_depth - 1)
         return [t] if (t := _clean_html_text(raw.get("text") or raw.get("name"))) else []
     if isinstance(raw, list):
-        return [step for entry in raw for step in _extract_instructions_list(entry)]
+        return [step for entry in raw for step in _extract_instructions_list(entry, max_depth=max_depth - 1)]
     return []
 
 
@@ -143,7 +147,9 @@ def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | No
         return None
     candidates: list[tuple[int, str]] = []
 
-    def _collect(val: Any) -> None:
+    def _collect(val: Any, depth: int = 32) -> None:
+        if depth <= 0:
+            return
         if isinstance(val, str):
             if url := _normalize_candidate_image_url(val, base_url):
                 candidates.append((0, url))
@@ -157,7 +163,7 @@ def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | No
                 candidates.append((width, url))
         elif isinstance(val, list):
             for entry in val:
-                _collect(entry)
+                _collect(entry, depth - 1)
 
     _collect(node["image"])
     if not candidates:
@@ -190,10 +196,10 @@ def _parse_html_content_with_image(
             continue
         try:
             recipe_node = _find_recipe_jsonld(json.loads(raw_json, strict=False))
+            if recipe_node:
+                return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
         except (json.JSONDecodeError, RecursionError):
             continue
-        if recipe_node:
-            return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
 
     if not require_text:
         return "", None, meta_image

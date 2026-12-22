@@ -107,7 +107,8 @@ async def chat_structured(
     )
     if data.get("error"):
         raise OllamaError(f"Ollama error: {data['error']}")
-    content = data["message"].get("content", "") if isinstance(data.get("message"), dict) else ""
+    raw_content = data["message"].get("content") if isinstance(data.get("message"), dict) else None
+    content = raw_content if isinstance(raw_content, str) else ""
     if not content:
         raise OllamaError("Ollama returned an empty response.")
     return parse_structured_json(content, response_model, error_cls=OllamaError, label="Ollama", strip_think=True)
@@ -140,7 +141,7 @@ async def chat_stream(
                         continue
                     if chunk.get("error"):
                         raise OllamaError(f"Ollama error: {chunk['error']}")
-                    if isinstance(msg := chunk.get("message"), dict) and (token := msg.get("content", "")):
+                    if isinstance(msg := chunk.get("message"), dict) and isinstance(token := msg.get("content"), str) and token:
                         yield token
                     if chunk.get("done"):
                         saw_done = True

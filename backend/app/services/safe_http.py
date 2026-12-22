@@ -8,7 +8,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import unquote, urljoin, urlparse, urlunparse
+from urllib.parse import ParseResult, unquote, urljoin, urlparse, urlunparse
 
 import httpx
 
@@ -95,6 +95,16 @@ def _clean_endpoint_path(raw_path: str, label: str, strip_suffixes: tuple[str, .
     return path
 
 
+def _parse_valid_port(parsed: ParseResult, label: str) -> int | None:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{label} port must be between 1 and 65535.") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{label} port must be between 1 and 65535.")
+    return port
+
+
 def validate_endpoint_base_url(
     raw_url: str,
     *,
@@ -115,12 +125,11 @@ def validate_endpoint_base_url(
         raise ValueError(f"{label} must not contain credentials.")
     if not allow_path and parsed.path not in ("", "/"):
         raise ValueError(f"{label} should be an origin only{example_hint}.")
-    if parsed.port is not None and not (1 <= parsed.port <= 65535):
-        raise ValueError(f"{label} port must be between 1 and 65535.")
+    port = _parse_valid_port(parsed, label)
 
     host_part = _canonicalize_endpoint_host(parsed.hostname, label)
     path = _clean_endpoint_path(parsed.path or "", label, strip_suffixes) if allow_path else ""
-    port_suffix = f":{parsed.port}" if parsed.port is not None else ""
+    port_suffix = f":{port}" if port is not None else ""
     return f"{parsed.scheme}://{host_part}{port_suffix}{path}"
 
 
@@ -201,9 +210,7 @@ async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str
         raise ValueError("Please enter a valid http:// or https:// URL.")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("URLs with embedded credentials are not allowed.")
-    explicit_port = parsed.port
-    if explicit_port is not None and not (1 <= explicit_port <= 65535):
-        raise ValueError("URL port must be between 1 and 65535.")
+    explicit_port = _parse_valid_port(parsed, "URL")
     port = explicit_port if explicit_port is not None else (443 if parsed.scheme == "https" else 80)
     ascii_sni, ips = await _resolve_allowed_ips(
         parsed.hostname,
@@ -290,10 +297,7 @@ def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) 
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
     if allowed_ports is None:
         return
-    try:
-        hop_port = parsed.port
-    except ValueError as exc:
-        raise ValueError("Invalid port in URL.") from exc
+    hop_port = _parse_valid_port(parsed, "URL")
     if hop_port is not None and hop_port not in allowed_ports:
         raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
 

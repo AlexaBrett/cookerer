@@ -104,15 +104,22 @@ def _pick_thumbnail_url(info: dict) -> str | None:
     return best_url if best_w > 0 else candidates[-1][1]
 
 
+def _copy_cookies_if_present(cookies_path: str, dest: Path) -> bool:
+    if not Path(cookies_path).is_file():
+        return False
+    shutil.copyfile(cookies_path, dest)
+    return True
+
+
 async def _build_common_ytdlp_args(
     tmpdir: Path, cookies_path: str | None, *, strict_cookies: bool
 ) -> list[str]:
     args = ["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "15"]
-    if cookies_path and Path(cookies_path).is_file():
+    if cookies_path:
         temp_cookies = tmpdir / "cookies.txt"
         try:
-            await asyncio.to_thread(shutil.copyfile, cookies_path, temp_cookies)
-            args.extend(["--cookies", str(temp_cookies)])
+            if await asyncio.to_thread(_copy_cookies_if_present, cookies_path, temp_cookies):
+                args.extend(["--cookies", str(temp_cookies)])
         except OSError as exc:
             if strict_cookies:
                 logger.exception("Failed to read cookies file")

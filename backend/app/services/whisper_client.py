@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from app.services.llm_http import validate_printable_api_key
+from app.services.llm_http import extract_api_error_message, validate_printable_api_key
 from app.services.safe_http import (
     err_detail,
     make_client_kwargs,
@@ -118,6 +118,14 @@ def _parse_whisper_response(resp: httpx.Response) -> str:
     return transcript
 
 
+def _read_audio_file(audio_path: Path) -> bytes:
+    if not audio_path.is_file():
+        raise WhisperError("Audio file for transcription was not found.")
+    if not (audio_bytes := audio_path.read_bytes()):
+        raise WhisperError("Downloaded audio file was empty.")
+    return audio_bytes
+
+
 async def transcribe_audio(
     base_url: str,
     model: str,
@@ -135,10 +143,7 @@ async def transcribe_audio(
         )
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
-    if not audio_path.is_file():
-        raise WhisperError("Audio file for transcription was not found.")
-    if not (audio_bytes := await asyncio.to_thread(audio_path.read_bytes)):
-        raise WhisperError("Downloaded audio file was empty.")
+    audio_bytes = await asyncio.to_thread(_read_audio_file, audio_path)
 
     mime_type = mimetypes.guess_type(audio_path.name)[0] or "application/octet-stream"
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
@@ -155,7 +160,9 @@ async def transcribe_audio(
                 files={"file": (audio_path.name, audio_bytes, mime_type)},
             )
             if resp.status_code >= 300:
-                raise WhisperError(f"Whisper returned HTTP {resp.status_code}: {resp.text[:300]}")
+                raise WhisperError(
+                    f"Whisper returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}"
+                )
     except (httpx.HTTPError, OSError) as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
