@@ -6,70 +6,9 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
 
-import app.db as db_module
-from app.main import create_app
 from app.services import chat_url_context, ollama_client, safe_http, scraper
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_chat_url_context.db"
-    test_engine = db_module.make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    db_module.init_db(test_engine)
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-    app = create_app()
-
-    def override_get_db():
-        db = TestSessionLocal()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[db_module.get_db] = override_get_db
-    try:
-        with TestClient(app) as tc:
-            yield tc
-    finally:
-        test_engine.dispose()
-
-
-def _create_sample_recipe(client: TestClient) -> tuple[str, str]:
-    resp = client.post(
-        "/api/recipes",
-        json={
-            "source_type": "manual",
-            "source_raw": "Simple Curry",
-            "data": {
-                "title": "Simple Curry",
-                "servings": "4",
-                "ingredients": [{"item": "chicken", "amount": "500", "unit": "g"}],
-                "steps": [{"text": "Simmer curry for 20 minutes."}],
-            },
-        },
-    )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    return body["id"], body["active_version"]["id"]
-
-
-def _parse_sse_events(raw_text: str) -> list[dict]:
-    events: list[dict] = []
-    for line in raw_text.splitlines():
-        if line.startswith("data: "):
-            events.append(json.loads(line[6:]))
-    return events
-
-
-def _fake_public_resolver():
-    async def _resolve(target_url: str):
-        return target_url, [target_url], "example.com", "example.com"
-
-    return _resolve
+from tests.conftest import make_fake_public_resolver, parse_sse_events, seed_recipe
 
 
 async def _fetch_urls_from_message(user_text: str, **kwargs) -> str:
@@ -125,7 +64,7 @@ async def test_build_referenced_urls_context_jsonld_and_injection_fencing(monkey
     </script>
     </head><body><p>Blog body</p></body></html>
     """
-    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", _fake_public_resolver())
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", make_fake_public_resolver())
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=recipe_html))
 
     block = await _fetch_urls_from_message(
@@ -208,12 +147,11 @@ async def test_build_referenced_urls_context_handles_partial_failure_and_cap(mon
         "</body></html>"
     )
 
-    async def fake_resolve(url: str):
-        if "127.0.0.1" in url:
-            raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
-        return url, [url], "food.example.com", "food.example.com"
-
-    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_resolve)
+    monkeypatch.setattr(
+        safe_http,
+        "resolve_and_pin_public_url",
+        make_fake_public_resolver("food.example.com", block_substrings=("127.0.0.1",)),
+    )
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=plain_html))
 
     block = await _fetch_urls_from_message(
@@ -231,7 +169,7 @@ async def test_build_referenced_urls_context_handles_partial_failure_and_cap(mon
 @pytest.mark.asyncio
 async def test_timeout_cancellation_and_budget_exhaustion(monkeypatch):
     async def slow_fetch(url: str, *, transport=None):
-        await asyncio.sleep(0.2)
+        await asyncio.Event().wait()
         return "Never reached", None
 
     monkeypatch.setattr(scraper, "fetch_url_content", slow_fetch)
@@ -294,7 +232,7 @@ async def test_build_referenced_urls_context_social_caption_and_fallback():
 
 
 def test_chat_and_update_chat_endpoints_inject_referenced_urls(client: TestClient, monkeypatch):
-    recipe_id, version_id = _create_sample_recipe(client)
+    recipe_id, version_id = seed_recipe(client)
     captured_systems: list[str] = []
 
     async def fake_fetch(url: str, *, transport=None):
@@ -316,7 +254,7 @@ def test_chat_and_update_chat_endpoints_inject_referenced_urls(client: TestClien
         },
     )
     assert r1.status_code == 200, r1.text
-    events1 = _parse_sse_events(r1.text)
+    events1 = parse_sse_events(r1.text)
     statuses1 = [e["status"] for e in events1 if e.get("type") == "status"]
     assert statuses1 == ["Reading 2 linked recipes...", ""]
     assert any(e.get("type") == "done" for e in events1)
@@ -337,7 +275,7 @@ def test_chat_and_update_chat_endpoints_inject_referenced_urls(client: TestClien
         json={"message": "How much salt should I add?", "version_id": version_id},
     )
     assert r2.status_code == 200, r2.text
-    events2 = _parse_sse_events(r2.text)
+    events2 = parse_sse_events(r2.text)
     assert not any(e.get("type") == "status" for e in events2)
     assert called_without_url is False
     assert "## Referenced Web Recipe(s)" not in captured_systems[1]
@@ -356,10 +294,31 @@ def test_chat_and_update_chat_endpoints_inject_referenced_urls(client: TestClien
         },
     )
     assert r3.status_code == 200, r3.text
-    events3 = _parse_sse_events(r3.text)
+    events3 = parse_sse_events(r3.text)
     statuses3 = [e["status"] for e in events3 if e.get("type") == "status"]
     assert statuses3 == ["Reading linked recipe...", ""]
     assert any(e.get("type") == "done" for e in events3)
     assert "Fetch Failed" in captured_systems[2]
     assert "local or private network address" in captured_systems[2]
     assert "https://old.example.com/ignored" not in captured_systems[2]
+
+
+@pytest.mark.asyncio
+async def test_chat_url_context_isolates_dependency_and_cookies_errors_from_sibling_urls(monkeypatch):
+    from app.services import social_extractor
+
+    async def fake_social_missing(*_args, **_kwargs):
+        raise social_extractor.DependencyUnavailableError("yt-dlp is not installed")
+
+    async def fake_blog_ok(_url: str, *, transport=None):
+        return "Title: Lemon Tart\nIngredients:\n- 2 lemons", None
+
+    monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_social_missing)
+    monkeypatch.setattr(scraper, "fetch_url_content", fake_blog_ok)
+
+    block = await _fetch_urls_from_message(
+        "Compare https://www.instagram.com/reel/Abc123/ and https://blog.example.com/lemon-tart"
+    )
+    assert "Fetch Failed" in block
+    assert "yt-dlp" in block
+    assert "Lemon Tart" in block

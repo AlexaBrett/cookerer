@@ -5,12 +5,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
 
 import app.config as config_module
-import app.db as db_module
-from app.main import create_app
 from app.schemas import PrepTaskItem, RecipeData
 from app.services import gemini_client, social_extractor
 
@@ -347,146 +343,134 @@ async def test_gemini_native_audio_m4a_mime_cap_finish_reason_and_whisper_preced
         )
 
 
-def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(tmp_path, monkeypatch):
-    db_file = tmp_path / "gemini_api.db"
-    test_engine = db_module.make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
-    db_module.init_db(test_engine)
-
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-    monkeypatch.setattr(config_module.settings, "static_dir", "")
+def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(monkeypatch, test_client_factory):
     monkeypatch.setattr(config_module.settings, "llm_provider", "ollama")
     monkeypatch.setattr(config_module.settings, "gemini_api_key", "AIzaEnvDefaultKey")
     # Verify models/ prefix in GEMINI_MODEL env var is normalized for /api/health matching
     monkeypatch.setattr(config_module.settings, "gemini_model", "models/gemini-2.5-flash")
 
-    app = create_app()
-    try:
-        with TestClient(app) as client:
-            r_get = client.get("/api/settings")
-            assert r_get.status_code == 200
-            data = r_get.json()
-            assert data["llm_provider"] == "ollama"
-            assert data["gemini_model"] == "gemini-2.5-flash"
-            assert data["gemini_api_key_set"] is True
-            assert "AIzaEnvDefaultKey" not in r_get.text
+    with test_client_factory(db_name="gemini_api.db") as (client, _):
+        r_get = client.get("/api/settings")
+        assert r_get.status_code == 200
+        data = r_get.json()
+        assert data["llm_provider"] == "ollama"
+        assert data["gemini_model"] == "gemini-2.5-flash"
+        assert data["gemini_api_key_set"] is True
+        assert "AIzaEnvDefaultKey" not in r_get.text
 
-            # Invalid Gemini model traversal & non-ASCII/whitespace API keys return 422
-            assert client.put("/api/settings", json={"gemini_model": "../bad-model"}).status_code == 422
-            assert client.put("/api/settings", json={"gemini_api_key": "AIza“bad”"}).status_code == 422
-            assert client.post("/api/settings/gemini/test", json={"api_key": "AIza bad"}).status_code == 422
+        # Invalid Gemini model traversal & non-ASCII/whitespace API keys return 422
+        assert client.put("/api/settings", json={"gemini_model": "../bad-model"}).status_code == 422
+        assert client.put("/api/settings", json={"gemini_api_key": "AIza“bad”"}).status_code == 422
+        assert client.post("/api/settings/gemini/test", json={"api_key": "AIza bad"}).status_code == 422
 
-            # Switch provider to Gemini and save new key + model
-            r_put = client.put(
-                "/api/settings",
-                json={
-                    "llm_provider": "gemini",
-                    "gemini_api_key": "AIzaUserSavedKey",
-                    "gemini_model": "gemini-2.5-flash",
-                },
-            )
-            assert r_put.status_code == 200
-            assert r_put.json()["llm_provider"] == "gemini"
-            assert r_put.json()["gemini_api_key_set"] is True
-            assert "AIzaUserSavedKey" not in r_put.text
+        # Switch provider to Gemini and save new key + model
+        r_put = client.put(
+            "/api/settings",
+            json={
+                "llm_provider": "gemini",
+                "gemini_api_key": "AIzaUserSavedKey",
+                "gemini_model": "gemini-2.5-flash",
+            },
+        )
+        assert r_put.status_code == 200
+        assert r_put.json()["llm_provider"] == "gemini"
+        assert r_put.json()["gemini_api_key_set"] is True
+        assert "AIzaUserSavedKey" not in r_put.text
 
-            async def fake_list_models(api_key: str, **_kwargs):
-                return [{
-                    "name": "gemini-2.5-flash",
-                    "display_name": f"Checked {api_key[:4]}",
-                    "description": "Fast",
-                    "input_token_limit": 1000000,
-                    "output_token_limit": 65536,
-                }]
+        async def fake_list_models(api_key: str, **_kwargs):
+            return [{
+                "name": "gemini-2.5-flash",
+                "display_name": f"Checked {api_key[:4]}",
+                "description": "Fast",
+                "input_token_limit": 1000000,
+                "output_token_limit": 65536,
+            }]
 
-            async def fake_check_conn(api_key: str, **_kwargs):
-                assert api_key == "AIzaUserSavedKey"
-                return True, ["gemini-2.5-flash"], None
+        async def fake_check_conn(api_key: str, **_kwargs):
+            assert api_key == "AIzaUserSavedKey"
+            return True, ["gemini-2.5-flash"], None
 
-            async def fake_structured(**kwargs):
-                assert kwargs["api_key"] == "AIzaUserSavedKey"
-                assert kwargs["model"] == "gemini-2.5-flash"
-                rm = kwargs["response_model"]
-                if rm is RecipeData:
-                    return RecipeData(
+        async def fake_structured(**kwargs):
+            assert kwargs["api_key"] == "AIzaUserSavedKey"
+            assert kwargs["model"] == "gemini-2.5-flash"
+            rm = kwargs["response_model"]
+            if rm is RecipeData:
+                return RecipeData(
+                    title="Lemon Orzo",
+                    ingredients=[{"item": "orzo", "amount": "1", "unit": "cup"}],
+                    steps=[{"text": "Simmer orzo with lemon zest.", "timer_minutes": 10}],
+                )
+            if "proposed_data" in rm.model_fields:
+                return rm(
+                    change_summary="Added toasted pine nuts for crunch",
+                    proposed_data=RecipeData(
                         title="Lemon Orzo",
-                        ingredients=[{"item": "orzo", "amount": "1", "unit": "cup"}],
-                        steps=[{"text": "Simmer orzo with lemon zest.", "timer_minutes": 10}],
-                    )
-                if "proposed_data" in rm.model_fields:
-                    return rm(
-                        change_summary="Added toasted pine nuts for crunch",
-                        proposed_data=RecipeData(
-                            title="Lemon Orzo",
-                            ingredients=[
-                                {"item": "orzo", "amount": "1", "unit": "cup"},
-                                {"item": "pine nuts", "amount": "2", "unit": "tbsp"},
-                            ],
-                            steps=[{"text": "Simmer orzo and top with toasted pine nuts.", "timer_minutes": 10}],
-                        ),
-                    )
-                return rm(prep_tasks=[PrepTaskItem(text="Zest 1 lemon and measure orzo.")])
+                        ingredients=[
+                            {"item": "orzo", "amount": "1", "unit": "cup"},
+                            {"item": "pine nuts", "amount": "2", "unit": "tbsp"},
+                        ],
+                        steps=[{"text": "Simmer orzo and top with toasted pine nuts.", "timer_minutes": 10}],
+                    ),
+                )
+            return rm(prep_tasks=[PrepTaskItem(text="Zest 1 lemon and measure orzo.")])
 
-            async def fake_stream(**kwargs):
-                assert kwargs["api_key"] == "AIzaUserSavedKey"
-                yield "Try adding toasted pine nuts!"
+        async def fake_stream(**kwargs):
+            assert kwargs["api_key"] == "AIzaUserSavedKey"
+            yield "Try adding toasted pine nuts!"
 
-            monkeypatch.setattr(gemini_client, "list_models", fake_list_models)
-            monkeypatch.setattr(gemini_client, "check_connection", fake_check_conn)
-            monkeypatch.setattr(gemini_client, "chat_structured", fake_structured)
-            monkeypatch.setattr(gemini_client, "chat_stream", fake_stream)
+        monkeypatch.setattr(gemini_client, "list_models", fake_list_models)
+        monkeypatch.setattr(gemini_client, "check_connection", fake_check_conn)
+        monkeypatch.setattr(gemini_client, "chat_structured", fake_structured)
+        monkeypatch.setattr(gemini_client, "chat_stream", fake_stream)
 
-            # POST /api/settings/gemini/test works with both explicit body api_key and stored key
-            r_test_explicit = client.post("/api/settings/gemini/test", json={"api_key": "AIzaOtherKey"})
-            assert r_test_explicit.status_code == 200
-            assert r_test_explicit.json()["reachable"] is True
+        # POST /api/settings/gemini/test works with both explicit body api_key and stored key
+        r_test_explicit = client.post("/api/settings/gemini/test", json={"api_key": "AIzaOtherKey"})
+        assert r_test_explicit.status_code == 200
+        assert r_test_explicit.json()["reachable"] is True
 
-            r_test = client.post("/api/settings/gemini/test", json={})
-            assert r_test.status_code == 200
-            assert r_test.json()["models"][0]["name"] == "gemini-2.5-flash"
+        r_test = client.post("/api/settings/gemini/test", json={})
+        assert r_test.status_code == 200
+        assert r_test.json()["models"][0]["name"] == "gemini-2.5-flash"
 
-            # GET /api/health reports active Gemini provider
-            r_health = client.get("/api/health")
-            assert r_health.status_code == 200
-            assert r_health.json()["llm"]["provider"] == "gemini"
-            assert r_health.json()["llm"]["reachable"] is True
-            assert r_health.json()["llm"]["model_available"] is True
+        # GET /api/health reports active Gemini provider
+        r_health = client.get("/api/health")
+        assert r_health.status_code == 200
+        assert r_health.json()["llm"]["provider"] == "gemini"
+        assert r_health.json()["llm"]["reachable"] is True
+        assert r_health.json()["llm"]["model_available"] is True
 
-            # Ingest parse, create recipe, stream chat, draft v2, and generate Mise en Place all route to Gemini
-            r_parse = client.post("/api/ingest/parse", json={"text": "1 cup orzo, simmer 10 min"})
-            assert r_parse.status_code == 200
-            assert r_parse.json()["extraction_method"] == "gemini"
+        # Ingest parse, create recipe, stream chat, draft v2, and generate Mise en Place all route to Gemini
+        r_parse = client.post("/api/ingest/parse", json={"text": "1 cup orzo, simmer 10 min"})
+        assert r_parse.status_code == 200
+        assert r_parse.json()["extraction_method"] == "gemini"
 
-            created = client.post(
-                "/api/recipes",
-                json={
-                    "source_type": "paste",
-                    "source_raw": "1 cup orzo",
-                    "data": r_parse.json()["data"],
-                },
-            ).json()
-            rid = created["id"]
+        created = client.post(
+            "/api/recipes",
+            json={
+                "source_type": "paste",
+                "source_raw": "1 cup orzo",
+                "data": r_parse.json()["data"],
+            },
+        ).json()
+        rid = created["id"]
 
-            r_chat = client.post(f"/api/recipes/{rid}/chat", json={"message": "What topping?"})
-            assert r_chat.status_code == 200
-            assert "Try adding toasted pine nuts!" in r_chat.text
+        r_chat = client.post(f"/api/recipes/{rid}/chat", json={"message": "What topping?"})
+        assert r_chat.status_code == 200
+        assert "Try adding toasted pine nuts!" in r_chat.text
 
-            r_draft = client.post(
-                f"/api/recipes/{rid}/versions/draft",
-                json={"instruction": "Add pine nuts"},
-            )
-            assert r_draft.status_code == 200
-            assert "pine nuts" in r_draft.json()["change_summary"].lower()
+        r_draft = client.post(
+            f"/api/recipes/{rid}/versions/draft",
+            json={"instruction": "Add pine nuts"},
+        )
+        assert r_draft.status_code == 200
+        assert "pine nuts" in r_draft.json()["change_summary"].lower()
 
-            r_prep = client.post(f"/api/recipes/{rid}/mise-en-place/generate", json={})
-            assert r_prep.status_code == 200
-            assert r_prep.json()["prep_tasks"][0]["text"] == "Zest 1 lemon and measure orzo."
+        r_prep = client.post(f"/api/recipes/{rid}/mise-en-place/generate", json={})
+        assert r_prep.status_code == 200
+        assert r_prep.json()["prep_tasks"][0]["text"] == "Zest 1 lemon and measure orzo."
 
-            # Explicit empty string clears Gemini API key even with non-empty env default
-            r_clear = client.put("/api/settings", json={"gemini_api_key": ""})
-            assert r_clear.status_code == 200
-            assert r_clear.json()["gemini_api_key_set"] is False
-            assert client.post("/api/settings/gemini/test", json={}).status_code == 422
-    finally:
-        test_engine.dispose()
+        # Explicit empty string clears Gemini API key even with non-empty env default
+        r_clear = client.put("/api/settings", json={"gemini_api_key": ""})
+        assert r_clear.status_code == 200
+        assert r_clear.json()["gemini_api_key_set"] is False
+        assert client.post("/api/settings/gemini/test", json={}).status_code == 422

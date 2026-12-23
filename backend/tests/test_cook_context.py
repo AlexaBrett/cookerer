@@ -3,10 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy.orm import sessionmaker
 
-import app.db as db_module
-from app.main import create_app
 from app.schemas import ActiveTimerContext, ChatRequest, CookModeContext, RecipeData
 from app.services import ollama_client
 from app.services.context_builder import format_cook_context_block
@@ -16,31 +13,6 @@ from app.services.kitchen_math import (
     scale_inline_note_measurements,
     scale_servings_label,
 )
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_cook_context.db"
-    test_engine = db_module.make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    db_module.init_db(test_engine)
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-    app = create_app()
-
-    def override_get_db():
-        db = TestSessionLocal()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[db_module.get_db] = override_get_db
-    try:
-        with TestClient(app) as tc:
-            yield tc
-    finally:
-        test_engine.dispose()
 
 
 def test_cook_mode_context_validation_clamping_and_edge_cases():
@@ -206,8 +178,8 @@ def test_chat_endpoint_injects_cook_context_only_on_non_isolated_turns(client: T
     assert "Live Kitchen State" not in captured[-1]
 
 
-def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: TestClient, monkeypatch):
-    recipe_data = RecipeData(
+def _make_scalable_risotto() -> RecipeData:
+    return RecipeData(
         title="Scalable Risotto",
         servings="4 servings",
         ingredients=[
@@ -219,6 +191,10 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
         ],
         steps=[{"text": "Simmer 18 minutes.", "timer_minutes": 18}],
     )
+
+
+def test_format_live_scale_context_bounds_ranges_and_non_serving_yields():
+    recipe_data = _make_scalable_risotto()
     assert format_live_scale_context(recipe_data, None) == ""
     assert format_live_scale_context(recipe_data, 1.0) == ""
     assert format_live_scale_context(recipe_data, 1.00005) == ""
@@ -233,7 +209,19 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert "- 3 cups stock — about 700ml, plus 4 tbsp extra" in doubled
     assert "- 4 cans chickpeas — 400g each" in doubled
 
-    # Inline note scaling parity: dual-units, ratios, hyphen/to ranges, prose labels, every/container/paren guards
+    range_recipe = RecipeData(title="Stew", servings="4-6 servings", ingredients=[], steps=[])
+    range_ctx = format_live_scale_context(range_recipe, 2.0)
+    assert "**2×** (8–12 servings, scaled from 4-6 servings)" in range_ctx
+    assert range_ctx.endswith(".") and not range_ctx.endswith(":")
+
+    cookie_recipe = RecipeData(title="Cookies", servings="Makes 12 cookies", ingredients=[], steps=[])
+    cookie_ctx = format_live_scale_context(cookie_recipe, 1.5)
+    assert "**1.5×** (Makes 18 cookies, scaled from Makes 12 cookies)" in cookie_ctx
+    assert "**1.01×**" in format_live_scale_context(cookie_recipe, 1.01)
+    assert "**0.9995×**" in format_live_scale_context(cookie_recipe, 0.9995)
+
+
+def test_scale_inline_note_measurements_and_servings_label_parity():
     assert scale_inline_note_measurements("200g/7oz flour", 2.0) == "400g/14oz flour"
     assert scale_inline_note_measurements("200g/7oz each", 2.0) == "200g/7oz each"
     assert scale_inline_note_measurements("1 cup/240ml per serving", 2.0) == "1 cup/240ml per serving"
@@ -248,7 +236,6 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert scale_inline_note_measurements("Use 10 g salt per .5 kg flour and 10 g salt per 500 g (1 lb) flour", 2.0) == "Use 10 g salt per .5 kg flour and 10 g salt per 500 g (1 lb) flour"
     assert scale_inline_note_measurements("Divide into 150 g (5 oz) each.", 2.0) == "Divide into 150 g (5 oz) each."
 
-    # Servings label & Verified Kitchen Math parity on complex yield strings
     assert scale_servings_label("4-6 servings", 2.0) == "8–12 servings"
     assert scale_servings_label("1-2 servings", 0.505) == "0.51–1 serving"
     assert scale_servings_label("4 Servings", 2.0) == "8 Servings"
@@ -274,25 +261,17 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert "2× from 8" in math_block
     assert "- 400 g flour" in math_block
 
-    # Range servings, non-serving yields, near-1 factors, and empty ingredients
-    range_recipe = RecipeData(title="Stew", servings="4-6 servings", ingredients=[], steps=[])
-    range_ctx = format_live_scale_context(range_recipe, 2.0)
-    assert "**2×** (8–12 servings, scaled from 4-6 servings)" in range_ctx
-    assert range_ctx.endswith(".") and not range_ctx.endswith(":")
 
-    cookie_recipe = RecipeData(title="Cookies", servings="Makes 12 cookies", ingredients=[], steps=[])
-    cookie_ctx = format_live_scale_context(cookie_recipe, 1.5)
-    assert "**1.5×** (Makes 18 cookies, scaled from Makes 12 cookies)" in cookie_ctx
-    assert "**1.01×**" in format_live_scale_context(cookie_recipe, 1.01)
-    assert "**0.9995×**" in format_live_scale_context(cookie_recipe, 0.9995)
-
-    # ChatRequest boundary & rejection validation
+def test_chat_request_scale_factor_validation():
     assert ChatRequest(message="Hi", scale_factor=0.1).scale_factor == 0.1
     assert ChatRequest(message="Hi", scale_factor=20.0).scale_factor == 20.0
     for bad_scale in (True, False, 0, -1, 0.01, 20.1, 10**400, float("nan"), float("inf"), float("-inf")):
         with pytest.raises(ValidationError):
             ChatRequest(message="Hi", scale_factor=bad_scale)  # type: ignore[arg-type]
 
+
+def test_live_scale_chat_endpoint_does_not_create_version(client: TestClient, monkeypatch):
+    recipe_data = _make_scalable_risotto()
     created = client.post(
         "/api/recipes",
         json={"source_type": "manual", "data": recipe_data.model_dump()},

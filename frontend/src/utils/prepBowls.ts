@@ -8,13 +8,13 @@ import {
   type ActiveBowlColor,
   type IngredientBowlBadge,
   type PrepBowlGroup,
-} from './prepBowlThemes.ts';
-import { resolveTaskIngredientLinks } from './prepIngredientMatch.ts';
-import { buildPrepAsYouGoPlanWithGroups, type PrepAsYouGoPlan } from './prepSchedule.ts';
+} from './prepBowlThemes';
+import { resolveTaskIngredientLinks } from './prepIngredientMatch';
+import { buildPrepAsYouGoPlanWithGroups, type PrepAsYouGoPlan } from './prepSchedule';
 
-export * from './prepBowlThemes.ts';
-export * from './prepIngredientMatch.ts';
-export * from './prepSchedule.ts';
+export * from './prepBowlThemes';
+export * from './prepIngredientMatch';
+export * from './prepSchedule';
 
 interface RawBowlEntry {
   name: string;

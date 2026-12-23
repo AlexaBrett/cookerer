@@ -1,4 +1,4 @@
-import { parseUrl } from './recipeHelpers.ts';
+import { parseUrl } from './recipeHelpers';
 
 function stripTrailingUrlPunct(candidate: string): string {
   let out = candidate;

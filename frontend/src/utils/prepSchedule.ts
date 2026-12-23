@@ -5,7 +5,7 @@ import {
   toBadge,
   type IngredientBowlBadge,
   type PrepBowlGroup,
-} from './prepBowlThemes.ts';
+} from './prepBowlThemes';
 
 const DEFAULT_PREP_TASK_MINUTES = 3;
 const MUST_BE_UPFRONT_RE =

@@ -1,49 +1,23 @@
 from __future__ import annotations
 
 import asyncio
-import json
+import os
 import sqlite3
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 import app.db as db_module
 from app.db import init_db, make_engine
-from app.main import create_app
 from app.schemas import IngredientItem, RecipeData, StepItem
-from app.services import image_store, llm_client, mode_parity, safe_http, scraper, social_extractor
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_thumbnails.db"
-    test_engine = make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(
-        bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False
-    )
-    init_db(test_engine)
-
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-
-    app = create_app()
-
-    def override_get_db():
-        db = TestSessionLocal()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[db_module.get_db] = override_get_db
-    try:
-        with TestClient(app) as tc:
-            yield tc
-    finally:
-        test_engine.dispose()
+from app.services import image_store, ingest_service, llm_client, mode_parity, safe_http, scraper, social_extractor
+from app.services.safe_http import UnsupportedContentTypeError
+from tests.conftest import make_fake_public_resolver, seed_recipe
 
 # Minimal valid image byte headers for magic-byte validation tests
 SAMPLE_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -119,43 +93,42 @@ def test_detect_image_extension_rejects_svg_and_html():
     assert image_store.detect_image_extension(b"<html><body>not an image</body></html>") is None
 
 
-def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Path, monkeypatch):
+@pytest.mark.asyncio
+async def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: tmp_path)
 
     # Private / loopback addresses must be blocked
     with pytest.raises(ValueError, match="blocked"):
-        asyncio.run(image_store.download_and_store_image("http://127.0.0.1/secret.jpg"))
+        await image_store.download_and_store_image("http://127.0.0.1/secret.jpg")
 
     # Oversize image rejected
-    async def fake_pin(url: str):
-        return url, ["https://93.184.216.34/big.jpg"], "cdn.example.com", "cdn.example.com"
-
-    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_pin)
+    monkeypatch.setattr(
+        safe_http,
+        "resolve_and_pin_public_url",
+        make_fake_public_resolver("cdn.example.com", pinned_url="https://93.184.216.34/big.jpg"),
+    )
     monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 64)
 
     transport = httpx.MockTransport(
         lambda req: httpx.Response(200, content=SAMPLE_JPEG + b"\x00" * 100)
     )
     with pytest.raises(ValueError, match="5 MB"):
-        asyncio.run(
-            image_store.download_and_store_image("https://cdn.example.com/big.jpg", transport=transport)
-        )
+        await image_store.download_and_store_image("https://cdn.example.com/big.jpg", transport=transport)
 
     # SVG payload rejected even with image URL extension
     svg_transport = httpx.MockTransport(
         lambda req: httpx.Response(200, content=b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
     )
     with pytest.raises(ValueError, match="supported image format"):
-        asyncio.run(
-            image_store.download_and_store_image("https://cdn.example.com/pic.jpg", transport=svg_transport)
-        )
+        await image_store.download_and_store_image("https://cdn.example.com/pic.jpg", transport=svg_transport)
 
     # Non-standard port rejected
     with pytest.raises(ValueError, match="80 or 443"):
-        asyncio.run(image_store.download_and_store_image("https://cdn.example.com:8443/pic.jpg"))
+        await image_store.download_and_store_image("https://cdn.example.com:8443/pic.jpg")
 
 
-def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkeypatch):
+@pytest.mark.asyncio
+async def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: tmp_path)
 
     # 1) Referer strips embedded credentials and suppresses HTTPS -> HTTP downgrade
@@ -196,12 +169,10 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
             )
         return httpx.Response(200, content=SAMPLE_JPEG)
 
-    fname = asyncio.run(
-        image_store.download_and_store_image(
-            "https://cdn.example.com/start.jpg",
-            referer="https://alice:pw@blog.example.com/recipe",
-            transport=httpx.MockTransport(handle_redirect),
-        )
+    fname = await image_store.download_and_store_image(
+        "https://cdn.example.com/start.jpg",
+        referer="https://alice:pw@blog.example.com/recipe",
+        transport=httpx.MockTransport(handle_redirect),
     )
     assert fname is not None and fname.endswith(".jpg")
     assert len(seen_headers) == 2
@@ -216,11 +187,9 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
         return httpx.Response(302, headers={"Location": "http://127.0.0.1/admin.jpg"})
 
     with pytest.raises(ValueError, match="blocked"):
-        asyncio.run(
-            image_store.download_and_store_image(
-                "https://cdn.example.com/start.jpg",
-                transport=httpx.MockTransport(redirect_to_loopback),
-            )
+        await image_store.download_and_store_image(
+            "https://cdn.example.com/start.jpg",
+            transport=httpx.MockTransport(redirect_to_loopback),
         )
 
 
@@ -246,7 +215,10 @@ def test_init_db_migrates_legacy_recipes_table_adding_image_path(tmp_path: Path)
     conn.close()
 
     eng = make_engine(str(db_file))
-    init_db(eng)
+    try:
+        init_db(eng)
+    finally:
+        eng.dispose()
 
     conn = sqlite3.connect(db_file)
     cols = {row[1] for row in conn.execute("PRAGMA table_info(recipes)").fetchall()}
@@ -254,7 +226,7 @@ def test_init_db_migrates_legacy_recipes_table_adding_image_path(tmp_path: Path)
     assert "image_path" in cols
 
 
-def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
+def test_thumbnail_ingest_serve_refresh_and_delete_lifecycle(
     client: TestClient, tmp_path: Path, monkeypatch
 ):
     img_dir = tmp_path / "images"
@@ -304,11 +276,8 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     monkeypatch.setattr(llm_client, "chat_structured", fake_chat_structured)
     monkeypatch.setattr(mode_parity, "verify_and_reconcile_modes", fake_verify)
 
-    # 1) URL ingest grabs and stores thumbnail
-    r_parse = client.post(
-        "/api/ingest/parse",
-        json={"url": "https://recipes.example.com/lemon-pasta"},
-    )
+    # URL ingest grabs and stores thumbnail
+    r_parse = client.post("/api/ingest/parse", json={"url": "https://recipes.example.com/lemon-pasta"})
     assert r_parse.status_code == 200
     parse_body = r_parse.json()
     first_file = parse_body["image_filename"]
@@ -316,7 +285,7 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     assert parse_body["image_url"] == f"/api/images/{first_file}"
     assert (img_dir / first_file).is_file()
 
-    # 2) Image endpoint serves cached file with nosniff and blocks path traversal
+    # Image endpoint serves cached file with nosniff and blocks path traversal
     r_img = client.get(parse_body["image_url"])
     assert r_img.status_code == 200
     assert r_img.content == SAMPLE_JPEG
@@ -325,7 +294,7 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     assert "default-src 'none'" in r_img.headers["content-security-policy"]
     assert client.get("/api/images/not-a-valid-file.jpg").status_code == 404
 
-    # 3) Create recipe persists thumbnail and exposes image_url in list & detail
+    # Create recipe persists thumbnail and exposes image_url in list & detail
     r_create = client.post(
         "/api/recipes",
         json={
@@ -340,12 +309,9 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     assert r_create.status_code == 201
     recipe_id = r_create.json()["id"]
     assert r_create.json()["image_url"] == f"/api/images/{first_file}"
+    assert client.get("/api/recipes").json()[0]["image_url"] == f"/api/images/{first_file}"
 
-    r_list = client.get("/api/recipes")
-    assert r_list.status_code == 200
-    assert r_list.json()[0]["image_url"] == f"/api/images/{first_file}"
-
-    # 4) Refresh thumbnail replaces image and cleans up the previous file
+    # Refresh thumbnail replaces image and cleans up previous file
     r_refresh = client.post(f"/api/recipes/{recipe_id}/thumbnail/fetch", json={})
     assert r_refresh.status_code == 200
     second_file = f"{'a' * 31}2.png"
@@ -353,78 +319,113 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     assert (img_dir / second_file).is_file()
     assert not (img_dir / first_file).exists()
 
-    # 5) Delete thumbnail clears image_url and removes file
+    # Delete thumbnail clears image_url and removes file
     r_del_thumb = client.delete(f"/api/recipes/{recipe_id}/thumbnail")
     assert r_del_thumb.status_code == 200
     assert r_del_thumb.json()["image_url"] is None
     assert not (img_dir / second_file).exists()
 
-    # 6) Re-attach a file and verify DELETE /recipes/{id} cleans up disk image
+    # Re-attach a file and verify DELETE /recipes/{id} cleans up disk image
     third_file = f"{'b' * 32}.jpg"
     (img_dir / third_file).write_bytes(SAMPLE_JPEG)
     r_create2 = client.post(
         "/api/recipes",
-        json={
-            "source_type": "manual",
-            "source_raw": "",
-            "image_filename": third_file,
-            "data": parse_body["data"],
-        },
+        json={"source_type": "manual", "source_raw": "", "image_filename": third_file, "data": parse_body["data"]},
     )
     assert r_create2.status_code == 201
-    recipe2_id = r_create2.json()["id"]
-    assert client.delete(f"/api/recipes/{recipe2_id}").status_code == 204
+    assert client.delete(f"/api/recipes/{r_create2.json()['id']}").status_code == 204
     assert not (img_dir / third_file).exists()
 
-    # 7) Ingest LLM failure cleans up any already-downloaded orphan thumbnail
+
+def test_ingest_llm_failure_cleans_up_orphan_thumbnail(client: TestClient, tmp_path: Path, monkeypatch):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+
+    async def fake_fetch_url_with_image(url: str, transport=None):
+        return "Title: Lemon Pasta\nIngredients:\n- 200 g pasta", None, "https://cdn.example.com/lemon-pasta.jpg"
+
     orphan_file = f"{'c' * 32}.jpg"
+    thumb_task_done = asyncio.Event()
+    real_best_effort = ingest_service._fetch_thumbnail_best_effort
+
+    async def tracked_best_effort(*args, **kwargs):
+        try:
+            return await real_best_effort(*args, **kwargs)
+        finally:
+            thumb_task_done.set()
 
     async def fake_download_orphan(image_url: str, *, referer=None, transport=None):
         (img_dir / orphan_file).write_bytes(SAMPLE_JPEG)
         return orphan_file
 
     async def failing_llm(*, config, messages, response_model, temperature=0.1):
-        await asyncio.sleep(0)
+        await asyncio.wait_for(thumb_task_done.wait(), timeout=2.0)
         raise llm_client.LLMError("Upstream unavailable")
 
+    monkeypatch.setattr(scraper, "fetch_url_with_image", fake_fetch_url_with_image)
+    monkeypatch.setattr(ingest_service, "_fetch_thumbnail_best_effort", tracked_best_effort)
     monkeypatch.setattr(image_store, "download_and_store_image", fake_download_orphan)
     monkeypatch.setattr(llm_client, "chat_structured", failing_llm)
 
-    r_fail = client.post(
-        "/api/ingest/parse",
-        json={"url": "https://recipes.example.com/lemon-pasta"},
-    )
+    r_fail = client.post("/api/ingest/parse", json={"url": "https://recipes.example.com/lemon-pasta"})
     assert r_fail.status_code == 502
+    assert thumb_task_done.is_set()
     assert not (img_dir / orphan_file).exists()
 
-    # 8) Traversal image_filename on create_recipe is safely ignored, and thumbnail/fetch validates source_url & errors
+
+def test_thumbnail_traversal_and_fetch_validation_errors(client: TestClient, monkeypatch):
+    sample_data = {
+        "title": "Lemon Pasta",
+        "ingredients": [{"id": "", "item": "pasta", "amount": "200", "unit": "g"}],
+        "steps": [{"id": "", "text": "Boil pasta."}],
+    }
     r_trav = client.post(
         "/api/recipes",
-        json={
-            "source_type": "manual",
-            "source_raw": "",
-            "image_filename": "../../etc/passwd",
-            "data": parse_body["data"],
-        },
+        json={"source_type": "manual", "source_raw": "", "image_filename": "../../etc/passwd", "data": sample_data},
     )
     assert r_trav.status_code == 201
     trav_id = r_trav.json()["id"]
     assert r_trav.json()["image_url"] is None
 
     # No source_url -> 400
-    r_no_url = client.post(f"/api/recipes/{trav_id}/thumbnail/fetch", json={})
-    assert r_no_url.status_code == 400
+    assert client.post(f"/api/recipes/{trav_id}/thumbnail/fetch", json={}).status_code == 400
 
     # SSRF / blocked image URL -> 422
+    async def fake_fetch_html(url: str, **kwargs):
+        return (
+            b'<html><head><meta property="og:image" content="https://cdn.example.com/lemon-pasta.jpg"></head></html>',
+            url,
+            "utf-8",
+        )
+
     async def fake_ssrf_download(image_url: str, *, referer=None, transport=None):
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
 
+    monkeypatch.setattr(safe_http, "fetch_public_bytes", fake_fetch_html)
     monkeypatch.setattr(image_store, "download_and_store_image", fake_ssrf_download)
     r_ssrf = client.post(
         f"/api/recipes/{trav_id}/thumbnail/fetch",
         json={"source_url": "https://recipes.example.com/lemon-pasta"},
     )
     assert r_ssrf.status_code == 422
+
+
+def test_photo_upload_rejects_oversize_content_length_and_chunked_stream(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+    monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 32)
+
+    assert client.post("/api/images/upload", content=SAMPLE_JPEG + b"\x00" * 50).status_code == 413
+
+    def chunked_oversize():
+        yield SAMPLE_JPEG
+        yield b"\x00" * 50
+
+    assert client.post("/api/images/upload", content=chunked_oversize()).status_code == 413
 
 
 def test_photo_upload_and_direct_image_url_endpoints(
@@ -455,19 +456,6 @@ def test_photo_upload_and_direct_image_url_endpoints(
     )
     assert r_svg.status_code == 422
     assert client.post("/api/images/upload", content=b"").status_code == 422
-
-    # Reject oversize upload with 413 (both Content-Length fast-reject and chunked stream cap)
-    monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 32)
-    r_big = client.post("/api/images/upload", content=SAMPLE_JPEG + b"\x00" * 50)
-    assert r_big.status_code == 413
-
-    def chunked_oversize():
-        yield SAMPLE_JPEG
-        yield b"\x00" * 50
-
-    r_stream_big = client.post("/api/images/upload", content=chunked_oversize())
-    assert r_stream_big.status_code == 413
-    monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 5 * 1024 * 1024)
 
     # Standalone fetch validation: missing URL -> 400
     assert client.post("/api/images/fetch", json={}).status_code == 400
@@ -515,11 +503,11 @@ def test_photo_upload_and_direct_image_url_endpoints(
     assert set(img_dir.iterdir()) == before_files
 
     # 3) Extensionless direct image URL succeeds in a single fetch on both /thumbnail/fetch and /images/fetch
-    direct_fetch_calls = 0
+    direct_calls = 0
 
     async def fake_direct_image_bytes(url: str, **kwargs):
-        nonlocal direct_fetch_calls
-        direct_fetch_calls += 1
+        nonlocal direct_calls
+        direct_calls += 1
         return SAMPLE_JPEG, url, "utf-8"
 
     monkeypatch.setattr(safe_http, "fetch_public_bytes", fake_direct_image_bytes)
@@ -530,7 +518,7 @@ def test_photo_upload_and_direct_image_url_endpoints(
     )
     assert r_direct.status_code == 200
     assert r_direct.json()["image_url"].endswith(".jpg")
-    assert direct_fetch_calls == 1
+    assert direct_calls == 1
     assert not (img_dir / second_fname).exists()
 
     r_standalone_fetch = client.post(
@@ -539,4 +527,325 @@ def test_photo_upload_and_direct_image_url_endpoints(
     )
     assert r_standalone_fetch.status_code == 201
     assert r_standalone_fetch.json()["image_url"].endswith(".jpg")
-    assert direct_fetch_calls == 2
+    assert direct_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_throttle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    db_file = tmp_path / "img.db"
+    engine = db_module.make_engine(str(db_file))
+    monkeypatch.setattr(db_module, "engine", engine)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", make_fake_public_resolver("cdn.example.com"))
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+    try:
+        # 1. Direct PNG URL fetches once without HTML scrape
+        seen_direct: list[str] = []
+
+        def direct_handler(req: httpx.Request) -> httpx.Response:
+            seen_direct.append(str(req.url))
+            return httpx.Response(200, content=png_bytes, headers={"content-type": "image/png"})
+
+        fname = await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/photo.png", transport=httpx.MockTransport(direct_handler)
+        )
+        assert fname.endswith(".png")
+        assert len(seen_direct) == 1
+
+        # 2. HTML page ending in .jpg (e.g. Wikimedia) falls back cleanly to og:image
+        def wiki_handler(req: httpx.Request) -> httpx.Response:
+            if str(req.url).endswith("/real.png"):
+                return httpx.Response(200, content=png_bytes, headers={"content-type": "image/png"})
+            return httpx.Response(
+                200,
+                text='<html><head><meta property="og:image" content="https://cdn.example.com/real.png"></head></html>',
+                headers={"content-type": "text/html"},
+            )
+
+        wiki_fname = await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/wiki/File:Pasta.jpg", transport=httpx.MockTransport(wiki_handler)
+        )
+        assert wiki_fname.endswith(".png")
+
+        # 3. Normal imageless HTML page is fetched ONLY ONCE (no redundant fallback download)
+        seen_html: list[str] = []
+
+        def imageless_handler(req: httpx.Request) -> httpx.Response:
+            seen_html.append(str(req.url))
+            return httpx.Response(200, text="<html><body>No image here</body></html>", headers={"content-type": "text/html"})
+
+        with pytest.raises(ValueError, match="No recipe image"):
+            await image_store.fetch_and_store_thumbnail_from_url(
+                "https://cdn.example.com/plain-post", transport=httpx.MockTransport(imageless_handler)
+            )
+        assert len(seen_html) == 1
+
+        # 3b. Extensionless URL returning raw PNG bytes with NO Content-Type header succeeds via magic-byte detection
+        def headerless_png_handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=png_bytes)
+
+        hdrless_fname = await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/media/12345", transport=httpx.MockTransport(headerless_png_handler)
+        )
+        assert hdrless_fname.endswith(".png")
+
+        # 4. Throttled orphan pruning skips within interval and runs on force=True
+        orphan = image_store.get_images_dir() / ("a" * 32 + ".png")
+        orphan.write_bytes(png_bytes)
+        old_ts = time.time() - 7200
+        os.utime(orphan, (old_ts, old_ts))
+
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=False, min_interval_seconds=3600) == 1
+        orphan.write_bytes(png_bytes)
+        os.utime(orphan, (old_ts, old_ts))
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=False, min_interval_seconds=3600) == 0
+        assert image_store.maybe_prune_orphaned_images(lambda: set(), force=True, min_interval_seconds=3600) == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_unsupported_content_type_corrupt_jpg_and_best_effort_disk_oserror(
+    tmp_path: Path, monkeypatch
+):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", make_fake_public_resolver("cdn.example.com"))
+
+    pdf_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=b"%PDF-1.7", headers={"content-type": "application/pdf"})
+    )
+    with pytest.raises(UnsupportedContentTypeError):
+        await safe_http.fetch_public_bytes(
+            "https://cdn.example.com/recipe.pdf",
+            headers={},
+            max_bytes=1024,
+            allowed_content_types=("text/html", "application/xhtml+xml"),
+            transport=pdf_transport,
+        )
+
+    def fail_disk(_raw: bytes, _ext: str) -> str:
+        raise OSError(28, "No space left on device", "/secret/internal/data/images/tmp.jpg")
+
+    monkeypatch.setattr(image_store, "_write_image_atomic", fail_disk)
+
+    # download_and_store_image raises StorageError; ingest best-effort degrades cleanly to None
+    jpeg_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=SAMPLE_JPEG, headers={"content-type": "image/jpeg"})
+    )
+    with pytest.raises(image_store.StorageError):
+        await image_store.download_and_store_image("https://cdn.example.com/pic.jpg", transport=jpeg_transport)
+
+    async def fail_storage(*_args, **_kwargs):
+        raise image_store.StorageError("Could not save recipe image.")
+
+    monkeypatch.setattr(image_store, "download_and_store_image", fail_storage)
+    monkeypatch.setattr(image_store, "prune_orphaned_images_from_db", lambda: 0)
+    assert (
+        await ingest_service._fetch_thumbnail_best_effort("https://cdn.example.com/pic.jpg", None, "url")
+        is None
+    )
+
+    # Corrupt direct .jpg returning invalid bytes with image/jpeg Content-Type is fetched ONLY ONCE
+    corrupt_calls = 0
+
+    def corrupt_jpg_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal corrupt_calls
+        corrupt_calls += 1
+        return httpx.Response(200, content=b"not-real-jpeg", headers={"content-type": "image/jpeg"})
+
+    with pytest.raises(ValueError, match="supported image format"):
+        await image_store.fetch_and_store_thumbnail_from_url(
+            "https://cdn.example.com/broken.jpg", transport=httpx.MockTransport(corrupt_jpg_handler)
+        )
+    assert corrupt_calls == 1
+
+
+def test_image_route_errors_cookies_read_unicode_width_and_commit_rollback(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+
+    # Unicode superscript width in JSON-LD ImageObject must not crash int()
+    html_unicode_w = """
+    <html><head><script type="application/ld+json">
+    {"@type":"Recipe","name":"Soup","image":[{"@type":"ImageObject","url":"https://cdn.example.com/a.jpg","width":"²"}]}
+    </script></head><body></body></html>
+    """
+    _, node, img_url = scraper.parse_html_content_with_image(html_unicode_w, "https://example.com/")
+    assert node is not None and img_url == "https://cdn.example.com/a.jpg"
+
+    def fail_disk(_raw: bytes, _ext: str) -> str:
+        raise OSError(28, "No space left on device", "/secret/internal/data/images/tmp.jpg")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(image_store, "_write_image_atomic", fail_disk)
+        resp = client.post("/api/images/upload", content=SAMPLE_JPEG, headers={"content-type": "image/jpeg"})
+        assert resp.status_code == 500
+        assert "/secret/internal" not in resp.json()["detail"]
+
+    async def missing_ytdlp(*_args, **_kwargs):
+        raise social_extractor.DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(social_extractor, "extract_social_thumbnail_url", missing_ytdlp)
+        r_missing = client.post("/api/images/fetch", json={"source_url": "https://www.instagram.com/reel/Missing123/"})
+        assert r_missing.status_code == 503
+
+    # CookiesReadError maps to 500 on explicit /images/fetch and is suppressed in best-effort paste ingest
+    async def bad_cookies(*_args, **_kwargs):
+        raise social_extractor.CookiesReadError("Could not read cookies file.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(social_extractor, "extract_social_thumbnail_url", bad_cookies)
+        r_cookies = client.post("/api/images/fetch", json={"source_url": "https://www.instagram.com/reel/CookieErr1/"})
+        assert r_cookies.status_code == 500
+
+    # DB commit failure during recipe thumbnail save rolls back and deletes the newly written orphan image
+    rid, _ = seed_recipe(client)
+    rollback_calls = 0
+    real_rollback = Session.rollback
+
+    def spy_rollback(self):
+        nonlocal rollback_calls
+        rollback_calls += 1
+        return real_rollback(self)
+
+    def fail_commit(self):
+        raise SQLAlchemyError("disk full during commit")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Session, "commit", fail_commit)
+        mp.setattr(Session, "rollback", spy_rollback)
+        with pytest.raises(SQLAlchemyError):
+            client.post(f"/api/recipes/{rid}/thumbnail/upload", content=SAMPLE_PNG, headers={"content-type": "image/png"})
+    assert rollback_calls >= 1
+    assert list(img_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_best_effort_paste_thumbnail_suppresses_cookies_and_timeout_errors(monkeypatch):
+    monkeypatch.setattr(image_store, "prune_orphaned_images_from_db", lambda: 0)
+
+    async def bad_cookies(*_args, **_kwargs):
+        raise social_extractor.CookiesReadError("Could not read cookies file.")
+
+    monkeypatch.setattr(social_extractor, "extract_social_thumbnail_url", bad_cookies)
+    assert await ingest_service._fetch_thumbnail_best_effort(None, "https://www.instagram.com/reel/CookieErr1/", "paste") is None
+
+    async def slow_img(*_args, **_kwargs):
+        raise image_store.ImageDownloadTimeoutError("Timed out while downloading recipe image.")
+
+    monkeypatch.setattr(image_store, "download_and_store_image", slow_img)
+    assert await ingest_service._fetch_thumbnail_best_effort("https://cdn.example.com/slow.jpg", None, "url") is None
+
+
+def test_image_fetch_timeouts_return_504_and_upload_timeout_returns_408(client: TestClient, monkeypatch):
+    async def raise_download_timeout(*_args, **_kwargs):
+        raise image_store.ImageDownloadTimeoutError("Timed out while downloading recipe image.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(image_store, "fetch_and_store_thumbnail_from_url", raise_download_timeout)
+        r_img = client.post("/api/images/fetch", json={"source_url": "https://cdn.example.com/slow.jpg"})
+        assert r_img.status_code == 504
+
+    async def raise_social_timeout(*_args, **_kwargs):
+        raise social_extractor.SocialTimeoutError("Timed out while fetching social video metadata/audio.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(social_extractor, "extract_social_thumbnail_url", raise_social_timeout)
+        r_soc = client.post("/api/images/fetch", json={"source_url": "https://www.instagram.com/reel/SlowReel123/"})
+        assert r_soc.status_code == 504
+
+    async def raise_upload_timeout(_chunks, _content_length=None):
+        raise TimeoutError("Timed out while uploading photo.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(image_store, "read_limited_upload_bytes", raise_upload_timeout)
+        r_up = client.post("/api/images/upload", content=SAMPLE_JPEG, headers={"content-type": "image/jpeg"})
+        assert r_up.status_code == 408
+
+
+@pytest.mark.asyncio
+async def test_image_download_content_type_fast_reject_image_jpg_and_timeout_mapping(tmp_path: Path, monkeypatch):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", make_fake_public_resolver("cdn.example.com"))
+
+    # Per-request httpx.ReadTimeout maps to ImageDownloadTimeoutError (not ValueError 422)
+    def timeout_handler(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("upstream stalled")
+
+    with pytest.raises(image_store.ImageDownloadTimeoutError):
+        await image_store.download_and_store_image(
+            "https://cdn.example.com/stalled.jpg", transport=httpx.MockTransport(timeout_handler)
+        )
+
+    # Non-standard image/jpg Content-Type is accepted on both direct fetch and download_and_store_image
+    jpg_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=SAMPLE_JPEG, headers={"content-type": "image/jpg"})
+    )
+    fname = await image_store.fetch_and_store_thumbnail_from_url("https://cdn.example.com/photo", transport=jpg_transport)
+    assert fname.endswith(".jpg")
+
+    # download_and_store_image rejects text/html via Content-Type before streaming body bytes
+    body_read = False
+
+    class _NeverReadStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal body_read
+            body_read = True
+            yield b"<html>not an image</html>"
+
+    html_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, stream=_NeverReadStream(), headers={"content-type": "text/html"})
+    )
+    with pytest.raises(ValueError, match="Unsupported content type"):
+        await image_store.download_and_store_image("https://cdn.example.com/fake.jpg", transport=html_transport)
+    assert body_read is False
+
+
+def test_prune_orphaned_images_propagates_directory_oserror_to_maybe_prune(tmp_path: Path, monkeypatch):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(image_store, "get_images_dir", lambda *, create=True: img_dir)
+    monkeypatch.setattr(image_store, "_LAST_PRUNE_MONOTONIC", 0.0)
+
+    real_iterdir = Path.iterdir
+
+    def fail_iterdir(self: Path):
+        if self == img_dir:
+            raise PermissionError("EACCES on images dir")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+    with pytest.raises(PermissionError):
+        image_store.prune_orphaned_images(set())
+
+    # maybe_prune_orphaned_images catches the propagated OSError and does NOT arm the 1-hour cooldown
+    assert image_store.maybe_prune_orphaned_images(lambda: set()) == 0
+    assert image_store._LAST_PRUNE_MONOTONIC == 0.0
+
+    # Per-file unlink OSError is skipped while other orphans are still pruned
+    monkeypatch.setattr(Path, "iterdir", real_iterdir)
+    locked = img_dir / ("a" * 32 + ".jpg")
+    removable = img_dir / ("b" * 32 + ".jpg")
+    locked.write_bytes(SAMPLE_JPEG)
+    removable.write_bytes(SAMPLE_JPEG)
+    real_unlink = Path.unlink
+
+    def fail_one_unlink(self: Path, missing_ok: bool = False):
+        if self == locked:
+            raise PermissionError("busy file")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fail_one_unlink)
+    assert image_store.prune_orphaned_images(set(), max_age_seconds=-10) == 1
+    assert locked.exists()
+    assert not removable.exists()

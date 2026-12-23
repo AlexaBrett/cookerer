@@ -8,7 +8,7 @@ import {
   scaleCleanAmount,
   scaleRangeWithSep,
   scaleServingsText,
-} from './scaleFormat.ts';
+} from './scaleFormat';
 
 export {
   clampScaleFactor,
@@ -21,7 +21,7 @@ export {
   SCALE_PRESETS,
   scaleServingsText,
   stepTargetServings,
-} from './scaleFormat.ts';
+} from './scaleFormat';
 
 const INLINE_UNIT_PATTERN = [
   'milligrams?', 'kilograms?', 'kilos?', 'grams?', 'mg', 'kg', 'gr', 'g',

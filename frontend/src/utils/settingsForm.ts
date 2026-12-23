@@ -1,7 +1,7 @@
 import type { SettingsUpdatePayload } from '../api/client';
 import type { SettingsOut } from '../types/recipe';
-import { OPENAI_OFFICIAL_BASE_URL, resolveInitialProviderTab, type ProviderTabId } from './audioTranscriptionStatus.ts';
-import { parseUrl } from './recipeHelpers.ts';
+import { OPENAI_OFFICIAL_BASE_URL, resolveInitialProviderTab, type ProviderTabId } from './audioTranscriptionStatus';
+import { parseUrl } from './recipeHelpers';
 
 export interface SettingsFormValues {
   providerTab: ProviderTabId;
