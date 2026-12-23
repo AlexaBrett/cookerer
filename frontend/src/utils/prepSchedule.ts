@@ -7,8 +7,8 @@ import {
   type PrepBowlGroup,
 } from './prepBowlThemes.ts';
 
-export const DEFAULT_PREP_TASK_MINUTES = 3;
-export const MUST_BE_UPFRONT_RE =
+const DEFAULT_PREP_TASK_MINUTES = 3;
+const MUST_BE_UPFRONT_RE =
   /\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|preheat(?:ed|ing|s)?|overnight|thaw(?:ed|ing|s)?|defrost(?:ed|ing|s)?|refrigerat(?:e[ds]?|ing|ion)|chill(?:ed|ing|s)?|proof(?:ed|ing|s)?)\b/i;
 
 export function formatPrepMinutes(minutes: number | null | undefined): string {
@@ -139,7 +139,7 @@ export function buildPrepAsYouGoPlanWithGroups(
 ): PrepAsYouGoPlan {
   const bowlBadgeByTaskId = buildBowlBadgeByTaskId(hasBowls, groups);
   const upfrontBowls = new Set(
-    tasks.filter((t) => normBowlKey(t.bowl) && MUST_BE_UPFRONT_RE.test(`${t.bowl ?? ''} ${t.text}`)).map((t) => normBowlKey(t.bowl))
+    tasks.filter((t) => normBowlKey(t.bowl) && isAdvancePrepTask(t)).map((t) => normBowlKey(t.bowl))
   );
   const lookup = buildStepLookup(steps);
   const hasSchedule = tasks.some((t) => t.jit_placement === 'upfront' || t.jit_placement === 'during_step');
@@ -150,7 +150,7 @@ export function buildPrepAsYouGoPlanWithGroups(
   for (const task of tasks) {
     const taskMins = task.estimated_minutes != null && task.estimated_minutes >= 1 ? task.estimated_minutes : DEFAULT_PREP_TASK_MINUTES;
     const bowlKey = normBowlKey(task.bowl);
-    const mustBeUpfront = (Boolean(bowlKey) && upfrontBowls.has(bowlKey)) || MUST_BE_UPFRONT_RE.test(`${task.bowl ?? ''} ${task.text}`);
+    const mustBeUpfront = (Boolean(bowlKey) && upfrontBowls.has(bowlKey)) || isAdvancePrepTask(task);
     if (!mustBeUpfront && tryAssignDuringStep(task, taskMins, steps.length, lookup, bowlBadgeByTaskId, duringStepTasks)) {
       continue;
     }

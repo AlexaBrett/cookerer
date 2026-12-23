@@ -1,38 +1,48 @@
-import type { RefObject } from 'react';
+import { memo } from 'react';
+import { ActionIcon, Badge, Button, SegmentedControl } from '@mantine/core';
 import { ArrowLeft, BellOff, Bot, Clock, Flame, ListChecks, Scale, Sun, X } from 'lucide-react';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
-import { Badge, Button, MiseEnPlaceToggle } from '../ui';
+import { MiseEnPlaceToggle } from '../ui';
 import type { CookStage } from '../CookModeView';
 
-interface CookModeHeaderProps {
-  recipeTitle: string;
-  versionNumber: number;
-  scaleFactor?: number;
-  scaledServingsLabel?: string;
-  stage: CookStage;
-  onStageChange: (stage: CookStage) => void;
-  miseEnPlaceEnabled: boolean;
-  onToggleMiseEnPlace: (enabled: boolean) => void;
-  useCookbookProse: boolean;
-  wakeLockActive: boolean;
-  ringingTimerCount: number;
-  runningTimerCount: number;
-  finishedTimerCount: number;
-  onDismissAllRinging: () => void;
-  donePrepChecklist: number;
-  totalPrepChecklist: number;
-  doneStepsCount: number;
-  localStepsCount: number;
-  activeStepsCount: number;
-  hasChat: boolean;
-  chatIsStreaming: boolean;
-  chatMessageCount: number;
-  showChatDrawer: boolean;
-  chatToggleBtnRef: RefObject<HTMLButtonElement | null>;
-  onToggleChatDrawer: () => void;
-  showKitchenTools: boolean;
-  kitchenToolsToggleBtnRef: RefObject<HTMLButtonElement | null>;
-  onToggleKitchenTools: () => void;
+export interface CookModeHeaderProps {
+  recipe: {
+    title: string;
+    versionNumber: number;
+    scaleFactor?: number;
+    scaledServingsLabel?: string;
+  };
+  viewMode: {
+    stage: CookStage;
+    onStageChange: (stage: CookStage) => void;
+    miseEnPlaceEnabled: boolean;
+    onToggleMiseEnPlace: (enabled: boolean) => void;
+    useCookbookProse: boolean;
+    wakeLockActive: boolean;
+  };
+  timers: {
+    ringingCount: number;
+    runningCount: number;
+    finishedCount: number;
+    onDismissAllRinging: () => void;
+  };
+  progress: {
+    donePrep: number;
+    totalPrep: number;
+    doneSteps: number;
+    activeSteps: number;
+  };
+  chatDrawer: {
+    enabled: boolean;
+    isStreaming: boolean;
+    messageCount: number;
+    open: boolean;
+    onToggle: () => void;
+  };
+  kitchenTools: {
+    open: boolean;
+    onToggle: () => void;
+  };
   onRequestClose: () => void;
 }
 
@@ -47,16 +57,16 @@ function HeaderTimerStatus({
       <button
         type="button"
         onClick={() => { onDismissAllRinging(); onOpenCookStage(); }}
-        className="inline-flex animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-600 px-2.5 py-0.5 font-mono font-semibold text-white shadow-xs hover:bg-emerald-700"
+        className="inline-flex min-h-6 animate-pulse items-center gap-1 rounded-full border border-emerald-400 bg-emerald-700 px-2.5 py-1 font-mono font-semibold text-white shadow-xs hover:bg-emerald-800 focus-ring"
       >
         <BellOff className="h-3 w-3" /> Silence ({ringingTimerCount} done!)
       </button>
     );
   }
   if (runningTimerCount === 0 && finishedTimerCount === 0) return null;
-  const doneCls = finishedTimerCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-terracotta/30 bg-terracotta-soft text-terracotta';
+  const doneCls = finishedTimerCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-terracotta/30 bg-terracotta-soft text-terracotta-dark';
   return (
-    <button type="button" onClick={onOpenCookStage} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${doneCls}`}>
+    <button type="button" onClick={onOpenCookStage} className={`inline-flex min-h-6 items-center gap-1 rounded-full border px-2 py-1 font-mono focus-ring ${doneCls}`}>
       <Clock className="h-3 w-3" />
       {finishedTimerCount > 0 ? `${finishedTimerCount} timer done!` : `${runningTimerCount} running`}
     </button>
@@ -77,112 +87,143 @@ function HeaderScaleBadge({
       aria-label={`Adjust recipe scale (currently ${label}${scaledServingsLabel ? `, ${scaledServingsLabel}` : ''})`}
       onClick={onOpenTools}
       title="Adjust or reset live recipe scale"
-      className="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-terracotta-dark hover:bg-terracotta-tint"
+      className="inline-flex min-h-6 max-w-[160px] items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2 py-1 font-mono text-2xs font-semibold text-terracotta-dark hover:bg-terracotta-tint focus-ring"
     >
       <span className="truncate">{label}{scaledServingsLabel ? ` · ${scaledServingsLabel}` : ''}</span>
     </button>
   );
 }
 
-function resolveToolsButtonVariant(showKitchenTools: boolean, scaled: boolean) {
-  if (showKitchenTools) return 'softSage' as const;
-  return scaled ? 'softTerracotta' as const : 'secondary' as const;
+function resolveToolsAriaLabel(scaled: boolean, scaleFactor: number, open: boolean): string {
+  if (scaled) return `Scaled ${formatScaleFactor(scaleFactor)} — ${open ? 'hide' : 'open'} Scale & Convert`;
+  return open ? 'Hide Scale & Convert' : 'Open Scale & Convert';
 }
 
-export function CookModeHeader({
-  recipeTitle, versionNumber, scaleFactor = 1, scaledServingsLabel, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
-  useCookbookProse, wakeLockActive, ringingTimerCount, runningTimerCount, finishedTimerCount,
-  onDismissAllRinging, donePrepChecklist, totalPrepChecklist, doneStepsCount, localStepsCount,
-  activeStepsCount, hasChat, chatIsStreaming, chatMessageCount, showChatDrawer, chatToggleBtnRef,
-  onToggleChatDrawer, showKitchenTools, kitchenToolsToggleBtnRef, onToggleKitchenTools, onRequestClose,
+function resolveToolsButtonStyle(open: boolean, scaled: boolean) {
+  if (open) return { variant: 'light' as const, color: 'sage' };
+  if (scaled) return { variant: 'light' as const, color: 'terracotta' };
+  return { variant: 'default' as const, color: undefined };
+}
+
+function HeaderRightActions({
+  scaled, scaleFactor, kitchenTools, chatDrawer, viewMode, onRequestClose,
+}: Pick<CookModeHeaderProps, 'kitchenTools' | 'chatDrawer' | 'viewMode' | 'onRequestClose'> & { scaled: boolean; scaleFactor: number }) {
+  const toolsStyle = resolveToolsButtonStyle(kitchenTools.open, scaled);
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        variant={toolsStyle.variant}
+        color={toolsStyle.color}
+        size="xs"
+        className="h-9"
+        title="Scale & Convert"
+        aria-expanded={kitchenTools.open}
+        aria-label={resolveToolsAriaLabel(scaled, scaleFactor, kitchenTools.open)}
+        onClick={kitchenTools.onToggle}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Scale className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
+        </span>
+      </Button>
+      {chatDrawer.enabled && (
+        <Button
+          variant={chatDrawer.open ? 'light' : 'default'}
+          color={chatDrawer.open ? 'terracotta' : undefined}
+          size="xs"
+          className="h-9"
+          aria-expanded={chatDrawer.open}
+          aria-label={chatDrawer.open ? 'Close Chef Chat' : 'Open Chef Chat'}
+          onClick={chatDrawer.onToggle}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Bot className={`h-4 w-4 ${chatDrawer.isStreaming ? 'animate-pulse text-terracotta' : ''}`} aria-hidden="true" />
+            <span className="hidden sm:inline">Chef Chat</span>
+            {chatDrawer.messageCount > 0 && <span className="rounded-full bg-sand px-1.5 py-0.5 font-mono text-2xs text-ink">{chatDrawer.messageCount}</span>}
+          </span>
+        </Button>
+      )}
+      <MiseEnPlaceToggle enabled={viewMode.miseEnPlaceEnabled} onChange={viewMode.onToggleMiseEnPlace} surface="cream" />
+      <Button variant="default" size="sm" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode">
+        <span className="inline-flex items-center gap-1.5">
+          <X className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Exit</span>
+        </span>
+      </Button>
+    </div>
+  );
+}
+
+export const CookModeHeader = memo(function CookModeHeader({
+  recipe, viewMode, timers, progress, chatDrawer, kitchenTools, onRequestClose,
 }: CookModeHeaderProps) {
-  const backToPrepare = miseEnPlaceEnabled && stage === 'cook';
+  const scaleFactor = recipe.scaleFactor ?? 1;
+  const backToPrepare = viewMode.miseEnPlaceEnabled && viewMode.stage === 'cook';
   const backLabel = backToPrepare ? 'Back to Prepare' : 'Back to recipe';
   const scaled = isScaled(scaleFactor);
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-warm bg-white px-4 py-2.5 sm:px-6">
       <div className="flex min-w-0 max-w-[200px] items-center gap-2.5 sm:max-w-xs lg:max-w-sm">
-        <Button
-          variant="secondary" size="icon"
-          onClick={() => (backToPrepare ? onStageChange('prep') : onRequestClose())}
+        <ActionIcon
+          variant="default" size="lg"
+          onClick={() => (backToPrepare ? viewMode.onStageChange('prep') : onRequestClose())}
           aria-label={backLabel} title={backLabel}
-          icon={<ArrowLeft className="h-4 w-4" />}
-        />
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </ActionIcon>
         <div className="min-w-0">
-          <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink">{recipeTitle}</h2>
+          <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink">{recipe.title}</h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-            <span className="font-mono">v{versionNumber}</span>
+            <span className="font-mono">v{recipe.versionNumber}</span>
             <HeaderScaleBadge
               scaleFactor={scaleFactor}
-              scaledServingsLabel={scaledServingsLabel}
-              showKitchenTools={showKitchenTools}
-              onOpenTools={onToggleKitchenTools}
+              scaledServingsLabel={recipe.scaledServingsLabel}
+              showKitchenTools={kitchenTools.open}
+              onOpenTools={kitchenTools.onToggle}
             />
-            {wakeLockActive && <Badge tone="amber"><Sun className="h-3 w-3" /> Screen awake</Badge>}
+            {viewMode.wakeLockActive && <Badge variant="light" color="yellow" size="sm" leftSection={<Sun className="h-3 w-3" />}>Screen awake</Badge>}
             <HeaderTimerStatus
-              ringingTimerCount={ringingTimerCount} runningTimerCount={runningTimerCount}
-              finishedTimerCount={finishedTimerCount} onDismissAllRinging={onDismissAllRinging}
-              onOpenCookStage={() => onStageChange('cook')}
+              ringingTimerCount={timers.ringingCount} runningTimerCount={timers.runningCount}
+              finishedTimerCount={timers.finishedCount} onDismissAllRinging={timers.onDismissAllRinging}
+              onOpenCookStage={() => viewMode.onStageChange('cook')}
             />
           </div>
         </div>
       </div>
 
-      {miseEnPlaceEnabled ? (
-        <div className="flex rounded-xl border border-border-warm bg-cream p-1">
-          {([
-            { id: 'prep', label: '1. Prepare', icon: ListChecks, activeCls: 'bg-sage text-white shadow-sm', count: `${donePrepChecklist}/${totalPrepChecklist}` },
-            { id: 'cook', label: '2. Cook', icon: Flame, activeCls: 'bg-terracotta text-white shadow-sm', count: `${doneStepsCount}/${localStepsCount}` },
-          ] as const).map(({ id: sId, label, icon: Icon, activeCls, count }) => (
-            <button
-              key={sId} type="button" aria-pressed={stage === sId} onClick={() => onStageChange(sId)}
-              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${stage === sId ? activeCls : 'text-ink-muted hover:text-ink'}`}
-            >
-              <Icon className="h-4 w-4" />{label}
-              <span className="ml-1 rounded-full bg-black/15 px-1.5 py-0.5 font-mono text-[11px]">{count}</span>
-            </button>
-          ))}
-        </div>
+      {viewMode.miseEnPlaceEnabled ? (
+        <SegmentedControl
+          size="xs"
+          color={viewMode.stage === 'prep' ? 'sage' : 'terracotta'}
+          value={viewMode.stage}
+          onChange={(v) => viewMode.onStageChange(v as CookStage)}
+          aria-label="Cook mode stage"
+          data={[
+            {
+              value: 'prep',
+              label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />1. Prepare <span className="font-mono text-2xs">{progress.donePrep}/{progress.totalPrep}</span></span>,
+            },
+            {
+              value: 'cook',
+              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs">{progress.doneSteps}/{progress.activeSteps}</span></span>,
+            },
+          ]}
+        />
       ) : (
-        <Badge tone="terracotta" size="md">
-          <Flame className="h-3.5 w-3.5" />{useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'}
-          <span className="rounded-full bg-terracotta/15 px-1.5 py-0.5 font-mono text-[11px]">{doneStepsCount}/{activeStepsCount}</span>
+        <Badge variant="light" color="terracotta" size="lg" leftSection={<Flame className="h-3.5 w-3.5" />}>
+          {viewMode.useCookbookProse ? 'Cookbook Mode' : 'Prep as You Go'} · {progress.doneSteps}/{progress.activeSteps}
         </Badge>
       )}
 
-      <div className="flex items-center gap-2">
-        <Button
-          ref={kitchenToolsToggleBtnRef}
-          variant={resolveToolsButtonVariant(showKitchenTools, scaled)} size="sm" className="h-9"
-          title="Scale & Convert"
-          aria-expanded={showKitchenTools}
-          aria-label={
-            scaled
-              ? `Scaled ${formatScaleFactor(scaleFactor)} — ${showKitchenTools ? 'hide' : 'open'} Scale & Convert`
-              : (showKitchenTools ? 'Hide Scale & Convert' : 'Open Scale & Convert')
-          }
-          onClick={onToggleKitchenTools}
-          icon={<Scale className="h-4 w-4" aria-hidden="true" />}
-        >
-          <span className="hidden md:inline">{scaled ? `Scaled ${formatScaleFactor(scaleFactor)}` : 'Scale & Convert'}</span>
-        </Button>
-        {hasChat && (
-          <Button
-            ref={chatToggleBtnRef} variant={showChatDrawer ? 'softTerracotta' : 'secondary'} size="sm" className="h-9"
-            aria-expanded={showChatDrawer} aria-label={showChatDrawer ? 'Close Chef Chat' : 'Open Chef Chat'}
-            onClick={onToggleChatDrawer}
-            icon={<Bot className={`h-4 w-4 ${chatIsStreaming ? 'animate-pulse text-terracotta' : ''}`} />}
-          >
-            <span className="hidden sm:inline">Chef Chat</span>
-            {chatMessageCount > 0 && <span className="rounded-full bg-sand px-1.5 py-0.5 font-mono text-[10px] text-ink">{chatMessageCount}</span>}
-          </Button>
-        )}
-        <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={onToggleMiseEnPlace} surface="cream" />
-        <Button variant="secondary" size="md" className="h-9" onClick={onRequestClose} aria-label="Exit cook mode" icon={<X className="h-4 w-4" />}>
-          <span className="hidden sm:inline">Exit</span>
-        </Button>
-      </div>
+      <HeaderRightActions
+        scaled={scaled}
+        scaleFactor={scaleFactor}
+        kitchenTools={kitchenTools}
+        chatDrawer={chatDrawer}
+        viewMode={viewMode}
+        onRequestClose={onRequestClose}
+      />
     </header>
   );
-}
+});

@@ -101,11 +101,26 @@ export interface CompareVersionsOut {
 export interface IngestParseResponse {
   source_type: 'paste' | 'url'; source_url: string | null; source_raw: string;
   extraction_method: string; image_filename?: string | null; image_url?: string | null; data: RecipeData;
+  parity_verified?: boolean; parity_notes?: string[];
+}
+
+export interface GeneratedPrepPayload {
+  prep_tasks: PrepTaskItem[];
+  steps?: StepItem[] | null;
+  cookbook_steps?: StepItem[] | null;
+  parity_verified?: boolean;
+  parity_notes?: string[];
+}
+
+export interface StandaloneImageOut {
+  image_filename: string;
+  image_url: string;
 }
 
 export interface DraftVersionResponse {
   base_version_id: string; base_version_number: number; proposed_data: RecipeData;
   suggested_label?: string; change_summary: string; diff: RecipeDiff; incremental_diff?: RecipeDiff | null;
+  parity_verified?: boolean; parity_notes?: string[];
 }
 
 export interface ChatTurn { role: 'user' | 'assistant'; content: string; }
@@ -127,8 +142,7 @@ interface HealthTarget {
 
 export interface HealthResponse {
   status: string;
-  llm?: HealthTarget & { provider: LLMProvider; target: string };
-  ollama: HealthTarget & { base_url: string };
+  llm: HealthTarget & { provider: LLMProvider; target: string };
 }
 
 export interface SettingsOut {
@@ -139,9 +153,9 @@ export interface SettingsOut {
   whisper_base_url: string; whisper_model: string; whisper_api_key_set: boolean;
   cookies_file_present: boolean; ytdlp_cookies_path: string; database_path: string;
   env_defaults: {
-    llm_provider?: LLMProvider; ollama_base_url: string; ollama_model: string;
-    gemini_model?: string; openai_base_url?: string; openai_model?: string; anthropic_model?: string;
-    whisper_base_url?: string; whisper_model?: string;
+    llm_provider: LLMProvider; ollama_base_url: string; ollama_model: string;
+    gemini_model: string; openai_base_url: string; openai_model: string; anthropic_model: string;
+    whisper_base_url: string; whisper_model: string;
   };
 }
 

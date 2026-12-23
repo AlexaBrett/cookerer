@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ActionIcon, Button, Indicator, MantineProvider, Paper, Skeleton } from '@mantine/core';
+import { ModalsProvider, modals } from '@mantine/modals';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
-import { Button, Card, MiseEnPlaceToggle } from './components/ui';
+import { MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
-import { ImportRecipePage } from './pages/ImportRecipePage';
-import { RecipeDetailPage } from './pages/RecipeDetailPage';
-import { RecipeUpdatePage } from './pages/RecipeUpdatePage';
-import { SettingsPage } from './pages/SettingsPage';
+import { cssVariablesResolver, theme } from './theme';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
+
+const ImportRecipePage = lazy(() => import('./pages/ImportRecipePage').then((m) => ({ default: m.ImportRecipePage })));
+const RecipeDetailPage = lazy(() => import('./pages/RecipeDetailPage').then((m) => ({ default: m.RecipeDetailPage })));
+const RecipeUpdatePage = lazy(() => import('./pages/RecipeUpdatePage').then((m) => ({ default: m.RecipeUpdatePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const PROVIDER_NAMES = {
   ollama: 'Ollama',
@@ -23,7 +27,7 @@ const PROVIDER_NAMES = {
 
 function getLlmStatus(health: HealthResponse | null) {
   if (!health) return null;
-  const llm = health.llm ?? { provider: 'ollama' as const, target: health.ollama.base_url, ...health.ollama };
+  const llm = health.llm;
   const name = PROVIDER_NAMES[llm.provider] ?? 'LLM';
   if (!llm.reachable) {
     const missingKey = (llm.provider === 'gemini' || llm.provider === 'anthropic') && Boolean(llm.error?.toLowerCase().includes('not configured'));
@@ -62,7 +66,7 @@ function HeaderNav({
   return (
     <nav className="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
       {llmStatus && !llmStatus.healthy && (
-        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${llmStatus.pill}`}>
+        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex min-h-6 min-w-6 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-ring ${llmStatus.pill}`}>
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
           <span className="hidden md:inline">{llmStatus.label}</span>
         </Link>
@@ -71,28 +75,40 @@ function HeaderNav({
       <MiseEnPlaceToggle enabled={miseEnPlaceEnabled} onChange={onToggleMiseEnPlace} />
 
       {recipeActions ? (
-        <Button variant="sage" size="sm" onClick={recipeActions.onStartCooking} icon={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
+        <Button color="sage" size="xs" onClick={recipeActions.onStartCooking} leftSection={miseEnPlaceEnabled ? <ChefHat className="h-4 w-4" aria-hidden="true" /> : <Flame className="h-4 w-4" aria-hidden="true" />}>
           <span className="hidden sm:inline">{miseEnPlaceEnabled ? 'Prepare & Cook' : 'Start Cooking'}</span>
           <span className="sm:hidden">Cook</span>
         </Button>
       ) : (
-        <Link to="/import" aria-current={isImportPage ? 'page' : undefined} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-2xs transition ${isImportPage ? 'bg-ink text-white' : 'bg-terracotta text-white hover:bg-terracotta-dark'}`}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span className="sr-only sm:not-sr-only">Add Recipe</span>
-        </Link>
+        <Button component={Link} to="/import" aria-current={isImportPage ? 'page' : undefined} color={isImportPage ? 'ink.9' : 'terracotta'} size="xs">
+          <span className="inline-flex items-center gap-1.5">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Add Recipe</span>
+          </span>
+        </Button>
       )}
 
-      <Link
-        to="/settings" aria-current={isSettingsPage ? 'page' : undefined}
-        aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
-        title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
-          isSettingsPage ? 'border-ink bg-ink text-white' : 'border-border-warm bg-white text-ink-muted hover:bg-sand hover:text-ink'
-        }`}
+      <Indicator
+        disabled={!llmStatus}
+        color={llmStatus?.healthy ? 'teal' : llmStatus?.dot.includes('amber') ? 'yellow' : 'red'}
+        size={8}
+        offset={5}
+        withBorder
       >
-        <Settings className="h-4 w-4" aria-hidden="true" />
-        {llmStatus && <span aria-hidden="true" className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${isSettingsPage ? 'ring-ink' : 'ring-white'} ${llmStatus.dot}`} />}
-      </Link>
+        <ActionIcon
+          component={Link}
+          to="/settings"
+          aria-current={isSettingsPage ? 'page' : undefined}
+          aria-label={llmStatus ? `Settings (${llmStatus.title})` : 'Settings'}
+          title={llmStatus ? `Settings · ${llmStatus.title}` : 'Settings'}
+          variant={isSettingsPage ? 'filled' : 'default'}
+          color={isSettingsPage ? 'ink.9' : undefined}
+          size={36}
+          radius="md"
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </ActionIcon>
+      </Indicator>
     </nav>
   );
 }
@@ -100,7 +116,7 @@ function HeaderNav({
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const qc = useQueryClient();
-  const prevPathRef = useRef(location.pathname);
+  const prevLocRef = useRef({ pathname: location.pathname, search: location.search });
   const [miseEnPlaceEnabled, setMiseEnPlaceEnabled] = useMiseEnPlacePreference();
   const [recipeActions, setRecipeActions] = useState<RecipeHeaderActions | null>(null);
 
@@ -112,10 +128,13 @@ function Layout({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
-    if (prevPathRef.current === location.pathname) return;
-    prevPathRef.current = location.pathname;
-    void qc.invalidateQueries({ queryKey: queryKeys.health });
-  }, [location.pathname, qc]);
+    const prev = prevLocRef.current;
+    const pathChanged = prev.pathname !== location.pathname;
+    if (!pathChanged && prev.search === location.search) return;
+    prevLocRef.current = { pathname: location.pathname, search: location.search };
+    modals.closeAll();
+    if (pathChanged) void qc.invalidateQueries({ queryKey: queryKeys.health });
+  }, [location.pathname, location.search, qc]);
 
   const llmStatus = getLlmStatus(healthQuery.isError ? null : healthQuery.data ?? null);
 
@@ -124,7 +143,7 @@ function Layout({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen bg-cream">
         <header className="sticky top-0 z-30 border-b border-border-warm bg-cream/92 backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6">
-            <Link to="/" aria-label="Cookerer — Cookbook home" className="group flex shrink-0 items-center gap-2.5 rounded-xl py-0.5 pr-1 transition">
+            <Link to="/" aria-label="Cookerer — Cookbook home" className="group flex shrink-0 items-center gap-2.5 rounded-xl py-0.5 pr-1 transition focus-ring">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-terracotta text-white shadow-xs transition group-hover:bg-terracotta-dark">
                 <ChefHat className="h-5 w-5" />
               </span>
@@ -139,7 +158,11 @@ function Layout({ children }: { children: React.ReactNode }) {
             />
           </div>
         </header>
-        <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">{children}</main>
+        <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
+          <RouteErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+            <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+          </RouteErrorBoundary>
+        </main>
       </div>
     </RecipeHeaderContext.Provider>
   );
@@ -147,29 +170,77 @@ function Layout({ children }: { children: React.ReactNode }) {
 
 function NotFoundPage() {
   return (
-    <Card padding="lg" className="mx-auto max-w-md text-center">
+    <Paper withBorder p="xl" className="mx-auto max-w-md text-center">
       <h1 className="font-display text-2xl font-semibold text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-muted">The page you requested does not exist.</p>
-      <Link to="/" className="mt-4 inline-block rounded-xl bg-terracotta px-4 py-2 text-sm font-semibold text-white hover:bg-terracotta-dark">Back to Cookbook</Link>
-    </Card>
+      <Button component={Link} to="/" className="mt-4">Back to Cookbook</Button>
+    </Paper>
   );
+}
+
+function RouteFallback() {
+  return (
+    <div className="space-y-4">
+      <Skeleton height={40} width={224} radius="md" />
+      <Skeleton height={288} radius="lg" />
+    </div>
+  );
+}
+
+class RouteErrorBoundary extends Component<{ children: ReactNode; resetKey: string }, { hasError: boolean }> {
+  override state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Route rendering failed:', error, info.componentStack);
+  }
+
+  override componentDidUpdate(prevProps: { resetKey: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <Paper withBorder p="xl" className="mx-auto max-w-md border-border-warm text-center">
+          <h1 className="font-display text-2xl font-semibold text-ink">Couldn&apos;t load this page</h1>
+          <p className="mt-2 text-sm text-ink-muted">
+            A network glitch or app update interrupted loading. Reload to get the latest version.
+          </p>
+          <Button className="mt-4" onClick={() => window.location.reload()}>
+            Reload Page
+          </Button>
+        </Paper>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<CookbookPage />} />
-            <Route path="/import" element={<ImportRecipePage />} />
-            <Route path="/recipes/:id" element={<RecipeDetailPage />} />
-            <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Layout>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme="light">
+      <ModalsProvider>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <Layout>
+              <Routes>
+                <Route path="/" element={<CookbookPage />} />
+                <Route path="/import" element={<ImportRecipePage />} />
+                <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+                <Route path="/recipes/:id/update" element={<RecipeUpdatePage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </Layout>
+          </BrowserRouter>
+        </QueryClientProvider>
+      </ModalsProvider>
+    </MantineProvider>
   );
 }

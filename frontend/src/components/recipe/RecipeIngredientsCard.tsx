@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { Badge, Button, Paper } from '@mantine/core';
 import { ArrowLeftRight, ArrowUpDown, Clock, ExternalLink, RotateCcw, Users } from 'lucide-react';
 import type { IngredientItem, RecipeData } from '../../types/recipe';
 import type { IngredientBowlBadge } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { UnitConverterCard } from '../cook/KitchenToolsPanel';
-import { Badge, BowlPill, Button, Card } from '../ui';
+import { BowlPill } from '../ui';
 import { RecipeScaleControls } from './RecipeScaleControls';
 
 interface RecipeMetadataBarProps {
@@ -23,7 +24,7 @@ export function RecipeMetadataBar({
   if (!hasMetadata) return null;
 
   return (
-    <Card padding="none" className="flex flex-wrap items-center gap-4 px-5 py-3.5 text-sm">
+    <Paper withBorder className="flex flex-wrap items-center gap-4 px-5 py-3.5 text-sm">
       {data.servings && (
         <span className="inline-flex items-center gap-1.5 text-ink">
           <Users className="h-4 w-4 text-terracotta" />
@@ -35,12 +36,12 @@ export function RecipeMetadataBar({
       )}
       {scaled && (
         <span className="inline-flex items-center gap-1.5">
-          <Badge tone="terracotta" mono>{formatScaleFactor(scaleFactor)} scaled</Badge>
+          <Badge variant="light" color="terracotta" size="sm" className="font-mono">{formatScaleFactor(scaleFactor)} scaled</Badge>
           <button
             type="button"
             onClick={onResetScale}
             aria-label="Reset recipe scale to 1×"
-            className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink"
+            className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-ink-muted hover:text-ink focus-ring"
             title="Reset to original 1× recipe"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" /> Reset
@@ -64,12 +65,12 @@ export function RecipeMetadataBar({
           href={safeSourceUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-terracotta hover:underline"
+          className="ml-auto inline-flex items-center gap-1 rounded-sm text-xs font-medium text-terracotta hover:underline focus-ring"
         >
           Source <ExternalLink className="h-3 w-3" />
         </a>
       )}
-    </Card>
+    </Paper>
   );
 }
 
@@ -86,11 +87,6 @@ interface RecipeIngredientsCardProps {
 
 type IngredientToolPanel = 'scale' | 'convert' | null;
 
-function resolveScaleButtonVariant(open: boolean, scaled: boolean) {
-  if (open) return 'softSage' as const;
-  return scaled ? 'softTerracotta' as const : 'secondary' as const;
-}
-
 export function RecipeIngredientsCard({
   baseServings, scaleFactor, onScaleChange, totalCount,
   groupedIngredients, ingredientBowls, miseEnPlaceEnabled, onDraftScaled,
@@ -100,7 +96,7 @@ export function RecipeIngredientsCard({
   const toggleTool = (tool: Exclude<IngredientToolPanel, null>) => setOpenTool((cur) => (cur === tool ? null : tool));
 
   return (
-    <Card as="section" padding="lg" className="space-y-4">
+    <Paper component="section" withBorder p="lg" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-baseline gap-2.5">
           <h2 className="font-display text-xl font-semibold text-ink">Ingredients</h2>
@@ -108,20 +104,22 @@ export function RecipeIngredientsCard({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
-            variant={resolveScaleButtonVariant(openTool === 'scale', scaled)}
-            size="xs"
+            variant={openTool === 'scale' || scaled ? 'light' : 'default'}
+            color={openTool === 'scale' ? 'sage' : scaled ? 'terracotta' : undefined}
+            size="compact-xs"
             aria-expanded={openTool === 'scale'}
             onClick={() => toggleTool('scale')}
-            icon={<ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />}
+            leftSection={<ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />}
           >
             {scaled ? `Scale · ${formatScaleFactor(scaleFactor)}` : 'Scale'}
           </Button>
           <Button
-            variant={openTool === 'convert' ? 'softSage' : 'secondary'}
-            size="xs"
+            variant={openTool === 'convert' ? 'light' : 'default'}
+            color={openTool === 'convert' ? 'sage' : undefined}
+            size="compact-xs"
             aria-expanded={openTool === 'convert'}
             onClick={() => toggleTool('convert')}
-            icon={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
+            leftSection={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
           >
             Unit Converter
           </Button>
@@ -166,6 +164,6 @@ export function RecipeIngredientsCard({
           </ul>
         </div>
       ))}
-    </Card>
+    </Paper>
   );
 }

@@ -1,5 +1,5 @@
 export type KitchenUnit =
-  | 'g' | 'kg' | 'oz' | 'lb'
+  | 'mg' | 'g' | 'kg' | 'oz' | 'lb'
   | 'ml' | 'l' | 'tsp' | 'tbsp' | 'fl oz' | 'cup' | 'metric cup' | 'pt' | 'uk pt' | 'qt'
   | 'c' | 'f';
 
@@ -10,6 +10,7 @@ export interface KitchenUnitOption {
 }
 
 export const KITCHEN_UNIT_OPTIONS: readonly KitchenUnitOption[] = [
+  { id: 'mg', label: 'mg', group: 'weight' },
   { id: 'g', label: 'g (grams)', group: 'weight' },
   { id: 'kg', label: 'kg', group: 'weight' },
   { id: 'oz', label: 'oz', group: 'weight' },
@@ -34,8 +35,8 @@ export interface IngredientDensityOption {
   gramsPerCup: number;
 }
 
-export const US_CUP_ML = 236.5882365;
-export const METRIC_CUP_ML = 250.0;
+const US_CUP_ML = 236.5882365;
+const METRIC_CUP_ML = 250.0;
 
 // Aligned 1:1 with backend/app/services/kitchen_math/densities.py (USDA FoodData Central & King Arthur Baking).
 export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
@@ -43,32 +44,48 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'milk', label: 'Milk', gramsPerCup: 244 },
   { id: 'stock', label: 'Stock / Broth', gramsPerCup: 240 },
   { id: 'flour_ap', label: 'All-purpose / Plain flour', gramsPerCup: 120 },
+  { id: 'flour_00', label: '00 pizza / pasta flour', gramsPerCup: 120 },
+  { id: 'flour_self_raising', label: 'Self-raising flour', gramsPerCup: 120 },
   { id: 'flour_bread', label: 'Bread / Strong flour', gramsPerCup: 127 },
   { id: 'flour_whole', label: 'Whole wheat / Wholemeal flour', gramsPerCup: 120 },
   { id: 'flour_cake', label: 'Cake flour', gramsPerCup: 114 },
   { id: 'flour_almond', label: 'Almond flour / Ground almonds', gramsPerCup: 96 },
   { id: 'flour_rice', label: 'Rice flour', gramsPerCup: 158 },
   { id: 'flour_gram', label: 'Gram / Chickpea flour', gramsPerCup: 92 },
+  { id: 'flour_oat', label: 'Oat flour', gramsPerCup: 92 },
+  { id: 'flour_potato', label: 'Potato flour', gramsPerCup: 160 },
+  { id: 'semolina', label: 'Semolina', gramsPerCup: 167 },
+  { id: 'cornmeal', label: 'Cornmeal / Polenta', gramsPerCup: 150 },
   { id: 'sugar_white', label: 'Granulated / Caster sugar', gramsPerCup: 200 },
   { id: 'sugar_brown', label: 'Brown sugar (packed)', gramsPerCup: 213 },
   { id: 'sugar_icing', label: 'Icing / Powdered sugar', gramsPerCup: 120 },
   { id: 'butter', label: 'Butter', gramsPerCup: 227 },
   { id: 'ghee', label: 'Ghee', gramsPerCup: 205 },
   { id: 'oil_olive', label: 'Olive oil', gramsPerCup: 216 },
+  { id: 'oil_coconut', label: 'Coconut oil', gramsPerCup: 218 },
   { id: 'oil_neutral', label: 'Vegetable / Neutral oil', gramsPerCup: 218 },
   { id: 'cream', label: 'Heavy / Double cream', gramsPerCup: 238 },
+  { id: 'cream_single', label: 'Single cream', gramsPerCup: 240 },
+  { id: 'cream_coconut', label: 'Coconut cream', gramsPerCup: 240 },
   { id: 'cream_whipped', label: 'Whipped cream', gramsPerCup: 120 },
+  { id: 'ice_cream', label: 'Ice cream', gramsPerCup: 132 },
   { id: 'sour_cream', label: 'Sour cream / Crème fraîche', gramsPerCup: 230 },
   { id: 'cream_cheese', label: 'Cream cheese', gramsPerCup: 232 },
   { id: 'yoghurt', label: 'Yoghurt', gramsPerCup: 245 },
+  { id: 'buttermilk', label: 'Buttermilk', gramsPerCup: 245 },
+  { id: 'coconut_milk', label: 'Coconut milk', gramsPerCup: 240 },
+  { id: 'evaporated_milk', label: 'Evaporated milk', gramsPerCup: 252 },
   { id: 'condensed_milk', label: 'Sweetened condensed milk', gramsPerCup: 306 },
   { id: 'milk_powder_whole', label: 'Whole dry milk powder', gramsPerCup: 128 },
+  { id: 'milk_powder_nonfat', label: 'Nonfat dry milk powder', gramsPerCup: 120 },
   { id: 'milk_powder_instant', label: 'Instant nonfat dry milk', gramsPerCup: 68 },
   { id: 'honey', label: 'Honey', gramsPerCup: 340 },
   { id: 'maple_syrup', label: 'Maple syrup', gramsPerCup: 315 },
   { id: 'golden_syrup', label: 'Golden syrup', gramsPerCup: 336 },
   { id: 'rice', label: 'Uncooked rice (basmati/long-grain)', gramsPerCup: 185 },
-  { id: 'rice_cooked', label: 'Cooked rice', gramsPerCup: 158 },
+  { id: 'rice_risotto', label: 'Uncooked risotto / Arborio rice', gramsPerCup: 200 },
+  { id: 'rice_cooked', label: 'Cooked white rice', gramsPerCup: 158 },
+  { id: 'rice_cooked_brown', label: 'Cooked brown rice', gramsPerCup: 195 },
   { id: 'oats', label: 'Rolled oats', gramsPerCup: 90 },
   { id: 'oats_steel_cut', label: 'Steel-cut oats', gramsPerCup: 156 },
   { id: 'breadcrumbs_dry', label: 'Dry breadcrumbs', gramsPerCup: 108 },
@@ -87,10 +104,11 @@ export const INGREDIENT_DENSITIES: readonly IngredientDensityOption[] = [
   { id: 'parmesan_shredded', label: 'Shredded parmesan', gramsPerCup: 80 },
   { id: 'tomato_paste', label: 'Tomato purée / paste', gramsPerCup: 262 },
   { id: 'peanut_butter', label: 'Peanut butter', gramsPerCup: 258 },
+  { id: 'almond_butter', label: 'Almond butter', gramsPerCup: 250 },
 ] as const;
 
 const MASS_TO_GRAMS: Partial<Record<KitchenUnit, number>> = {
-  g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237,
+  mg: 0.001, g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237,
 };
 
 const VOLUME_TO_ML: Partial<Record<KitchenUnit, number>> = {
@@ -160,13 +178,13 @@ export function parseKitchenNumber(raw: string): number | null {
 }
 
 export function formatFixedDecimal(val: number, decimals: number): string {
+  if (!Number.isFinite(val)) return '0';
   const neg = val < 0;
   const [coeff, expStr] = String(Math.abs(val)).toLowerCase().split('e');
   const exp = expStr ? Number(expStr) : 0;
-  const dot = coeff.indexOf('.');
-  const digits = dot >= 0 ? coeff.slice(0, dot) + coeff.slice(dot + 1) : coeff;
-  const fracLen = dot >= 0 ? coeff.length - dot - 1 : 0;
-  const shift = decimals - fracLen + exp;
+  const [intPart, fracPart = ''] = coeff.split('.');
+  const digits = intPart + fracPart;
+  const shift = decimals - fracPart.length + exp;
   const scaled = shift >= 0 ? digits + '0'.repeat(shift) : digits;
   const cut = shift >= 0 ? scaled.length : digits.length + shift;
   const head = cut > 0 ? scaled.slice(0, cut) : '0';
@@ -304,12 +322,4 @@ export function scaleAmountText(rawAmount: string, factor: number, unit = ''): s
   }
   const num = parseKitchenNumber(s);
   return num !== null && num >= 0 ? formatKitchenNumber(num * factor, allowFractions) : rawAmount;
-}
-
-export function parseBaseServings(servings: string | undefined): number | null {
-  if (!servings) return null;
-  const m = servings.match(/(\d+(?:\.\d+)?)/);
-  if (!m) return null;
-  const val = Number(m[1]);
-  return Number.isFinite(val) && val > 0 ? val : null;
 }

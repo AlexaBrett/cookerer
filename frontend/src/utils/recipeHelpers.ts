@@ -1,23 +1,35 @@
-import type { ChatMessageOut, ChatTurn, IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../types/recipe';
+import type {
+  ChatMessageOut, ChatTurn, GeneratedPrepPayload, IngredientItem, RecipeData, VersionSummaryOut,
+} from '../types/recipe';
 
-export interface GeneratedPrepPayload {
-  prep_tasks: PrepTaskItem[];
-  steps?: StepItem[] | null;
-  cookbook_steps?: StepItem[] | null;
+export type { GeneratedPrepPayload };
+
+export function extractParityWarnings(res: { parity_verified?: boolean; parity_notes?: string[] }): string[] | null {
+  if (res.parity_verified !== false) return null;
+  const cleaned = (res.parity_notes ?? []).map((n) => n.trim()).filter(Boolean);
+  return cleaned.length > 0
+    ? cleaned
+    : ['Automatic parity check could not verify all steps — please double-check both views.'];
 }
 
-export const isAbortError = (err: unknown): boolean => err instanceof DOMException && err.name === 'AbortError';
+export const isAbortError = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && 'name' in err && (err as { name?: unknown }).name === 'AbortError';
 
 export const errMsg = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 
-export function getSafeExternalUrl(raw: string | null | undefined): string | null {
-  if (!raw) return null;
+export function parseUrl(raw: string | null | undefined): URL | null {
+  const cleaned = raw?.trim();
+  if (!cleaned) return null;
   try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+    return new URL(cleaned);
   } catch {
     return null;
   }
+}
+
+export function getSafeExternalUrl(raw: string | null | undefined): string | null {
+  const parsed = parseUrl(raw);
+  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.toString() : null;
 }
 
 export function groupIngredients(ingredients: IngredientItem[]): [string, IngredientItem[]][] {
@@ -73,3 +85,25 @@ export const toChatTurns = (messages: ChatMessageOut[]): ChatTurn[] =>
     .slice(-20)
     .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 8000) }))
     .filter((t) => t.content.length > 0);
+
+export function computeNextVersionNumber(versions: VersionSummaryOut[] | undefined): number {
+  return versions?.length ? Math.max(...versions.map((v) => v.version_number), 0) + 1 : 2;
+}
+
+export function fmtIngredient(ing: IngredientItem): string {
+  const qty = [ing.amount, ing.unit].filter(Boolean).join(' ').trim();
+  const base = qty ? `${qty} ${ing.item}` : ing.item;
+  return ing.notes ? `${base} (${ing.notes})` : base;
+}
+
+export function sumDiffStats(stats: Record<string, number>, prefixes: string[]): number {
+  return prefixes.reduce(
+    (acc, p) =>
+      acc +
+      (stats[`${p}_added`] ?? 0) +
+      (stats[`${p}_removed`] ?? 0) +
+      (stats[`${p}_modified`] ?? 0) +
+      (stats[`${p}_reordered`] ?? 0),
+    0
+  );
+}

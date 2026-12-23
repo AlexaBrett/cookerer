@@ -48,8 +48,17 @@ export function collectActiveTimerContexts(
   return out.slice(0, 20);
 }
 
+export function computeCookStepProgress(
+  activeSteps: StepItem[],
+  checkedSteps: Record<string, boolean>
+): { doneStepsCount: number; currentStepIdx: number; currentStepNumber: number | null } {
+  const doneStepsCount = activeSteps.filter((s) => checkedSteps[s.id]).length;
+  const currentStepIdx = activeSteps.findIndex((s) => !checkedSteps[s.id]);
+  return { doneStepsCount, currentStepIdx, currentStepNumber: currentStepIdx >= 0 ? currentStepIdx + 1 : null };
+}
+
 export function buildCookChatStatusNote(
-  context: CookModeContext,
+  context: Pick<CookModeContext, 'stage' | 'done_prep_count' | 'total_prep_count' | 'current_step_number' | 'total_steps_count'>,
   counts: { runningTimerCount: number; finishedTimerCount: number; ringingTimerCount: number }
 ): string {
   const parts: string[] = [];
@@ -92,9 +101,7 @@ export function buildLiveCookContext(opts: {
       ? 'cookbook_prose'
       : 'prep_as_you_go';
 
-  const doneStepsCount = opts.activeSteps.filter((s) => opts.checkedSteps[s.id]).length;
-  const currentStepIdx = opts.activeSteps.findIndex((s) => !opts.checkedSteps[s.id]);
-  const currentStepNumber = currentStepIdx >= 0 ? currentStepIdx + 1 : null;
+  const { doneStepsCount, currentStepIdx, currentStepNumber } = computeCookStepProgress(opts.activeSteps, opts.checkedSteps);
   const rawStepText = currentStepIdx >= 0 ? opts.activeSteps[currentStepIdx].text.trim() : null;
   const currentStepText = rawStepText && rawStepText.length > 500 ? `${rawStepText.slice(0, 499).trimEnd()}…` : rawStepText;
 

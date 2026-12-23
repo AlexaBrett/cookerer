@@ -1,21 +1,28 @@
 import type {
   AnthropicModelInfo, ChatContextSummary, ChatHistoryOut, ChatMessageOut, ChatTurn, CompareVersionsOut,
-  CookModeContext, DraftVersionResponse, GeminiModelInfo, HealthResponse, IngestParseResponse, LLMProvider,
-  NoteOut, OllamaModelInfo, OpenAIModelInfo, PrepTaskItem, RecipeData, RecipeDetailOut, RecipeDiff,
-  RecipeListItemOut, SettingsOut, StepItem, VersionDetailOut,
+  CookModeContext, DraftVersionResponse, GeminiModelInfo, GeneratedPrepPayload, HealthResponse,
+  IngestParseResponse, LLMProvider, NoteOut, OllamaModelInfo, OpenAIModelInfo, RecipeData,
+  RecipeDetailOut, RecipeDiff, RecipeListItemOut, SettingsOut, StandaloneImageOut, VersionDetailOut,
 } from '../types/recipe';
 import { isAbortError } from '../utils/recipeHelpers';
 
 const enc = encodeURIComponent;
 
-function extractErrorMessage(rawText: string, status: number): string {
+export function extractErrorMessage(rawText: string, status: number): string {
   const fallback = `HTTP ${status}`;
   if (!rawText) return fallback;
   try {
     const parsed = JSON.parse(rawText);
     if (typeof parsed?.detail === 'string' && parsed.detail) return parsed.detail;
     if (Array.isArray(parsed?.detail)) {
-      const joined = parsed.detail.map((d: { msg?: string }) => d?.msg).filter(Boolean).join('; ');
+      const joined = parsed.detail
+        .map((d: { loc?: unknown[]; msg?: string }) => {
+          if (!d?.msg) return '';
+          const field = Array.isArray(d.loc) ? d.loc.filter((part) => part !== 'body').join('.') : '';
+          return field ? `${field}: ${d.msg}` : d.msg;
+        })
+        .filter(Boolean)
+        .join('; ');
       if (joined) return joined;
     }
     if (typeof parsed?.message === 'string' && parsed.message) return parsed.message;
@@ -42,7 +49,7 @@ const del = <T = void>(path: string, signal?: AbortSignal) => request<T>(path, {
 const uploadRawImage = <T>(path: string, file: File, signal?: AbortSignal) =>
   request<T>(path, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal });
 
-interface StreamChatCallbacks {
+export interface StreamChatCallbacks {
   onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
   onStatus?: (status: string | null) => void;
   onToken: (token: string) => void;
@@ -50,32 +57,66 @@ interface StreamChatCallbacks {
   onError?: (error: string) => void;
 }
 
+function isChatMessage(v: unknown): v is ChatMessageOut {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.id === 'string' && (o.role === 'user' || o.role === 'assistant') && typeof o.content === 'string';
+}
+
+function isContextSummary(v: unknown): v is ChatContextSummary {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  return typeof (v as Record<string, unknown>).active_version_number === 'number';
+}
+
+function handleStartEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  if (isChatMessage(evt.user_message) && isContextSummary(evt.context_summary)) {
+    callbacks.onStart?.(evt.user_message, evt.context_summary);
+  }
+}
+
+function handleDoneEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): true {
+  if (isChatMessage(evt.assistant_message)) callbacks.onDone?.(evt.assistant_message);
+  else callbacks.onError?.('Chat stream returned an invalid response.');
+  return true;
+}
+
+function parseSseEvent(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('data:')) return null;
+  const jsonStr = trimmed.slice(5).trim();
+  if (!jsonStr) return null;
+  try {
+    const parsed: unknown = JSON.parse(jsonStr);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {
   if (signal?.aborted) return false;
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('data:')) return false;
-  const jsonStr = trimmed.slice(5).trim();
-  if (!jsonStr) return false;
-  let evt: Record<string, unknown>;
-  try {
-    evt = JSON.parse(jsonStr) as Record<string, unknown>;
-  } catch {
-    return false;
-  }
-  if (evt.type === 'start') callbacks.onStart?.(evt.user_message as ChatMessageOut, evt.context_summary as ChatContextSummary);
+  const evt = parseSseEvent(line);
+  if (!evt) return false;
+  if (evt.type === 'start') handleStartEvent(evt, callbacks);
   else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
-  else if (evt.type === 'token') callbacks.onToken(evt.token as string);
-  else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message as ChatMessageOut); return true; }
-  else if (evt.type === 'error') { callbacks.onError?.(evt.error as string); return true; }
+  else if (evt.type === 'token') callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
+  else if (evt.type === 'done') return handleDoneEvent(evt, callbacks);
+  else if (evt.type === 'error') { callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.'); return true; }
   return false;
 }
 
 function dispatchLines(lines: string[], callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {
-  let terminal = false;
   for (const line of lines) {
-    if (dispatchSseLine(line, callbacks, signal)) terminal = true;
+    if (dispatchSseLine(line, callbacks, signal)) return true;
   }
-  return terminal;
+  return false;
+}
+
+function reportStreamError(err: unknown, callbacks: StreamChatCallbacks, suppress: boolean): void {
+  if (suppress || isAbortError(err)) return;
+  callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
 }
 
 async function consumeChatStream(
@@ -86,25 +127,35 @@ async function consumeChatStream(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let streamDone = false;
   let terminalReceived = false;
 
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) { buffer += decoder.decode(); break; }
+      if (done) {
+        streamDone = true;
+        buffer += decoder.decode();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-      if (dispatchLines(lines, callbacks, signal)) terminalReceived = true;
+      if (dispatchLines(lines, callbacks, signal)) {
+        terminalReceived = true;
+        break;
+      }
     }
-    if (!signal?.aborted && buffer.trim() && dispatchLines(buffer.split('\n'), callbacks, signal)) {
-      terminalReceived = true;
+    if (!terminalReceived && !signal?.aborted && buffer.trim()) {
+      terminalReceived = dispatchLines(buffer.split('\n'), callbacks, signal);
     }
-    if (!terminalReceived && !signal?.aborted) callbacks.onError?.('Chat stream ended unexpectedly before completing.');
+    if (!terminalReceived && !signal?.aborted) {
+      callbacks.onError?.('Chat stream ended unexpectedly before completing.');
+    }
   } catch (err) {
-    if (signal?.aborted || terminalReceived || isAbortError(err)) return;
-    callbacks.onError?.(err instanceof Error ? err.message : 'Chat stream interrupted.');
+    reportStreamError(err, callbacks, Boolean(signal?.aborted || terminalReceived));
   } finally {
+    if (!streamDone) await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -120,22 +171,34 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
   }
   if (!resp.ok || !resp.body) {
     const raw = await resp.text().catch(() => '');
-    if (!signal?.aborted) callbacks.onError?.(extractErrorMessage(raw, resp.status));
+    if (!signal?.aborted) {
+      callbacks.onError?.(resp.ok ? 'Streaming response body was unavailable.' : extractErrorMessage(raw, resp.status));
+    }
     return;
   }
   await consumeChatStream(resp.body, callbacks, signal);
 }
 
+export interface SettingsUpdatePayload {
+  llm_provider?: LLMProvider;
+  ollama_base_url?: string;
+  ollama_model?: string;
+  gemini_api_key?: string;
+  gemini_model?: string;
+  openai_base_url?: string;
+  openai_api_key?: string;
+  openai_model?: string;
+  anthropic_api_key?: string;
+  anthropic_model?: string;
+  whisper_base_url?: string;
+  whisper_api_key?: string;
+  whisper_model?: string;
+}
+
 export const api = {
   health: (signal?: AbortSignal) => get<HealthResponse>('/health', signal),
   getSettings: (signal?: AbortSignal) => get<SettingsOut>('/settings', signal),
-  updateSettings: (payload: {
-    llm_provider?: LLMProvider; ollama_base_url?: string; ollama_model?: string;
-    gemini_api_key?: string; gemini_model?: string;
-    openai_base_url?: string; openai_api_key?: string; openai_model?: string;
-    anthropic_api_key?: string; anthropic_model?: string;
-    whisper_base_url?: string; whisper_api_key?: string; whisper_model?: string;
-  }) => put<SettingsOut>('/settings', payload),
+  updateSettings: (payload: SettingsUpdatePayload) => put<SettingsOut>('/settings', payload),
   listOllamaModels: (baseUrl?: string, signal?: AbortSignal) =>
     get<{ base_url: string; models: OllamaModelInfo[] }>(baseUrl ? `/settings/models?base_url=${enc(baseUrl)}` : '/settings/models', signal),
   testGemini: (apiKey?: string, signal?: AbortSignal) =>
@@ -150,7 +213,7 @@ export const api = {
   parseIngest: (payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' }, signal?: AbortSignal) =>
     post<IngestParseResponse>('/ingest/parse', payload, signal),
   generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
-    post<{ prep_tasks: PrepTaskItem[]; steps?: StepItem[] | null; cookbook_steps?: StepItem[] | null; parity_verified?: boolean; parity_notes?: string[] }>(
+    post<GeneratedPrepPayload>(
       `/recipes/${enc(recipeId)}/mise-en-place/generate`, { version_id: versionId ?? null }, signal
     ),
   syncModes: (payload: { data: RecipeData; source_mode: 'cookbook' | 'mise_en_place' }, signal?: AbortSignal) =>
@@ -176,8 +239,8 @@ export const api = {
   uploadRecipeThumbnail: (recipeId: string, file: File, signal?: AbortSignal) =>
     uploadRawImage<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail/upload`, file, signal),
   deleteRecipeThumbnail: (recipeId: string, signal?: AbortSignal) => del<RecipeDetailOut>(`/recipes/${enc(recipeId)}/thumbnail`, signal),
-  uploadStandaloneImage: (file: File, signal?: AbortSignal) => uploadRawImage<{ image_filename: string; image_url: string }>('/images/upload', file, signal),
-  fetchStandaloneImage: (sourceUrl: string, signal?: AbortSignal) => post<{ image_filename: string; image_url: string }>('/images/fetch', { source_url: sourceUrl }, signal),
+  uploadStandaloneImage: (file: File, signal?: AbortSignal) => uploadRawImage<StandaloneImageOut>('/images/upload', file, signal),
+  fetchStandaloneImage: (sourceUrl: string, signal?: AbortSignal) => post<StandaloneImageOut>('/images/fetch', { source_url: sourceUrl }, signal),
 
   createVersion: (
     recipeId: string,

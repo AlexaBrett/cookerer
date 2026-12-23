@@ -1,7 +1,7 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
+import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button } from '../ui';
-import { parseOptionalStepTimer, type RecipeEditorFormValues } from './recipeEditorHelpers';
+import { EDITOR_FIELD_CLS, parseOptionalStepTimer, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function StepListEditor({
   heading, itemLabelPrefix, placeholder, name, control, register,
@@ -16,7 +16,7 @@ export function StepListEditor({
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-lg font-semibold text-ink">{heading}</h3>
-        <Button variant="secondary" size="xs" onClick={() => append({ id: '', text: '', timer_minutes: null })} icon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="default" size="compact-xs" onClick={() => append({ id: '', text: '', timer_minutes: null })} leftSection={<Plus className="h-3.5 w-3.5" />}>
           Add Step
         </Button>
       </div>
@@ -27,23 +27,30 @@ export function StepListEditor({
             <div className="flex-1 space-y-2">
               <textarea
                 rows={2} aria-label={`${itemLabelPrefix} ${idx + 1}`} placeholder={placeholder}
-                className="w-full rounded-lg border border-border-warm px-3 py-1.5 text-sm focus:border-terracotta focus:outline-none"
+                className={`w-full ${EDITOR_FIELD_CLS} px-3 py-1.5 text-sm`}
                 {...register(`${name}.${idx}.text`)}
               />
               <div className="flex items-center gap-2 text-xs text-ink-muted">
                 <span>Timer (optional min):</span>
                 <input
                   type="number" min={0} step="any" aria-label={`${itemLabelPrefix} ${idx + 1} timer in minutes`} placeholder="—"
-                  className="w-20 rounded-md border border-border-warm bg-cream px-2 py-1 text-xs focus:border-terracotta focus:outline-none"
+                  className={`w-20 ${EDITOR_FIELD_CLS} bg-cream px-2 py-1 text-xs`}
                   {...register(`${name}.${idx}.timer_minutes`, {
                     setValueAs: parseOptionalStepTimer,
                   })}
                 />
               </div>
             </div>
-            <button type="button" onClick={() => remove(idx)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-700" title="Remove step" aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}>
+            <ActionIcon
+              variant="subtle"
+              color="red"
+              className="mt-1"
+              onClick={() => remove(idx)}
+              title="Remove step"
+              aria-label={`Remove ${itemLabelPrefix.toLowerCase()} ${idx + 1}`}
+            >
               <Trash2 className="h-4 w-4" />
-            </button>
+            </ActionIcon>
           </div>
         ))}
       </div>

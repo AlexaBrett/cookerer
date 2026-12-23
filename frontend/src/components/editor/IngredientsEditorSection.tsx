@@ -1,8 +1,7 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
+import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
-import type { IngredientItem } from '../../types/recipe';
-import { Button } from '../ui';
-import type { RecipeEditorFormValues } from './recipeEditorHelpers';
+import { EDITOR_FIELD_CLS, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 const ING_COLS = [
   { field: 'amount', label: 'Amount', placeholder: 'Amt', cls: 'col-span-3 sm:col-span-2 bg-cream' },
@@ -13,18 +12,17 @@ const ING_COLS = [
 ] as const;
 
 export function IngredientsEditorSection({
-  control, register, ingredients,
+  control, register,
 }: {
   control: Control<RecipeEditorFormValues>;
   register: UseFormRegister<RecipeEditorFormValues>;
-  ingredients: IngredientItem[];
 }) {
   const { fields, append, remove } = useFieldArray({ control, name: 'ingredients', keyName: '_key' });
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-lg font-semibold text-ink">Ingredients</h3>
-        <Button variant="secondary" size="xs" onClick={() => append({ id: '', item: '', amount: '', unit: '', notes: '', group: '' })} icon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="default" size="compact-xs" onClick={() => append({ id: '', item: '', amount: '', unit: '', notes: '', group: '' })} leftSection={<Plus className="h-3.5 w-3.5" />}>
           Add Ingredient
         </Button>
       </div>
@@ -34,13 +32,20 @@ export function IngredientsEditorSection({
             {ING_COLS.map((col) => (
               <input
                 key={col.field} type="text" aria-label={col.label} placeholder={col.placeholder}
-                className={`${col.cls} rounded-lg border border-border-warm px-2.5 py-1.5 text-sm focus:border-terracotta focus:outline-none`}
+                className={`${col.cls} ${EDITOR_FIELD_CLS} px-2.5 py-1.5 text-sm`}
                 {...register(`ingredients.${idx}.${col.field}`)}
               />
             ))}
-            <button type="button" onClick={() => remove(idx)} className="col-span-2 flex items-center justify-center rounded-lg text-ink-muted hover:bg-rose-50 hover:text-rose-700 sm:col-span-1" title="Remove ingredient" aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}>
+            <ActionIcon
+              variant="subtle"
+              color="red"
+              className="col-span-2 self-center justify-self-center sm:col-span-1"
+              onClick={() => remove(idx)}
+              title="Remove ingredient"
+              aria-label={`Remove ingredient ${idx + 1}`}
+            >
               <Trash2 className="h-4 w-4" />
-            </button>
+            </ActionIcon>
           </div>
         ))}
       </div>

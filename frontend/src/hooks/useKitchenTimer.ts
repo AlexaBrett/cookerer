@@ -1,28 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatestRef } from './useLatestRef';
 import type { StepItem } from '../types/recipe';
+import {
+  clampCustomTimerSeconds,
+  formatSeconds,
+  makeIdleTimer,
+  tickTimers,
+  toggleTimerState,
+  type CustomTimerMeta,
+  type TimerState,
+} from '../utils/timerState';
 
-export interface TimerState {
-  remainingSec: number;
-  endsAt: number | null;
-  finished: boolean;
-  ringing: boolean;
-}
-
-export interface CustomTimerMeta {
-  id: string;
-  label: string;
-  totalSec: number;
-}
+export { formatSeconds, type CustomTimerMeta, type TimerState };
 
 interface WakeLockSentinelLike {
   release: () => Promise<void>;
   addEventListener: (event: 'release', handler: () => void) => void;
   removeEventListener: (event: 'release', handler: () => void) => void;
-}
-
-export function formatSeconds(totalSec: number): string {
-  const clamped = Math.max(0, totalSec);
-  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
 
 /** Acquires & re-acquires Screen Wake Lock while mounted (StrictMode-safe). */
@@ -75,10 +69,6 @@ export function useScreenWakeLock(): boolean {
   return active;
 }
 
-const makeIdleTimer = (minutes: number): TimerState => ({
-  remainingSec: Math.max(1, Math.round(minutes * 60)), endsAt: null, finished: false, ringing: false,
-});
-
 let sharedAudioCtx: AudioContext | null = null;
 let sharedAudioUnlocked = false;
 
@@ -106,6 +96,57 @@ export function unlockKitchenAudio(): AudioContext | null {
   }
 }
 
+function stepDefaultSeconds(steps: StepItem[]): Record<string, number> {
+  return Object.fromEntries(
+    steps
+      .filter((s) => s.timer_minutes && s.timer_minutes > 0)
+      .map((s) => [s.id, Math.max(1, Math.round(s.timer_minutes! * 60))])
+  );
+}
+
+function shouldRefreshIdleTimer(
+  cur: TimerState | undefined,
+  prevSec: number | undefined,
+  nextSec: number
+): boolean {
+  if (!cur) return true;
+  return (
+    cur.endsAt === null &&
+    !cur.finished &&
+    !cur.ringing &&
+    prevSec !== undefined &&
+    cur.remainingSec === prevSec &&
+    nextSec !== prevSec
+  );
+}
+
+function syncStepTimers(
+  prev: Record<string, TimerState>,
+  steps: StepItem[],
+  customIds: string[],
+  prevDefaults: Record<string, number>
+): Record<string, TimerState> {
+  const validIds = new Set<string>([
+    ...customIds,
+    ...steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => s.id),
+  ]);
+  let changed = false;
+  const next: Record<string, TimerState> = {};
+  for (const [k, v] of Object.entries(prev)) {
+    if (validIds.has(k)) next[k] = v;
+    else changed = true;
+  }
+  for (const s of steps) {
+    if (!s.timer_minutes || s.timer_minutes <= 0) continue;
+    const nextSec = Math.max(1, Math.round(s.timer_minutes * 60));
+    if (shouldRefreshIdleTimer(next[s.id], prevDefaults[s.id], nextSec)) {
+      next[s.id] = makeIdleTimer(s.timer_minutes);
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}
+
 /** Wall-clock step timers with Web Audio kitchen beep alarm + iOS Safari silent-buffer unlock. */
 export function useKitchenTimers(steps: StepItem[]) {
   const activeBeepGainRef = useRef<GainNode | null>(null);
@@ -123,14 +164,12 @@ export function useKitchenTimers(steps: StepItem[]) {
       } catch { /* ignore */ }
     }
     activeBeepGainRef.current = null;
-    if (cancelAlarm) {
-      try { navigator.vibrate?.(0); } catch { /* ignore */ }
-    }
+    if (cancelAlarm) navigator.vibrate?.(0);
   }, []);
 
-  const playBeepPattern = async () => {
+  const playBeepPattern = useCallback(async () => {
     const seq = ++beepSeqRef.current;
-    try { navigator.vibrate?.([180, 80, 180, 80, 180]); } catch { /* ignore */ }
+    navigator.vibrate?.([180, 80, 180, 80, 180]);
     try {
       const ctx = unlockKitchenAudio();
       if (!ctx || ctx.state === 'closed') return;
@@ -163,37 +202,24 @@ export function useKitchenTimers(steps: StepItem[]) {
         }
       }
     } catch { /* ignore */ }
-  };
+  }, [stopActiveBeep]);
 
   useEffect(() => () => { stopActiveBeep(); }, [stopActiveBeep]);
 
   const [customTimers, setCustomTimers] = useState<CustomTimerMeta[]>([]);
   const customTimersRef = useRef<CustomTimerMeta[]>([]);
   const customSeqRef = useRef(0);
+  const prevDefaultSecRef = useRef<Record<string, number>>(stepDefaultSeconds(steps));
   const [timers, setTimers] = useState<Record<string, TimerState>>(() =>
     Object.fromEntries(steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => [s.id, makeIdleTimer(s.timer_minutes!)]))
   );
 
   useEffect(() => {
-    setTimers((prev) => {
-      const validIds = new Set<string>([
-        ...customTimersRef.current.map((t) => t.id),
-        ...steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => s.id),
-      ]);
-      let changed = false;
-      const next: Record<string, TimerState> = {};
-      for (const [k, v] of Object.entries(prev)) {
-        if (validIds.has(k)) next[k] = v;
-        else changed = true;
-      }
-      for (const s of steps) {
-        if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
-          next[s.id] = makeIdleTimer(s.timer_minutes);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    const prevDefaults = prevDefaultSecRef.current;
+    const nextDefaults = stepDefaultSeconds(steps);
+    prevDefaultSecRef.current = nextDefaults;
+    const customIds = customTimersRef.current.map((t) => t.id);
+    setTimers((prev) => syncStepTimers(prev, steps, customIds, prevDefaults));
   }, [steps]);
 
   const values = Object.values(timers);
@@ -206,31 +232,11 @@ export function useKitchenTimers(steps: StepItem[]) {
 
   useEffect(() => {
     if (!hasRunningTimer) return;
-    const id = window.setInterval(() => {
-      const now = Date.now();
-      setTimers((prev) => {
-        let changed = false;
-        const next: Record<string, TimerState> = {};
-        for (const [k, t] of Object.entries(prev)) {
-          if (t.endsAt === null) { next[k] = t; continue; }
-          const remaining = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
-          if (remaining <= 0) {
-            changed = true;
-            next[k] = { remainingSec: 0, endsAt: null, finished: true, ringing: true };
-          } else if (remaining !== t.remainingSec) {
-            changed = true;
-            next[k] = { ...t, remainingSec: remaining };
-          } else {
-            next[k] = t;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }, 250);
+    const id = window.setInterval(() => setTimers((prev) => tickTimers(prev, Date.now())), 250);
     return () => window.clearInterval(id);
   }, [hasRunningTimer]);
 
-  const clearAllRinging = () =>
+  const clearAllRinging = useCallback(() =>
     setTimers((prev) => {
       let changed = false;
       const next: Record<string, TimerState> = {};
@@ -239,7 +245,7 @@ export function useKitchenTimers(steps: StepItem[]) {
         else next[k] = t;
       }
       return changed ? next : prev;
-    });
+    }), []);
 
   // Repeating beep while ringing (auto-silences after ~65s)
   const prevRingingRef = useRef(0);
@@ -254,34 +260,35 @@ export function useKitchenTimers(steps: StepItem[]) {
       void playBeepPattern();
     }, 2200);
     return () => window.clearInterval(id);
-  }, [ringingKey, ringingTimerCount]);
+  }, [ringingKey, ringingTimerCount, stopActiveBeep, playBeepPattern, clearAllRinging]);
 
-  const dismissRingingTimer = (stepId: string) => {
+  const timersRef = useLatestRef(timers);
+
+  const dismissRingingTimer = useCallback((stepId: string) => {
     stopActiveBeep();
     setTimers((prev) => (prev[stepId]?.ringing ? { ...prev, [stepId]: { ...prev[stepId], ringing: false } } : prev));
-  };
+  }, [stopActiveBeep]);
 
-  const dismissAllRinging = () => { stopActiveBeep(); clearAllRinging(); };
+  const dismissAllRinging = useCallback(() => {
+    stopActiveBeep();
+    clearAllRinging();
+  }, [stopActiveBeep, clearAllRinging]);
 
-  const toggleTimer = (stepId: string, defaultMinutes: number) => {
+  const toggleTimer = useCallback((stepId: string, defaultMinutes: number) => {
     unlockKitchenAudio();
     setTimers((prev) => {
       const cur = prev[stepId];
-      if (!cur) return prev;
-      if (cur.endsAt !== null) {
-        return { ...prev, [stepId]: { remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)), endsAt: null, finished: false, ringing: false } };
-      }
-      const startSec = cur.remainingSec > 0 ? cur.remainingSec : Math.max(1, Math.round(defaultMinutes * 60));
-      return { ...prev, [stepId]: { remainingSec: startSec, endsAt: Date.now() + startSec * 1000, finished: false, ringing: false } };
+      return cur ? { ...prev, [stepId]: toggleTimerState(cur, defaultMinutes, Date.now()) } : prev;
     });
-  };
+  }, []);
 
-  const resetTimer = (stepId: string, minutes: number) =>
+  const resetTimer = useCallback((stepId: string, minutes: number) => {
     setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
+  }, []);
 
   const startCustomTimer = useCallback((seconds: number, label: string): string => {
     unlockKitchenAudio();
-    const clampedSec = Math.max(15, Math.min(480 * 60, Math.round(seconds)));
+    const clampedSec = clampCustomTimerSeconds(seconds);
     const cleanLabel = label.trim() || 'Kitchen timer';
     const existing = customTimersRef.current.find(
       (t) => t.totalSec === clampedSec && t.label.toLowerCase() === cleanLabel.toLowerCase()
@@ -299,8 +306,8 @@ export function useKitchenTimers(steps: StepItem[]) {
     return id;
   }, []);
 
-  const removeCustomTimer = (id: string) => {
-    if (timers[id]?.ringing) stopActiveBeep();
+  const removeCustomTimer = useCallback((id: string) => {
+    if (timersRef.current[id]?.ringing) stopActiveBeep();
     customTimersRef.current = customTimersRef.current.filter((t) => t.id !== id);
     setCustomTimers((prev) => prev.filter((t) => t.id !== id));
     setTimers((prev) => {
@@ -309,7 +316,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       delete next[id];
       return next;
     });
-  };
+  }, [stopActiveBeep, timersRef]);
 
   return {
     timers, customTimers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,

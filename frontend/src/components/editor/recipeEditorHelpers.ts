@@ -23,13 +23,13 @@ export interface EditorInitialSnaps {
   cookbook: string;
 }
 
-export const serializeIngredients = (list: IngredientItem[]) =>
+const serializeIngredients = (list: IngredientItem[]) =>
   JSON.stringify(list.filter((i) => i.item.trim()).map((i) => [i.item.trim(), i.amount.trim(), i.unit.trim(), i.notes.trim(), i.group.trim()]));
 
-export const serializePrep = (list: PrepTaskItem[]) =>
+const serializePrep = (list: PrepTaskItem[]) =>
   JSON.stringify(list.filter((p) => p.text.trim()).map((p) => [p.text.trim(), (p.bowl ?? '').trim().replace(/\s+/g, ' '), (p.bowl ?? '').trim() ? p.bowl_color ?? '' : '']));
 
-export const serializeSteps = (list: StepItem[], stripBowls = false) =>
+const serializeSteps = (list: StepItem[], stripBowls = false) =>
   JSON.stringify(
     list
       .map((s) => ({
@@ -137,7 +137,7 @@ export function buildCleanedParts(
 
   const parsedPrep = parseOptionalMinutes(prepTime);
   const parsedCook = parseOptionalMinutes(cookTime);
-  const cleanTags = tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const cleanTags = Array.from(new Set(tagsText.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)));
   const metadataChanged = isMetadataChanged(initialData, { title, description, servings, parsedPrep, parsedCook, cleanTags });
 
   const data: RecipeData = {
@@ -155,6 +155,8 @@ export function buildCleanedParts(
     },
   };
 }
+
+export const EDITOR_FIELD_CLS = 'rounded-lg border border-border-warm text-ink focus:border-terracotta focus-ring disabled:cursor-not-allowed disabled:bg-[var(--mantine-color-disabled)] disabled:text-[var(--mantine-color-disabled-color)]';
 
 export function resolveAuthoritativeMode(
   cookbookChanged: boolean,

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
+import { ActionIcon, Button, NativeSelect } from '@mantine/core';
 import { ArrowLeft, ChefHat, GitBranch, GitCompare, Plus, Trash2 } from 'lucide-react';
 import type { RecipeDetailOut, VersionDetailOut } from '../../types/recipe';
-import { Button } from '../ui';
 
 interface RecipeHeaderProps {
   detail: RecipeDetailOut;
@@ -30,62 +30,66 @@ export function RecipeHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="space-y-1.5">
-        <Link to="/" className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink">
+        <Link to="/" className="inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-medium text-ink-muted hover:text-ink focus-ring">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Cookbook
         </Link>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-3xl font-semibold text-ink">{title}</h1>
-          <select
+          <NativeSelect
             aria-label="Select recipe version"
+            size="xs"
             value={activeVer.id}
-            onChange={(e) => onSelectVersion(e.target.value)}
-            className="max-w-full rounded-xl border border-border-warm bg-white px-3 py-1.5 font-mono text-xs font-semibold text-terracotta shadow-2xs focus:border-terracotta focus:outline-none"
-          >
-            {detail.versions.map((v) => (
-              <option key={v.id} value={v.id}>
-                v{v.version_number}{v.label ? ` — ${v.label}` : ''}{v.id === detail.current_version_id ? ' (Active)' : ''}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => onSelectVersion(e.currentTarget.value)}
+            data={detail.versions.map((v) => ({
+              value: v.id,
+              label: `v${v.version_number}${v.label ? ` — ${v.label}` : ''}${v.id === detail.current_version_id ? ' (Active)' : ''}`,
+            }))}
+            classNames={{ input: 'font-mono font-semibold text-terracotta shadow-2xs' }}
+          />
         </div>
         {description && <p className="max-w-2xl text-sm text-ink-muted">{description}</p>}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="sage" onClick={onOpenCookMode} icon={<ChefHat className="h-4 w-4" />}>
+        <Button color="sage" size="sm" onClick={onOpenCookMode} leftSection={<ChefHat className="h-4 w-4" />}>
           {cookLabel}
         </Button>
-        <Button variant="primary" onClick={onOpenUpdatePage} icon={<Plus className="h-4 w-4" />}>
+        <Button size="sm" onClick={onOpenUpdatePage} leftSection={<Plus className="h-4 w-4" />}>
           New Version
         </Button>
         {activeVer.diff_from_parent && (
           <Button
-            variant={showInlineDiff ? 'softTerracotta' : 'secondary'}
+            variant={showInlineDiff ? 'light' : 'default'}
+            color={showInlineDiff ? 'terracotta' : undefined}
+            size="sm"
             aria-expanded={showInlineDiff}
             onClick={onToggleInlineDiff}
-            icon={<GitBranch className="h-4 w-4" />}
+            leftSection={<GitBranch className="h-4 w-4" />}
           >
             {showInlineDiff ? 'Hide Changes' : 'Show Changes'}
           </Button>
         )}
         {detail.versions.length >= 2 && (
           <Button
-            variant="secondary"
+            variant="default"
+            size="sm"
             onClick={() => onOpenCompare(detail.versions[0].id, detail.versions[detail.versions.length - 1].id)}
-            icon={<GitCompare className="h-4 w-4" />}
+            leftSection={<GitCompare className="h-4 w-4" />}
           >
             Compare
           </Button>
         )}
-        <Button
-          variant="danger"
-          size="icon"
+        <ActionIcon
+          variant="outline"
+          color="red"
+          size="lg"
           onClick={onDeleteRecipe}
           disabled={deletingRecipe}
           title="Delete recipe"
           aria-label="Delete recipe"
-          icon={<Trash2 className="h-4 w-4" />}
-        />
+        >
+          <Trash2 className="h-4 w-4" />
+        </ActionIcon>
       </div>
     </div>
   );

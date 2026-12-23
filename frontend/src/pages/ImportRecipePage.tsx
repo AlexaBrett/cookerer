@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Alert, Paper } from '@mantine/core';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
-import { Alert, Card } from '../components/ui';
-import type { RecipeData } from '../types/recipe';
-import { parseShareTargetParams } from '../utils/importUrlHelpers';
+import { ParityWarningBanner } from '../components/ui';
+import { useAbortableTask } from '../hooks/useAbortableTask';
+import { useMountedRef } from '../hooks/useMountedRef';
+import type { RecipeData, StandaloneImageOut } from '../types/recipe';
+import { extractFirstHttpUrl, parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
-import { errMsg, isAbortError } from '../utils/recipeHelpers';
+import { errMsg, extractParityWarnings } from '../utils/recipeHelpers';
 
 const EMPTY_RECIPE: RecipeData = {
   title: '', description: '', servings: '', prep_time_minutes: null, cook_time_minutes: null, tags: [],
@@ -26,6 +29,7 @@ interface ParsedDraftState {
   extractionMethod: string;
   imageFilename: string | null;
   imageUrl: string | null;
+  parityWarning: string[] | null;
 }
 
 function resolveActiveImportImage(
@@ -49,65 +53,52 @@ export function ImportRecipePage() {
   const [scrapeUrl, setScrapeUrl] = useState('');
   const [transcribeMode, setTranscribeMode] = useState<TranscribeMode>('auto');
   const [pendingAutoUrl, setPendingAutoUrl] = useState<string | null>(null);
-  const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoResetKey, setPhotoResetKey] = useState(0);
+  const [syncingModes, setSyncingModes] = useState(false);
   const [parsedDraft, setParsedDraft] = useState<ParsedDraftState | null>(null);
 
-  const mountedRef = useRef(true);
-  const parseAbortRef = useRef<AbortController | null>(null);
-  const photoAbortRef = useRef<AbortController | null>(null);
-  const photoSessionRef = useRef(0);
+  const parseTask = useAbortableTask();
+  const photoTask = useAbortableTask();
+  const mountedRef = useMountedRef();
+  const pendingParityWarningRef = useRef<string[] | null>(null);
 
   const resetPhotoState = useCallback(() => {
-    photoSessionRef.current += 1;
-    photoAbortRef.current?.abort();
-    photoAbortRef.current = null;
+    photoTask.abort();
     setPhotoAction(null);
     setPhotoError(null);
     setPhotoResetKey((k) => k + 1);
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      parseAbortRef.current?.abort();
-      photoAbortRef.current?.abort();
-    };
-  }, []);
+  }, [photoTask.abort]);
 
   const runParse = useCallback(
     async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: TranscribeMode) => {
-      parseAbortRef.current?.abort();
       resetPhotoState();
-      const controller = new AbortController();
-      parseAbortRef.current = controller;
       setParseError(null);
-      setParsing(true);
-      try {
-        const resp = await api.parseIngest(
-          targetMode === 'url' ? { url: targetUrl.trim(), transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: targetUrl.trim() },
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
+      const resolvedUrl = extractFirstHttpUrl(targetUrl) ?? targetUrl.trim();
+      const res = await parseTask.run(
+        (sig) =>
+          api.parseIngest(
+            targetMode === 'url' ? { url: resolvedUrl, transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: resolvedUrl },
+            sig
+          ),
+        {
+          onError: (err) => setParseError(errMsg(err, 'Failed to parse recipe.')),
+          onFinally: () => setPendingAutoUrl(null),
+        }
+      );
+      if (!res.aborted && res.ok) {
+        const resp = res.value;
         setParsedDraft({
           data: resp.data, sourceType: resp.source_type, sourceUrl: resp.source_url, sourceRaw: resp.source_raw,
           extractionMethod: resp.extraction_method, imageFilename: resp.image_filename ?? null, imageUrl: resp.image_url ?? null,
+          parityWarning: extractParityWarnings(resp),
         });
-      } catch (err) {
-        if (!isAbortError(err) && !controller.signal.aborted) setParseError(errMsg(err, 'Failed to parse recipe.'));
-      } finally {
-        if (mountedRef.current && parseAbortRef.current === controller) {
-          setParsing(false);
-          setPendingAutoUrl(null);
-        }
       }
     },
-    [resetPhotoState]
+    [parseTask.run, resetPhotoState]
   );
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
@@ -123,17 +114,16 @@ export function ImportRecipePage() {
       setTranscribeMode('auto');
       setPendingAutoUrl(shared.url);
     } else if (shared.kind === 'text') {
-      parseAbortRef.current?.abort();
+      parseTask.abort();
       resetPhotoState();
       setParsedDraft(null);
       setParseError(null);
       setPendingAutoUrl(null);
-      setParsing(false);
       setMode('paste');
       setRawText(shared.text);
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams, resetPhotoState]);
+  }, [searchParams, setSearchParams, parseTask.abort, resetPhotoState]);
 
   useEffect(() => {
     if (pendingAutoUrl) void runParse('url', '', pendingAutoUrl, 'auto');
@@ -151,42 +141,30 @@ export function ImportRecipePage() {
 
   const runPhotoTask = async (
     action: 'upload' | 'url',
-    fn: (signal: AbortSignal) => Promise<{ image_filename: string; image_url: string }>,
+    fn: (signal: AbortSignal) => Promise<StandaloneImageOut>,
     fallbackMsg: string
   ) => {
-    if (photoAction !== null) return;
-    photoAbortRef.current?.abort();
-    const controller = new AbortController();
-    photoAbortRef.current = controller;
-    const session = photoSessionRef.current;
-    const targetDraft = parsedDraft;
+    if (photoAction !== null || saveOrSyncBusy) return;
+    const forParsedDraft = Boolean(parsedDraft);
     setPhotoAction(action);
     setPhotoError(null);
-    try {
-      const res = await fn(controller.signal);
-      if (controller.signal.aborted || !mountedRef.current || photoSessionRef.current !== session) return;
-      if (targetDraft) {
-        setParsedDraft((prev) => (prev === targetDraft ? { ...prev, imageFilename: res.image_filename, imageUrl: res.image_url } : prev));
-      } else {
-        setManualImage({ filename: res.image_filename, url: res.image_url });
-      }
-    } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted && mountedRef.current && photoSessionRef.current === session) {
-        setPhotoError(errMsg(err, fallbackMsg));
-      }
-    } finally {
-      if (mountedRef.current && photoAbortRef.current === controller) {
-        photoAbortRef.current = null;
-        setPhotoAction(null);
-      }
+    const res = await photoTask.run(fn, {
+      onError: (err) => setPhotoError(errMsg(err, fallbackMsg)),
+      onFinally: () => setPhotoAction(null),
+    });
+    if (res.aborted || !res.ok) return;
+    if (forParsedDraft) {
+      setParsedDraft((prev) => (prev ? { ...prev, imageFilename: res.value.image_filename, imageUrl: res.value.image_url } : prev));
+    } else {
+      setManualImage({ filename: res.value.image_filename, url: res.value.image_url });
     }
   };
 
   const switchMode = (nextMode: ImportMode) => {
-    parseAbortRef.current?.abort();
+    parseTask.abort();
+    pendingParityWarningRef.current = null;
     resetPhotoState();
     setPendingAutoUrl(null);
-    setParsing(false);
     setParseError(null);
     setMode(nextMode);
   };
@@ -204,9 +182,18 @@ export function ImportRecipePage() {
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
       queryClient.setQueryData(queryKeys.recipe(created.id), created);
-      if (mountedRef.current) navigate(`/recipes/${created.id}`);
+      if (mountedRef.current) {
+        const parityWarning = pendingParityWarningRef.current;
+        pendingParityWarningRef.current = null;
+        navigate(`/recipes/${created.id}`, parityWarning ? { state: { parityWarning } } : undefined);
+      }
+    },
+    onError: () => {
+      pendingParityWarningRef.current = null;
     },
   });
+
+  const saveOrSyncBusy = createMutation.isPending || syncingModes;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -217,7 +204,7 @@ export function ImportRecipePage() {
         </p>
       </div>
 
-      {!parsedDraft && <ImportModeTabs mode={mode} onSelect={switchMode} />}
+      {!parsedDraft && <ImportModeTabs mode={mode} disabled={saveOrSyncBusy} onSelect={switchMode} />}
 
       {!parsedDraft && mode !== 'manual' && (
         <ImportSourceForm
@@ -226,7 +213,7 @@ export function ImportRecipePage() {
           pasteSourceUrl={pasteSourceUrl}
           scrapeUrl={scrapeUrl}
           transcribeMode={transcribeMode}
-          parsing={parsing}
+          parsing={parseTask.running}
           parseError={parseError}
           onChangeRawText={setRawText}
           onChangePasteSourceUrl={setPasteSourceUrl}
@@ -238,15 +225,25 @@ export function ImportRecipePage() {
       )}
 
       {(mode === 'manual' || parsedDraft) && (
-        <Card padding="lg" className="space-y-5">
+        <Paper withBorder p="lg" className="space-y-5">
           {parsedDraft && (
-            <Alert tone="sage" size="sm" action={
-              <button type="button" onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="font-semibold underline hover:text-ink">
-                {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
-              </button>
-            }>
-              <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
-            </Alert>
+            <>
+              <Alert color="sage" role="status" p="sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>
+                    <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
+                  </span>
+                  <button type="button" disabled={saveOrSyncBusy} onClick={() => { pendingParityWarningRef.current = null; resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
+                    {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
+                  </button>
+                </div>
+              </Alert>
+              <ParityWarningBanner
+                notes={parsedDraft.parityWarning}
+                onDismiss={() => setParsedDraft((prev) => (prev ? { ...prev, parityWarning: null } : prev))}
+                heading="Extracted views with parity warnings — please double-check:"
+              />
+            </>
           )}
 
           <RecipePhotoCard
@@ -255,29 +252,39 @@ export function ImportRecipePage() {
             alt={parsedDraft?.data.title || 'Recipe thumbnail preview'}
             resetKey={photoResetKey}
             busyAction={photoAction}
+            disabled={saveOrSyncBusy}
             emptyLabel="Optional dish photo"
-            onUploadFile={(file) => {
-              if (file.size > 5 * 1024 * 1024) { setPhotoError('Photo must be 5 MB or smaller.'); return; }
-              void runPhotoTask('upload', (sig) => api.uploadStandaloneImage(file, sig), 'Could not upload photo.');
-            }}
+            onValidationError={setPhotoError}
+            onUploadFile={(file) => void runPhotoTask('upload', (sig) => api.uploadStandaloneImage(file, sig), 'Could not upload photo.')}
             onFetchFromUrl={(url) => void runPhotoTask('url', (sig) => api.fetchStandaloneImage(url, sig), 'Could not grab photo from URL.')}
             onCancelUrlFetch={resetPhotoState}
             onRemove={() => { setPhotoError(null); setImportImage(null); }}
           />
-          {photoError && <Alert tone="error" size="sm">{photoError}</Alert>}
+          {photoError && <Alert color="red" role="alert" p="sm" className="text-xs">{photoError}</Alert>}
 
           <RecipeEditor
             key={parsedDraft ? `draft-${parsedDraft.extractionMethod}-${parsedDraft.data.title}` : 'manual'}
             initialData={parsedDraft?.data ?? EMPTY_RECIPE}
             submitLabel="Save Recipe as v1"
             submitting={createMutation.isPending}
+            disabled={photoAction !== null}
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
             defaultSyncOtherMode={mode !== 'manual'}
-            onSyncModes={async (draftData, sourceMode, signal) => (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data}
+            onSyncModes={async (draftData, sourceMode, signal) => {
+              pendingParityWarningRef.current = null;
+              setSyncingModes(true);
+              try {
+                const res = await api.syncModes({ data: draftData, source_mode: sourceMode }, signal);
+                if (!signal?.aborted) pendingParityWarningRef.current = extractParityWarnings(res);
+                return res.data;
+              } finally {
+                setSyncingModes(false);
+              }
+            }}
             onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
-            onCancel={() => { resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
+            onCancel={() => { pendingParityWarningRef.current = null; resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
           />
-        </Card>
+        </Paper>
       )}
     </div>
   );

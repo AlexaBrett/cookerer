@@ -1,45 +1,57 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 const STORAGE_KEY = 'cookerer:mise-en-place-enabled';
-const CHANGE_EVENT = 'cookerer:prep-mode-change';
+const listeners = new Set<() => void>();
+let memoryOverride: boolean | null = null;
 
-export function readMiseEnPlacePreference(): boolean {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === 'false') return false;
-    if (raw === 'true') return true;
-  } catch { /* ignore storage errors */ }
-  return true;
+function notifyListeners(): void {
+  listeners.forEach((listener) => listener());
 }
 
-export function writeMiseEnPlacePreference(enabled: boolean): void {
-  try { window.localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false'); } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent<boolean>(CHANGE_EVENT, { detail: enabled }));
+function handleStorageEvent(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  memoryOverride = null;
+  notifyListeners();
+}
+
+function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0 && typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorageEvent);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorageEvent);
+    }
+  };
+}
+
+function getSnapshot(): boolean {
+  if (memoryOverride !== null) return memoryOverride;
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function setPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false');
+    memoryOverride = null;
+  } catch {
+    memoryOverride = enabled;
+  }
+  notifyListeners();
+}
+
+export function resetMiseEnPlaceMemoryOverride(): void {
+  memoryOverride = null;
 }
 
 export function useMiseEnPlacePreference(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabledState] = useState<boolean>(readMiseEnPlacePreference);
-
-  useEffect(() => {
-    const onCustom = (e: Event) => {
-      const detail = (e as CustomEvent<boolean>).detail;
-      setEnabledState(typeof detail === 'boolean' ? detail : readMiseEnPlacePreference());
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY || e.key === null) setEnabledState(readMiseEnPlacePreference());
-    };
-    window.addEventListener(CHANGE_EVENT, onCustom);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, onCustom);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, []);
-
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-    writeMiseEnPlacePreference(next);
-  }, []);
-
+  const enabled = useSyncExternalStore(subscribe, getSnapshot, () => true);
+  const setEnabled = useCallback((next: boolean) => setPreference(next), []);
   return [enabled, setEnabled];
 }

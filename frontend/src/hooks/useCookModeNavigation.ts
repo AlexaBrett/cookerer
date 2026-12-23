@@ -90,9 +90,12 @@ export function useCookModeNavigation(
     }
   }, [cookStage, cookHistory, location.key, navigate, buildModeUrl, makeState]);
 
+  const prevOpenRef = useRef(cookModeOpen);
+
   const closeCookMode = useCallback(() => {
     if (pendingNavKeyRef.current === location.key) return;
     pendingNavKeyRef.current = location.key;
+    prevOpenRef.current = false;
     onBeforeClose?.();
     exitCookHistory();
   }, [location.key, onBeforeClose, exitCookHistory]);
@@ -108,7 +111,6 @@ export function useCookModeNavigation(
     }
   }, [cookStage, miseEnPlaceEnabled, location.key, navigate, buildModeUrl, exitCookHistory, makeState]);
 
-  const prevOpenRef = useRef(cookModeOpen);
   useEffect(() => {
     if (prevOpenRef.current && !cookModeOpen) onBeforeClose?.();
     prevOpenRef.current = cookModeOpen;

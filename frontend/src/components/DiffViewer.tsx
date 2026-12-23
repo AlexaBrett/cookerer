@@ -1,7 +1,9 @@
+import { Badge } from '@mantine/core';
 import { ArrowRight, Clock, Minus, Plus, RefreshCw } from 'lucide-react';
-import type { IngredientItem, PrepTaskDiff, RecipeDiff, StepDiff, TextDiffToken } from '../types/recipe';
+import type { PrepTaskDiff, RecipeDiff, StepDiff, TextDiffToken } from '../types/recipe';
 import { getBowlTheme, hashBowlName } from '../utils/prepBowls';
-import { Badge, BowlPill } from './ui';
+import { fmtIngredient, sumDiffStats } from '../utils/recipeHelpers';
+import { BowlPill } from './ui';
 
 interface DiffViewerProps {
   diff: RecipeDiff;
@@ -10,14 +12,6 @@ interface DiffViewerProps {
   changeSummary?: string;
   compact?: boolean;
 }
-
-const fmtIngredient = (ing: IngredientItem) => {
-  const main = [[ing.amount, ing.unit].filter(Boolean).join(' '), ing.item].filter(Boolean).join(' ');
-  return ing.notes ? `${main} (${ing.notes})` : main;
-};
-
-const sumDiffStats = (s: Record<string, number>, prefixes: string[]) =>
-  prefixes.reduce((n, p) => n + (s[`${p}_added`] ?? 0) + (s[`${p}_removed`] ?? 0) + (s[`${p}_modified`] ?? 0) + (s[`${p}_reordered`] ?? 0), 0);
 
 function TokenLine({ tokens }: { tokens: TextDiffToken[] }) {
   return (
@@ -35,7 +29,7 @@ function SectionHeading({ title, reordered }: { title: string; reordered?: boole
   return (
     <div className="flex items-center gap-2">
       <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{title}</h4>
-      {reordered && <Badge tone="amber">Order changed</Badge>}
+      {reordered && <Badge variant="light" color="yellow" size="sm">Order changed</Badge>}
     </div>
   );
 }
@@ -44,7 +38,7 @@ function DeltaMeta({ label, before, after, empty = '∅', capitalize = false }: 
   label: string; before: string; after: string; empty?: string; capitalize?: boolean;
 }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-900">
+    <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs text-amber-900">
       <span>{label}:</span>
       <span className={`${capitalize ? 'capitalize ' : ''}text-rose-700 line-through`}>{before || empty}</span>
       <ArrowRight className="h-2.5 w-2.5 text-ink-muted" />
@@ -67,8 +61,8 @@ function MetadataDiffSection({ diff }: { diff: RecipeDiff }) {
             <span className="font-semibold text-emerald-800">{m.after == null || m.after === '' ? '∅' : String(m.after)}</span>
           </div>
         ))}
-        {diff.tags.added.map((t) => <Badge key={`add-${t}`} tone="emerald">+ #{t}</Badge>)}
-        {diff.tags.removed.map((t) => <Badge key={`rem-${t}`} tone="rose" className="line-through">- #{t}</Badge>)}
+        {diff.tags.added.map((t) => <Badge key={`add-${t}`} variant="light" color="teal" size="sm">+ #{t}</Badge>)}
+        {diff.tags.removed.map((t) => <Badge key={`rem-${t}`} variant="light" color="red" size="sm" className="line-through">- #{t}</Badge>)}
       </div>
     </div>
   );
@@ -98,13 +92,13 @@ function IngredientDiffSection({ ingredients }: { ingredients: RecipeDiff['ingre
             </div>
           </li>
         ))}
-        {ingredients.added.map((ing) => (
-          <li key={ing.id || ing.item} className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-emerald-950">
+        {ingredients.added.map((ing, idx) => (
+          <li key={`add-${idx}-${ing.id || ing.item}`} className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-emerald-950">
             <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-700" /><span>{fmtIngredient(ing)}</span>
           </li>
         ))}
-        {ingredients.removed.map((ing) => (
-          <li key={ing.id || ing.item} className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900 line-through">
+        {ingredients.removed.map((ing, idx) => (
+          <li key={`rem-${idx}-${ing.id || ing.item}`} className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-rose-900 line-through">
             <Minus className="h-3.5 w-3.5 shrink-0 text-rose-700" /><span>{fmtIngredient(ing)}</span>
           </li>
         ))}
@@ -132,7 +126,7 @@ function PrepTaskDiffSection({ prepTasks }: { prepTasks: PrepTaskDiff }) {
               {mod.bowl_color_changed && <DeltaMeta label="Bowl color" before={mod.bowl_color_changed.before} after={mod.bowl_color_changed.after} empty="Auto" capitalize />}
               {mod.schedule_changed && <DeltaMeta label="Prep timing" before={mod.schedule_changed.before} after={mod.schedule_changed.after} empty="Unscheduled" />}
               {mod.ingredient_ids_changed && (
-                <div className="mt-1 text-[11px] text-amber-900">
+                <div className="mt-1 text-2xs text-amber-900">
                   Linked ingredients updated
                   {mod.ingredient_ids_changed.added.length > 0 ? ` (+${mod.ingredient_ids_changed.added.length})` : ''}
                   {mod.ingredient_ids_changed.removed.length > 0 ? ` (-${mod.ingredient_ids_changed.removed.length})` : ''}
@@ -142,11 +136,11 @@ function PrepTaskDiffSection({ prepTasks }: { prepTasks: PrepTaskDiff }) {
           );
         })}
         {([{ items: prepTasks.added, added: true }, { items: prepTasks.removed, added: false }] as const).flatMap(({ items, added }) =>
-          items.map((p) => {
+          items.map((p, idx) => {
             const bowlName = p.bowl?.trim();
             const theme = bowlName ? getBowlTheme(p.bowl_color, hashBowlName(bowlName)) : null;
             return (
-              <li key={`${added ? 'add' : 'rem'}-${p.id || p.text}`} className={`flex flex-wrap items-start gap-2 rounded-lg border px-3 py-1.5 ${added ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-rose-200 bg-rose-50/70 text-rose-900'}`}>
+              <li key={`${added ? 'add' : 'rem'}-${idx}-${p.id || p.text}`} className={`flex flex-wrap items-start gap-2 rounded-lg border px-3 py-1.5 ${added ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'border-rose-200 bg-rose-50/70 text-rose-900'}`}>
                 {added ? <Plus className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-700" /> : <Minus className="mt-1 h-3.5 w-3.5 shrink-0 text-rose-700" />}
                 <div className="min-w-0 flex-1 space-y-1">
                   {bowlName && theme && <BowlPill name={bowlName} theme={theme} />}
@@ -183,13 +177,13 @@ function StepDiffSection({ title, stepDiff, compact }: { title: string; stepDiff
             <TokenLine tokens={mod.tokens} />
           </li>
         ))}
-        {stepDiff.added.map((s) => (
-          <li key={s.id || s.text} className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-emerald-950">
+        {stepDiff.added.map((s, idx) => (
+          <li key={`add-${idx}-${s.id || s.text}`} className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-emerald-950">
             <Plus className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" /><span>{s.text}</span>
           </li>
         ))}
-        {stepDiff.removed.map((s) => (
-          <li key={s.id || s.text} className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-rose-900 line-through">
+        {stepDiff.removed.map((s, idx) => (
+          <li key={`rem-${idx}-${s.id || s.text}`} className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-rose-900 line-through">
             <Minus className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" /><span>{s.text}</span>
           </li>
         ))}
@@ -217,15 +211,15 @@ export function DiffViewer({ diff, fromLabel = 'Previous', toLabel = 'Current', 
         <div className="flex items-center gap-2 text-sm font-medium text-ink">
           <span className="rounded-md bg-sand px-2 py-0.5 font-mono text-xs">{fromLabel}</span>
           <ArrowRight className="h-3.5 w-3.5 text-ink-muted" />
-          <span className="rounded-md bg-terracotta-soft px-2 py-0.5 font-mono text-xs text-terracotta">{toLabel}</span>
+          <span className="rounded-md bg-terracotta-soft px-2 py-0.5 font-mono text-xs text-terracotta-dark">{toLabel}</span>
           {changeSummary && <span className="font-normal italic text-ink-muted">— {changeSummary}</span>}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {(s.ingredients_added ?? 0) > 0 && <Badge tone="emerald" mono>+{s.ingredients_added} ing</Badge>}
-          {(s.ingredients_removed ?? 0) > 0 && <Badge tone="rose" mono>-{s.ingredients_removed} ing</Badge>}
-          {(s.ingredients_modified ?? 0) > 0 && <Badge tone="amber" mono>~{s.ingredients_modified} ing</Badge>}
-          {prepDelta > 0 && <Badge tone="sage" mono>{prepDelta} prep Δ</Badge>}
-          {stepDelta > 0 && <Badge tone="amber" mono>{stepDelta} step Δ</Badge>}
+          {(s.ingredients_added ?? 0) > 0 && <Badge variant="light" color="teal" size="sm" className="font-mono">+{s.ingredients_added} ing</Badge>}
+          {(s.ingredients_removed ?? 0) > 0 && <Badge variant="light" color="red" size="sm" className="font-mono">-{s.ingredients_removed} ing</Badge>}
+          {(s.ingredients_modified ?? 0) > 0 && <Badge variant="light" color="yellow" size="sm" className="font-mono">~{s.ingredients_modified} ing</Badge>}
+          {prepDelta > 0 && <Badge variant="light" color="sage" size="sm" className="font-mono">{prepDelta} prep Δ</Badge>}
+          {stepDelta > 0 && <Badge variant="light" color="yellow" size="sm" className="font-mono">{stepDelta} step Δ</Badge>}
         </div>
       </div>
 

@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm, type UseFormGetValues, type UseFormWatch } from 'react-hook-form';
+import { Alert, Button, Checkbox, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { BookOpen, ListChecks, Loader2, Sparkles } from 'lucide-react';
+import { useAbortableTask } from '../hooks/useAbortableTask';
+import { useLatestRef } from '../hooks/useLatestRef';
+import type { DraftSnapshot } from '../hooks/useUpdateDraft';
 import type { RecipeData, RecipeEditMode } from '../types/recipe';
 import { stripStepBowlRefs } from '../utils/prepBowls';
-import { errMsg, isAbortError } from '../utils/recipeHelpers';
+import { errMsg } from '../utils/recipeHelpers';
 import { IngredientsEditorSection } from './editor/IngredientsEditorSection';
 import { PrepTasksEditorSection } from './editor/PrepTasksEditorSection';
 import {
@@ -12,30 +16,31 @@ import {
   resolveAuthoritativeMode,
   resolveModeSyncPlan,
   toDefaultFormValues,
+  type EditorInitialSnaps,
   type RecipeEditorFormValues,
 } from './editor/recipeEditorHelpers';
 import { StepListEditor } from './editor/StepListEditor';
-import { Alert, Button, Field, INPUT_WHITE_BASE_CLS, INPUT_WHITE_CLS } from './ui';
 
 interface RecipeEditorProps {
   initialData: RecipeData;
   submitLabel: string;
   submitting?: boolean;
+  disabled?: boolean;
   showVersionFields?: boolean;
   initialLabel?: string;
   initialChangeSummary?: string;
   defaultEditMode?: RecipeEditMode;
   defaultSyncOtherMode?: boolean;
   onSyncModes?: (data: RecipeData, sourceMode: RecipeEditMode, signal?: AbortSignal) => Promise<RecipeData>;
-  onDraftChange?: (snapshot: { data: RecipeData; label: string; changeSummary: string; isDirty: boolean }) => void;
+  onDraftChange?: (snapshot: DraftSnapshot) => void;
   onSubmit: (payload: { data: RecipeData; label: string; changeSummary: string }) => Promise<void> | void;
   onCancel?: () => void;
 }
 
 const MODE_TABS = [
-  { id: 'cookbook', label: 'Cookbook Prose', icon: BookOpen, activeCls: 'bg-terracotta text-white shadow-xs' },
-  { id: 'mise_en_place', label: 'Prepare & Bowls', icon: ListChecks, activeCls: 'bg-sage text-white shadow-xs' },
-] as const;
+  { value: 'cookbook', label: <span className="inline-flex items-center gap-1.5"><BookOpen className="h-3.5 w-3.5" aria-hidden="true" />Cookbook Prose</span> },
+  { value: 'mise_en_place', label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />Prepare &amp; Bowls</span> },
+];
 
 function EditorSyncFooter({
   hasSync, editedBothModes, syncOtherMode, onToggleSync, authoritativeMode, busy, syncingModes, submitting, submitLabel, onCancel,
@@ -50,19 +55,31 @@ function EditorSyncFooter({
         {hasSync && (editedBothModes ? (
           <p className="text-xs text-ink-muted">Both views edited manually — saving both as written.</p>
         ) : (
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-ink">
-            <input type="checkbox" checked={syncOtherMode} onChange={(e) => onToggleSync(e.target.checked)} disabled={busy} className="h-4 w-4 rounded border-border-strong accent-sage" />
-            <span className="inline-flex items-center gap-1">
-              <Sparkles className="h-3.5 w-3.5 text-sage" />
-              Keep <strong>{authoritativeMode === 'cookbook' ? 'Prepare & Bowls' : 'Cookbook Prose'}</strong> in sync with AI on save
-            </span>
-          </label>
+          <Checkbox
+            size="sm"
+            color="sage"
+            checked={syncOtherMode}
+            onChange={(e) => onToggleSync(e.currentTarget.checked)}
+            disabled={busy}
+            classNames={{ body: 'items-center min-h-6' }}
+            label={
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-ink">
+                <Sparkles className="h-3.5 w-3.5 text-sage" />
+                Keep <strong>{authoritativeMode === 'cookbook' ? 'Prepare & Bowls' : 'Cookbook Prose'}</strong> in sync with AI on save
+              </span>
+            }
+          />
         ))}
       </div>
       <div className="flex items-center gap-3">
-        {onCancel && <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>}
-        <Button type="submit" variant="primary" size="cta" disabled={busy}>
-          {syncingModes && <Loader2 className="h-4 w-4 animate-spin" />}
+        {onCancel && <Button variant="default" onClick={onCancel} disabled={busy}>Cancel</Button>}
+        <Button
+          type="submit"
+          size="md"
+          disabled={busy}
+          aria-busy={(syncingModes || submitting) || undefined}
+          leftSection={syncingModes || submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}
+        >
           {buttonText}
         </Button>
       </div>
@@ -71,30 +88,30 @@ function EditorSyncFooter({
 }
 
 function EditorModePanel({
-  editMode, onChangeEditMode, showMissingCookbookNotice, control, register, getValues, setValue, prepTasks,
+  editMode, onChangeEditMode, showMissingCookbookNotice, disabled, control, register, getValues, setValue,
 }: {
   editMode: RecipeEditMode;
   onChangeEditMode: (m: RecipeEditMode) => void;
   showMissingCookbookNotice: boolean;
+  disabled: boolean;
   control: ReturnType<typeof useForm<RecipeEditorFormValues>>['control'];
   register: ReturnType<typeof useForm<RecipeEditorFormValues>>['register'];
   getValues: ReturnType<typeof useForm<RecipeEditorFormValues>>['getValues'];
   setValue: ReturnType<typeof useForm<RecipeEditorFormValues>>['setValue'];
-  prepTasks: RecipeEditorFormValues['prepTasks'];
 }) {
   return (
     <div className="space-y-4 rounded-2xl border border-border-warm bg-cream/70 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex rounded-xl border border-border-warm bg-white p-1">
-          {MODE_TABS.map(({ id: mId, label: tabLabel, icon: Icon, activeCls }) => (
-            <button
-              key={mId} type="button" aria-pressed={editMode === mId} onClick={() => onChangeEditMode(mId)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${editMode === mId ? activeCls : 'text-ink-muted hover:text-ink'}`}
-            >
-              <Icon className="h-3.5 w-3.5" />{tabLabel}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          size="xs"
+          color={editMode === 'cookbook' ? 'terracotta' : 'sage'}
+          value={editMode}
+          onChange={(v) => onChangeEditMode(v as RecipeEditMode)}
+          disabled={disabled}
+          aria-label="Recipe editor view mode"
+          data={MODE_TABS}
+          classNames={{ root: 'bg-white' }}
+        />
         <p className="text-xs text-ink-muted">
           {editMode === 'cookbook' ? 'Edit flowing cookbook steps — no bowl tags needed.' : 'Edit prep bowls and bowl-annotated cooking steps.'}
         </p>
@@ -103,7 +120,7 @@ function EditorModePanel({
       {editMode === 'cookbook' ? (
         <div key="cookbook" className="space-y-2.5">
           {showMissingCookbookNotice && (
-            <Alert tone="sage" size="sm">
+            <Alert color="sage" role="note" p="sm" className="text-xs">
               No Cookbook Prose steps saved yet. Leave this blank and save with AI sync enabled to generate them from your existing Prepare &amp; Bowls steps, or write your own below.
             </Alert>
           )}
@@ -114,7 +131,7 @@ function EditorModePanel({
         </div>
       ) : (
         <div key="mise" className="space-y-5">
-          <PrepTasksEditorSection control={control} register={register} getValues={getValues} setValue={setValue} prepTasks={prepTasks} />
+          <PrepTasksEditorSection control={control} register={register} getValues={getValues} setValue={setValue} />
           <StepListEditor
             key="steps" heading="Method Steps" itemLabelPrefix="Step" name="steps" control={control} register={register}
             placeholder="Describe this cooking step (e.g. Add the whole spices (Bowl B) and sizzle 30 seconds)..."
@@ -125,26 +142,50 @@ function EditorModePanel({
   );
 }
 
+function useEditorDraftSync(
+  watch: UseFormWatch<RecipeEditorFormValues>,
+  getValues: UseFormGetValues<RecipeEditorFormValues>,
+  initialData: RecipeData,
+  hadInitialCookbookSteps: boolean,
+  initialSnaps: EditorInitialSnaps,
+  onDraftChange?: (snapshot: DraftSnapshot) => void
+): { cookbookChanged: boolean; miseChanged: boolean } {
+  const onDraftChangeRef = useLatestRef(onDraftChange);
+  const [modeFlags, setModeFlags] = useState({ cookbookChanged: false, miseChanged: false });
+
+  useEffect(() => {
+    const syncNow = () => {
+      const cleaned = buildCleanedParts(getValues(), initialData, hadInitialCookbookSteps, initialSnaps);
+      setModeFlags((prev) =>
+        prev.cookbookChanged === cleaned.cookbookChanged && prev.miseChanged === cleaned.miseChanged
+          ? prev
+          : { cookbookChanged: cleaned.cookbookChanged, miseChanged: cleaned.miseChanged }
+      );
+      onDraftChangeRef.current?.(cleaned.snapshot);
+    };
+    syncNow();
+    const subscription = watch((_, info) => {
+      const name = info.name;
+      const touchesModes = !name || name.startsWith('cookbookSteps') || name.startsWith('steps') || name.startsWith('prepTasks');
+      if (touchesModes || onDraftChangeRef.current) syncNow();
+    });
+    return () => subscription.unsubscribe();
+  }, [watch, getValues, initialData, hadInitialCookbookSteps, initialSnaps, onDraftChangeRef]);
+
+  return modeFlags;
+}
+
 export function RecipeEditor({
-  initialData, submitLabel, submitting = false, showVersionFields = false,
+  initialData, submitLabel, submitting = false, disabled = false, showVersionFields = false,
   initialLabel = '', initialChangeSummary = '', defaultEditMode = 'mise_en_place',
   defaultSyncOtherMode, onSyncModes, onDraftChange, onSubmit, onCancel,
 }: RecipeEditorProps) {
-  const syncAbortRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
-  const onDraftChangeRef = useRef(onDraftChange);
-  onDraftChangeRef.current = onDraftChange;
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; syncAbortRef.current?.abort(); };
-  }, []);
+  const syncTask = useAbortableTask();
 
   const hadInitialCookbookSteps = Boolean(initialData.cookbook_steps?.some((s) => stripStepBowlRefs(s.text).trim()));
   const hadInitialMiseSteps = initialData.steps.some((s) => s.text.trim());
   const [editMode, setEditMode] = useState<RecipeEditMode>(!hadInitialCookbookSteps && hadInitialMiseSteps ? 'mise_en_place' : defaultEditMode);
   const [syncOtherMode, setSyncOtherMode] = useState(Boolean(onSyncModes) && (defaultSyncOtherMode ?? true));
-  const [syncingModes, setSyncingModes] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const defaultValues = useMemo(
@@ -153,115 +194,98 @@ export function RecipeEditor({
   );
   const initialSnaps = useMemo(() => createInitialSnaps(initialData), [initialData]);
 
-  const { control, register, handleSubmit, getValues, setValue } = useForm<RecipeEditorFormValues>({ defaultValues });
-  const watched = useWatch({ control, defaultValue: defaultValues }) as RecipeEditorFormValues;
-  const cleanedParts = useMemo(
-    () => buildCleanedParts(watched, initialData, hadInitialCookbookSteps, initialSnaps),
-    [watched, initialData, hadInitialCookbookSteps, initialSnaps]
+  const { control, register, handleSubmit, getValues, setValue, watch } = useForm<RecipeEditorFormValues>({ defaultValues });
+  const { cookbookChanged, miseChanged } = useEditorDraftSync(
+    watch, getValues, initialData, hadInitialCookbookSteps, initialSnaps, onDraftChange
   );
 
-  const editedBothModes = cleanedParts.cookbookChanged && cleanedParts.miseChanged;
+  const editedBothModes = cookbookChanged && miseChanged;
   const authoritativeMode = resolveAuthoritativeMode(
-    cleanedParts.cookbookChanged, cleanedParts.miseChanged, hadInitialCookbookSteps, hadInitialMiseSteps, editMode
+    cookbookChanged, miseChanged, hadInitialCookbookSteps, hadInitialMiseSteps, editMode
   );
-
-  useEffect(() => { onDraftChangeRef.current?.(cleanedParts.snapshot); }, [cleanedParts.snapshot]);
 
   const runModeSync = async (draft: RecipeData, sourceMode: RecipeEditMode): Promise<RecipeData | null> => {
     if (!onSyncModes) return draft;
-    syncAbortRef.current?.abort();
-    const controller = new AbortController();
-    syncAbortRef.current = controller;
-    setSyncingModes(true);
-    try {
-      const synced = await onSyncModes(draft, sourceMode, controller.signal);
-      return controller.signal.aborted || !mountedRef.current ? null : synced;
-    } catch (err) {
-      if (!isAbortError(err) && mountedRef.current) {
-        setError(`${errMsg(err, 'Failed to sync other mode with AI.')} Uncheck AI sync below to save your edits without syncing.`);
-      }
-      return null;
-    } finally {
-      if (syncAbortRef.current === controller && mountedRef.current) setSyncingModes(false);
-    }
+    const res = await syncTask.run(
+      (sig) => onSyncModes(draft, sourceMode, sig),
+      { onError: (err) => setError(`${errMsg(err, 'Failed to sync other mode with AI.')} Uncheck AI sync below to save your edits without syncing.`) }
+    );
+    return !res.aborted && res.ok ? res.value : null;
   };
 
+  const submitInFlightRef = useRef(false);
+
   const onValidSubmit = handleSubmit(async (formValues) => {
-    if (submitting || syncingModes) return;
+    if (submitInFlightRef.current || submitting || disabled || syncTask.running) return;
     setError(null);
     if (!formValues.title.trim()) { setError('Recipe title is required.'); return; }
 
-    const submitted = buildCleanedParts(formValues, initialData, hadInitialCookbookSteps, initialSnaps);
-    const plan = resolveModeSyncPlan({
-      cleaned: submitted,
-      initialStale: initialData.mode_sync_stale ?? '',
-      hadInitialCookbookSteps,
-      hadInitialMiseSteps,
-      editMode,
-      hasSyncHandler: Boolean(onSyncModes),
-      syncOtherMode,
-    });
-
-    let finalData: RecipeData = { ...submitted.snapshot.data, title: formValues.title.trim(), mode_sync_stale: plan.modeSyncStale };
-    if (plan.shouldAutoSync) {
-      const synced = await runModeSync(finalData, plan.authoritativeMode);
-      if (!synced) return;
-      finalData = synced;
-    }
-
+    submitInFlightRef.current = true;
     try {
+      const submitted = buildCleanedParts(formValues, initialData, hadInitialCookbookSteps, initialSnaps);
+      const plan = resolveModeSyncPlan({
+        cleaned: submitted,
+        initialStale: initialData.mode_sync_stale ?? '',
+        hadInitialCookbookSteps,
+        hadInitialMiseSteps,
+        editMode,
+        hasSyncHandler: Boolean(onSyncModes),
+        syncOtherMode,
+      });
+
+      let finalData: RecipeData = { ...submitted.snapshot.data, title: formValues.title.trim(), mode_sync_stale: plan.modeSyncStale };
+      if (plan.shouldAutoSync) {
+        const synced = await runModeSync(finalData, plan.authoritativeMode);
+        if (!synced) return;
+        finalData = synced;
+      }
+
       await onSubmit({ data: finalData, label: submitted.snapshot.label, changeSummary: submitted.snapshot.changeSummary });
     } catch (err) {
-      if (mountedRef.current) setError(errMsg(err, 'Failed to save recipe.'));
+      setError(errMsg(err, 'Failed to save recipe.'));
+    } finally {
+      submitInFlightRef.current = false;
     }
   });
 
-  const busy = submitting || syncingModes;
+  const busy = submitting || disabled || syncTask.running;
 
   return (
     <form onSubmit={onValidSubmit} className="space-y-6">
-      {error && <Alert tone="error">{error}</Alert>}
+      {error && <Alert color="red" role="alert">{error}</Alert>}
 
-      {showVersionFields && (
-        <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
-          <Field label="Version Label (optional)" htmlFor="editor-version-label">
-            <input id="editor-version-label" type="text" placeholder="e.g. More garlic & chili oil" className={INPUT_WHITE_CLS} {...register('label')} />
-          </Field>
-          <Field label="What changed & why?" htmlFor="editor-change-summary">
-            <input id="editor-change-summary" type="text" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" className={INPUT_WHITE_CLS} {...register('changeSummary')} />
-          </Field>
+      <fieldset disabled={busy} className="min-w-0 space-y-6 disabled:opacity-75">
+        {showVersionFields && (
+          <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
+            <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" {...register('label')} />
+            <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" {...register('changeSummary')} />
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'font-medium' }} {...register('title')} />
+          <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" {...register('description')} />
+          <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+            <TextInput id="editor-servings" label="Servings" placeholder="2-4" {...register('servings')} />
+            <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" {...register('prepTime')} />
+            <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" {...register('cookTime')} />
+          </div>
+          <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" {...register('tagsText')} />
         </div>
-      )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Title" htmlFor="editor-title" className="sm:col-span-2">
-          <input id="editor-title" type="text" placeholder="Spicy Chili Garlic Noodles" className={`${INPUT_WHITE_BASE_CLS} px-3.5 py-2.5 text-base font-medium`} required {...register('title')} />
-        </Field>
-        <Field label="Short Description" htmlFor="editor-description" className="sm:col-span-2">
-          <textarea id="editor-description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className={INPUT_WHITE_CLS} {...register('description')} />
-        </Field>
-        <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-          <Field label="Servings" htmlFor="editor-servings"><input id="editor-servings" type="text" placeholder="2-4" className={INPUT_WHITE_CLS} {...register('servings')} /></Field>
-          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} step="any" placeholder="15" className={INPUT_WHITE_CLS} {...register('prepTime')} /></Field>
-          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} step="any" placeholder="20" className={INPUT_WHITE_CLS} {...register('cookTime')} /></Field>
-        </div>
-        <Field label="Tags (comma separated)" htmlFor="editor-tags" className="sm:col-span-2">
-          <input id="editor-tags" type="text" placeholder="noodles, spicy, weeknight" className={INPUT_WHITE_CLS} {...register('tagsText')} />
-        </Field>
-      </div>
+        <IngredientsEditorSection control={control} register={register} />
 
-      <IngredientsEditorSection control={control} register={register} ingredients={watched.ingredients ?? []} />
-
-      <EditorModePanel
-        editMode={editMode}
-        onChangeEditMode={setEditMode}
-        showMissingCookbookNotice={!hadInitialCookbookSteps && hadInitialMiseSteps && !cleanedParts.cookbookChanged}
-        control={control}
-        register={register}
-        getValues={getValues}
-        setValue={setValue}
-        prepTasks={watched.prepTasks ?? []}
-      />
+        <EditorModePanel
+          editMode={editMode}
+          onChangeEditMode={setEditMode}
+          showMissingCookbookNotice={!hadInitialCookbookSteps && hadInitialMiseSteps && !cookbookChanged}
+          disabled={busy}
+          control={control}
+          register={register}
+          getValues={getValues}
+          setValue={setValue}
+        />
+      </fieldset>
 
       <EditorSyncFooter
         hasSync={Boolean(onSyncModes)}
@@ -270,7 +294,7 @@ export function RecipeEditor({
         onToggleSync={setSyncOtherMode}
         authoritativeMode={authoritativeMode}
         busy={busy}
-        syncingModes={syncingModes}
+        syncingModes={syncTask.running}
         submitting={submitting}
         submitLabel={submitLabel}
         onCancel={onCancel}

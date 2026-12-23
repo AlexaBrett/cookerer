@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ActionIcon, NativeSelect, Paper, SegmentedControl, TextInput } from '@mantine/core';
 import { ArrowLeftRight, Scale, X } from 'lucide-react';
 import type { IngredientItem } from '../../types/recipe';
 import {
@@ -8,18 +9,17 @@ import {
   INGREDIENT_DENSITIES,
   isCrossMassVolume,
   KITCHEN_UNIT_OPTIONS,
-  parseKitchenNumber,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
-import { clampScaleFactor, isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { parseScaleNumberInput } from '../../utils/scaleFormat';
 import { RecipeScaleControls } from '../recipe/RecipeScaleControls';
-import { Button, Card, INPUT_CLS, SegmentedTabs } from '../ui';
 
 interface KitchenToolsPanelProps {
   ingredients: IngredientItem[];
   servings?: string;
-  scaleFactor?: number;
-  onScaleChange?: (factor: number) => void;
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
   onDraftScaled?: (instruction: string) => void;
   onClose?: () => void;
 }
@@ -73,7 +73,7 @@ function UnitConverterTab() {
   const [toUnit, setToUnit] = useState<KitchenUnit>('g');
   const [densityId, setDensityId] = useState('flour_ap');
 
-  const parsedAmount = parseKitchenNumber(amountInput);
+  const parsedAmount = parseScaleNumberInput(amountInput);
   const needsDensity = isCrossMassVolume(fromUnit, toUnit);
   const result = parsedAmount !== null ? convertKitchenValue(parsedAmount, fromUnit, toUnit, densityId) : null;
 
@@ -98,54 +98,43 @@ function UnitConverterTab() {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-[90px_1fr_auto_1fr] sm:items-center">
-        <input
-          type="text"
+        <TextInput
           aria-label="Amount to convert"
           placeholder="1 1/2"
           value={amountInput}
-          onChange={(e) => setAmountInput(e.target.value)}
-          className={`${INPUT_CLS} font-mono`}
+          onChange={(e) => setAmountInput(e.currentTarget.value)}
+          classNames={{ input: 'font-mono' }}
         />
-        <select
+        <NativeSelect
           aria-label="From unit"
           value={fromUnit}
-          onChange={(e) => handleFromChange(e.target.value as KitchenUnit)}
-          className={INPUT_CLS}
-        >
-          {KITCHEN_UNIT_OPTIONS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-        </select>
-        <Button
-          variant="secondary"
-          size="icon"
+          onChange={(e) => handleFromChange(e.currentTarget.value as KitchenUnit)}
+          data={KITCHEN_UNIT_OPTIONS.map((u) => ({ value: u.id, label: u.label }))}
+        />
+        <ActionIcon
+          variant="default"
+          size="lg"
           className="justify-self-center"
           aria-label="Swap units"
           onClick={() => { setFromUnit(toUnit); setToUnit(fromUnit); }}
-          icon={<ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />}
-        />
-        <select
+        >
+          <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </ActionIcon>
+        <NativeSelect
           aria-label="To unit"
           value={toUnit}
-          onChange={(e) => handleToChange(e.target.value as KitchenUnit)}
-          className={INPUT_CLS}
-        >
-          {KITCHEN_UNIT_OPTIONS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-        </select>
+          onChange={(e) => handleToChange(e.currentTarget.value as KitchenUnit)}
+          data={KITCHEN_UNIT_OPTIONS.map((u) => ({ value: u.id, label: u.label }))}
+        />
       </div>
 
       {needsDensity && (
-        <label className="block space-y-1 text-xs text-ink-muted">
-          <span className="font-semibold uppercase tracking-wider">Ingredient density</span>
-          <select
-            aria-label="Ingredient density"
-            value={densityId}
-            onChange={(e) => setDensityId(e.target.value)}
-            className={INPUT_CLS}
-          >
-            {INGREDIENT_DENSITIES.map((d) => (
-              <option key={d.id} value={d.id}>{d.label} ({formatKitchenNumber(d.gramsPerCup, false)} g/US cup)</option>
-            ))}
-          </select>
-        </label>
+        <NativeSelect
+          label="Ingredient density"
+          value={densityId}
+          onChange={(e) => setDensityId(e.currentTarget.value)}
+          data={INGREDIENT_DENSITIES.map((d) => ({ value: d.id, label: `${d.label} (${formatKitchenNumber(d.gramsPerCup, false)} g/US cup)` }))}
+        />
       )}
 
       <div className="rounded-xl border border-sage/30 bg-sage-soft/50 px-3.5 py-2.5 text-sm">
@@ -167,18 +156,20 @@ function UnitConverterTab() {
 
 export function UnitConverterCard({ onClose }: { onClose?: () => void }) {
   return (
-    <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
+    <Paper withBorder p="md" shadow="sm" className="space-y-3 border-sage/30">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
           <ArrowLeftRight className="h-4 w-4 text-sage" aria-hidden="true" />
           <span>Unit Converter</span>
         </div>
         {onClose && (
-          <Button variant="ghost" size="iconXs" aria-label="Close unit converter" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
+          <ActionIcon variant="subtle" color="ink" aria-label="Close unit converter" onClick={onClose}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </ActionIcon>
         )}
       </div>
       <UnitConverterTab />
-    </Card>
+    </Paper>
   );
 }
 
@@ -186,28 +177,27 @@ export function KitchenToolsPanel({
   ingredients, servings, scaleFactor, onScaleChange, onDraftScaled, onClose,
 }: KitchenToolsPanelProps) {
   const [tab, setTab] = useState<'scale' | 'convert'>('scale');
-  const [localScale, setLocalScale] = useState(1);
-  const isControlled = onScaleChange !== undefined;
-  const effectiveScale = isControlled ? (scaleFactor ?? 1) : localScale;
-  const handleScaleChange = isControlled ? onScaleChange : (f: number) => setLocalScale(clampScaleFactor(f));
 
   return (
-    <Card padding="sm" shadow="sm" className="space-y-3 border-sage/30">
+    <Paper withBorder p="md" shadow="sm" className="space-y-3 border-sage/30">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Scale className="h-4 w-4 text-sage" aria-hidden="true" />
-          <SegmentedTabs
-            size="sm"
+          <SegmentedControl
+            size="xs"
+            aria-label="Kitchen tool"
             value={tab}
-            onChange={setTab}
-            items={[
-              { id: 'scale', label: 'Scale Recipe' },
-              { id: 'convert', label: 'Unit Converter' },
+            onChange={(v) => setTab(v as 'scale' | 'convert')}
+            data={[
+              { value: 'scale', label: 'Scale Recipe' },
+              { value: 'convert', label: 'Unit Converter' },
             ]}
           />
         </div>
         {onClose && (
-          <Button variant="ghost" size="iconXs" aria-label="Close kitchen math tools" onClick={onClose} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
+          <ActionIcon variant="subtle" color="ink" aria-label="Close kitchen math tools" onClick={onClose}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </ActionIcon>
         )}
       </div>
       {/* Keep both tabs mounted so switching between Scale & Convert preserves user input */}
@@ -215,14 +205,14 @@ export function KitchenToolsPanel({
         <RecipeScalerTab
           ingredients={ingredients}
           servings={servings}
-          scaleFactor={effectiveScale}
-          onScaleChange={handleScaleChange}
+          scaleFactor={scaleFactor}
+          onScaleChange={onScaleChange}
           onDraftScaled={onDraftScaled}
         />
       </div>
       <div className={tab === 'convert' ? '' : 'hidden'}>
         <UnitConverterTab />
       </div>
-    </Card>
+    </Paper>
   );
 }

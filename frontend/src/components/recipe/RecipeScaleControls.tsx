@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { ActionIcon, Button } from '@mantine/core';
 import { Minus, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { formatKitchenNumber } from '../../utils/kitchenMath';
 import {
@@ -12,7 +13,6 @@ import {
   scaleServingsText,
   stepTargetServings,
 } from '../../utils/recipeScaler';
-import { Button } from '../ui';
 
 interface RecipeScaleControlsProps {
   servings?: string;
@@ -90,8 +90,10 @@ function useScaleDraftInput({
     onInvalidChange(false);
   };
 
+  const dirtyOrInvalid = raw !== formattedValue || invalid;
+
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape' && (raw !== formattedValue || invalid)) {
+    if (e.key === 'Escape' && dirtyOrInvalid) {
       e.preventDefault();
       e.stopPropagation();
       setRaw(formattedValue);
@@ -100,7 +102,7 @@ function useScaleDraftInput({
     }
   };
 
-  return { raw, invalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
+  return { raw, invalid, dirtyOrInvalid, onFocus: () => setEditing(true), onBlur: () => reconcile(), handleChange, handleKeyDown, reconcile };
 }
 
 function ScaleNumberInput({
@@ -120,12 +122,13 @@ function ScaleNumberInput({
       aria-label={label}
       aria-invalid={draft.invalid}
       aria-describedby={draft.invalid ? errorId : undefined}
+      data-mantine-stop-propagation={draft.dirtyOrInvalid ? 'true' : undefined}
       value={draft.raw}
       onFocus={draft.onFocus}
       onBlur={draft.onBlur}
       onKeyDown={draft.handleKeyDown}
       onChange={(e) => draft.handleChange(e.target.value)}
-      className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus:outline-none ${toneCls}`}
+      className={`h-7 w-14 rounded-lg border px-1.5 text-center font-mono text-xs font-semibold text-ink focus-ring ${toneCls}`}
     />
   );
 }
@@ -158,25 +161,25 @@ function ServingsStepper({
   return (
     <div className="flex items-center gap-1 text-xs text-ink-muted">
       <span className="mr-0.5 hidden sm:inline">Servings:</span>
-      <Button
-        variant="secondary"
-        size="iconSm"
+      <ActionIcon
+        variant="default"
         aria-label="Decrease servings"
         disabled={current <= minServings + 1e-6}
         onClick={() => handleStep(-1)}
-        icon={<Minus className="h-3 w-3" aria-hidden="true" />}
-      />
+      >
+        <Minus className="h-3 w-3" aria-hidden="true" />
+      </ActionIcon>
       <ScaleNumberInput label="Target servings" errorId={errorId} draft={draft} />
-      <Button
-        variant="secondary"
-        size="iconSm"
+      <ActionIcon
+        variant="default"
         aria-label="Increase servings"
         disabled={current >= maxServings - 1e-6}
         onClick={() => handleStep(1)}
-        icon={<Plus className="h-3 w-3" aria-hidden="true" />}
-      />
+      >
+        <Plus className="h-3 w-3" aria-hidden="true" />
+      </ActionIcon>
       {draft.invalid && (
-        <span id={errorId} role="alert" className="ml-1 text-[11px] text-rose-700">
+        <span id={errorId} role="alert" className="ml-1 text-2xs text-rose-700">
           Enter {formatKitchenNumber(minServings, false)}–{formatKitchenNumber(maxServings, false)}
         </span>
       )}
@@ -208,7 +211,7 @@ function MultiplierInput({
         <span className="font-mono font-semibold text-ink">×</span>
       </label>
       {draft.invalid && (
-        <span id={errorId} role="alert" className="text-[11px] text-rose-700">
+        <span id={errorId} role="alert" className="text-2xs text-rose-700">
           Enter {MIN_SCALE_FACTOR}–{MAX_SCALE_FACTOR}×
         </span>
       )}
@@ -231,15 +234,15 @@ export function RecipeScaleControls({
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Recipe scale presets">
           {SCALE_PRESETS.map((preset) => {
             const active = Math.abs(scaleFactor - preset) < PRESET_EPS;
-            const variant = active ? (preset === 1 ? 'dark' : 'primary') : 'secondary';
             return (
               <Button
                 key={preset}
-                variant={variant}
-                size="xs"
+                variant={active ? 'filled' : 'default'}
+                color={active ? (preset === 1 ? 'ink.9' : 'terracotta') : undefined}
+                size="compact-xs"
                 aria-pressed={active}
                 onClick={() => onScaleChange(preset)}
-                className="px-2 font-mono"
+                className="font-mono"
               >
                 {preset}×
               </Button>
@@ -271,19 +274,20 @@ export function RecipeScaleControls({
           </span>
           <div className="flex items-center gap-1.5">
             <Button
-              variant="secondary"
-              size="xs"
+              variant="default"
+              size="compact-xs"
               onClick={() => onScaleChange(1)}
-              icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
+              leftSection={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
             >
               Reset 1×
             </Button>
             {onDraftScaled && (
               <Button
-                variant="softTerracotta"
-                size="xs"
+                variant="light"
+                color="terracotta"
+                size="compact-xs"
                 disabled={inputInvalid}
-                icon={<Sparkles className="h-3 w-3" aria-hidden="true" />}
+                leftSection={<Sparkles className="h-3 w-3" aria-hidden="true" />}
                 onClick={() => onDraftScaled(buildDraftScaleInstruction(scaleFactor, servings))}
               >
                 Save as new version

@@ -30,8 +30,9 @@ const KIND_BY_TAG: Record<(typeof ACTION_TAGS)[number], Exclude<PendingActionKin
 };
 
 // Match balanced backtick-wrapped or bare [[TAG: ...]] tags in linear O(N) time.
+const ACTION_TAG_BODY = `(?:(?!\\]\\](?!\\])|\\[\\[\\s*(?:${TAG_NAMES})\\s*:)[\\s\\S])*?`;
 const COMPLETE_ACTION_TAG_RE = new RegExp(
-  `(?:(?:^|(?<=\\s))\`\\[\\[\\s*(${TAG_NAMES})\\s*:([\\s\\S]*?)\\]\\](?!\\])\`|\\[\\[\\s*(${TAG_NAMES})\\s*:([\\s\\S]*?)\\]\\](?!\\]))`,
+  `(?:(?:^|(?<=\\s))\`\\[\\[\\s*(${TAG_NAMES})\\s*:(${ACTION_TAG_BODY})\\]\\](?!\\])\`|\\[\\[\\s*(${TAG_NAMES})\\s*:(${ACTION_TAG_BODY})\\]\\](?!\\]))`,
   'gi'
 );
 const UNCLOSED_TRAILING_TAG_RE = new RegExp(

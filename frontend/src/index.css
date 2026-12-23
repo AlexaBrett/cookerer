@@ -1,9 +1,46 @@
-@import "tailwindcss";
+@layer theme, base, mantine, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@mantine/core/styles/baseline.layer.css";
+@import "@mantine/core/styles/default-css-variables.layer.css";
+@import "@mantine/core/styles/global.layer.css";
+/* Keep Mantine component imports in Mantine's canonical cascade order (not alphabetical)
+   so primitives (UnstyledButton, Paper, Overlay, ModalBase) precede composites
+   (ActionIcon, CloseButton, Button, Drawer, Modal). */
+@import "@mantine/core/styles/UnstyledButton.layer.css";
+@import "@mantine/core/styles/Paper.layer.css";
+@import "@mantine/core/styles/Overlay.layer.css";
+@import "@mantine/core/styles/Popover.layer.css";
+@import "@mantine/core/styles/Loader.layer.css";
+@import "@mantine/core/styles/ActionIcon.layer.css";
+@import "@mantine/core/styles/CloseButton.layer.css";
+@import "@mantine/core/styles/Group.layer.css";
+@import "@mantine/core/styles/ModalBase.layer.css";
+@import "@mantine/core/styles/Input.layer.css";
+@import "@mantine/core/styles/FloatingIndicator.layer.css";
+@import "@mantine/core/styles/Alert.layer.css";
+@import "@mantine/core/styles/Text.layer.css";
+@import "@mantine/core/styles/Combobox.layer.css";
+@import "@mantine/core/styles/InlineInput.layer.css";
+@import "@mantine/core/styles/Checkbox.layer.css";
+@import "@mantine/core/styles/Badge.layer.css";
+@import "@mantine/core/styles/Button.layer.css";
+@import "@mantine/core/styles/Drawer.layer.css";
+@import "@mantine/core/styles/Indicator.layer.css";
+@import "@mantine/core/styles/Modal.layer.css";
+@import "@mantine/core/styles/PasswordInput.layer.css";
+@import "@mantine/core/styles/Progress.layer.css";
+@import "@mantine/core/styles/SegmentedControl.layer.css";
+@import "@mantine/core/styles/Skeleton.layer.css";
+@import "@mantine/core/styles/Switch.layer.css";
+@import "tailwindcss/utilities.css" layer(utilities);
 
 @theme {
   --font-serif: "Fraunces", Georgia, Cambria, "Times New Roman", serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-2xs: 0.6875rem;
 
   --color-cream: #FAF7F2;
   --color-sand: #F2ECE3;
@@ -13,8 +50,8 @@
   --color-ink: #1F1B18;
   --color-ink-soft: #4E453E;
   --color-ink-muted: #6B6056;
-  --color-terracotta: #C8553D;
-  --color-terracotta-dark: #A9422D;
+  --color-terracotta: #B0432B;
+  --color-terracotta-dark: #993924;
   --color-terracotta-deep: #8F3523;
   --color-terracotta-soft: #FDF1EE;
   --color-terracotta-tint: #FBE4DF;
@@ -31,6 +68,57 @@ body {
   color: var(--color-ink);
 }
 
+@layer mantine {
+  .mantine-Button-root {
+    --button-height-compact-xs: 24px;
+  }
+  .mantine-Button-root:disabled[aria-busy='true'] {
+    background: var(--button-bg, var(--mantine-primary-color-filled));
+    color: var(--button-color, var(--mantine-color-white));
+    border: var(--button-bd, calc(0.0625rem * var(--mantine-scale)) solid transparent);
+  }
+  [data-mantine-color-scheme='light'] .mantine-Paper-root {
+    --paper-border-color: var(--color-border-warm);
+  }
+  .mantine-SegmentedControl-root {
+    --sc-padding-xs: 3px 6px;
+  }
+  [data-mantine-color-scheme='light'] .mantine-SegmentedControl-root {
+    background-color: var(--color-cream);
+    border: 1px solid var(--color-border-warm);
+  }
+  .mantine-Alert-root {
+    font-size: var(--mantine-font-size-sm);
+  }
+  .mantine-Alert-message {
+    font-size: inherit;
+  }
+  .mantine-Alert-closeButton {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+  }
+  [data-mantine-color-scheme='light'] .mantine-Input-wrapper[data-variant='default']:not([data-error]) {
+    --input-bd: var(--color-border-warm);
+    --input-color: var(--color-ink);
+  }
+  /* Prevent Chromium 135+ native <select> shadow caret from overflowing below Mantine NativeSelect */
+  select.mantine-NativeSelect-input {
+    overflow: hidden;
+    &::picker-icon {
+      display: none;
+    }
+  }
+}
+
 @utility font-display {
   font-family: var(--font-serif);
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--color-terracotta);
+    outline-offset: 2px;
+  }
 }

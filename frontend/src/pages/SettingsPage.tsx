@@ -1,32 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
-import { Bot, Globe, MessageSquare, Server, Sparkles } from 'lucide-react';
+import { Alert, Button, Paper, SegmentedControl } from '@mantine/core';
+import { useTimeout } from '@mantine/hooks';
+import { Loader2, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { ContainerEnvironmentCard, MobileShareCard } from '../components/settings/MobileShareCard';
-import {
-  AnthropicPanel, buildSettingsPayload, ChatGPTPanel, DEFAULT_SETTINGS_FORM, GeminiPanel, OllamaPanel,
-  OpenAIPanel, toFormValues, toOrigin, WhisperSection, type SettingsFormValues,
-} from '../components/settings/ProviderSettingsPanels';
+import { ActiveProviderPanel, PROVIDER_TABS } from '../components/settings/ProviderSettingsPanels';
+import type { ClearKeyTarget } from '../components/settings/ProviderSharedFields';
 import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSection';
-import { Alert, Button, Card } from '../components/ui';
+import { WhisperSection } from '../components/settings/WhisperSection';
+import { confirmAction } from '../components/ui';
+import { useLatestRef } from '../hooks/useLatestRef';
+import { useMountedRef } from '../hooks/useMountedRef';
 import { useProviderTest } from '../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
 } from '../types/recipe';
 import { OPENAI_OFFICIAL_BASE_URL, resolveOpenAITabSwitch, type ProviderTabId } from '../utils/audioTranscriptionStatus';
 import { errMsg } from '../utils/recipeHelpers';
+import {
+  buildSettingsPayload, DEFAULT_SETTINGS_FORM, toFormValues, toOrigin, type SettingsFormValues,
+} from '../utils/settingsForm';
 
-const PROVIDER_TABS = [
-  { id: 'gemini', label: 'Gemini', icon: Sparkles },
-  { id: 'anthropic', label: 'Claude', icon: Bot },
-  { id: 'chatgpt', label: 'ChatGPT', icon: MessageSquare },
-  { id: 'ollama', label: 'Ollama', icon: Server },
-  { id: 'openai_compatible', label: 'OpenAI API', icon: Globe },
-] as const;
-
-type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key' | 'whisper_api_key';
+const CLEAR_KEY_LABELS: Record<ClearKeyTarget, string> = {
+  gemini_api_key: 'Google Gemini API key',
+  anthropic_api_key: 'Anthropic API key',
+  openai_api_key: 'OpenAI-compatible API key',
+  whisper_api_key: 'Transcription API key',
+};
 
 function validateBeforeSave(formData: SettingsFormValues, settings: SettingsOut): string | null {
   if (formData.providerTab === 'gemini' && !settings.gemini_api_key_set && !formData.geminiApiKeyInput.trim()) {
@@ -42,7 +45,28 @@ function validateBeforeSave(formData: SettingsFormValues, settings: SettingsOut)
   return null;
 }
 
-export function SettingsPage() {
+function shouldRefreshProvider(
+  prev: SettingsOut | undefined,
+  updated: SettingsOut,
+  formData: SettingsFormValues,
+  modelCounts: { gemini: number; anthropic: number; openai: number }
+): boolean {
+  const switched = !prev || prev.llm_provider !== updated.llm_provider;
+  if (updated.llm_provider === 'ollama') return switched || prev.ollama_base_url !== updated.ollama_base_url;
+  if (updated.llm_provider === 'gemini') return updated.gemini_api_key_set && (switched || Boolean(formData.geminiApiKeyInput.trim()) || modelCounts.gemini === 0);
+  if (updated.llm_provider === 'anthropic') return updated.anthropic_api_key_set && (switched || Boolean(formData.anthropicApiKeyInput.trim()) || modelCounts.anthropic === 0);
+  return switched || prev.openai_base_url !== updated.openai_base_url || Boolean(formData.openaiApiKeyInput.trim()) || modelCounts.openai === 0;
+}
+
+function SettingsFormCard({
+  settings,
+  dataUpdatedAt,
+  loadError,
+}: {
+  settings: SettingsOut | null;
+  dataUpdatedAt: number;
+  loadError: unknown;
+}) {
   const queryClient = useQueryClient();
   const { register, handleSubmit, reset, setValue, watch, formState } = useForm<SettingsFormValues>({
     defaultValues: DEFAULT_SETTINGS_FORM,
@@ -57,18 +81,9 @@ export function SettingsPage() {
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
-
-  const mountedRef = useRef(true);
+  const { start: scheduleHideToast, clear: clearHideToast } = useTimeout(() => setSavedToast(false), 3000);
   const hydratedAtRef = useRef(0);
-  const toastTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const loadModels = useCallback(
     (url: string) =>
@@ -127,21 +142,15 @@ export function SettingsPage() {
     [whisperTest.run, whisperTest.reset]
   );
 
-  const settingsQuery = useQuery({
-    queryKey: queryKeys.settings,
-    queryFn: ({ signal }) => api.getSettings(signal),
-  });
-  const settings = settingsQuery.data ?? null;
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const settingsRef = useLatestRef(settings);
   const hasSettings = Boolean(settings);
 
   useEffect(() => {
-    if (!settings || settingsQuery.dataUpdatedAt === hydratedAtRef.current) return;
+    if (!settings || dataUpdatedAt === hydratedAtRef.current) return;
     if (hydratedAtRef.current !== 0 && formState.isDirty) return;
-    hydratedAtRef.current = settingsQuery.dataUpdatedAt;
+    hydratedAtRef.current = dataUpdatedAt;
     reset(toFormValues(settings));
-  }, [settings, settingsQuery.dataUpdatedAt, formState.isDirty, reset]);
+  }, [settings, dataUpdatedAt, formState.isDirty, reset]);
 
   useEffect(() => {
     const s = settingsRef.current;
@@ -154,16 +163,9 @@ export function SettingsPage() {
     if (s.whisper_base_url) testWhisperConnection(s.whisper_base_url);
   }, [hasSettings, loadModels, testGeminiConnection, testOpenAIConnection, testAnthropicConnection, testWhisperConnection]);
 
-  const shouldRefreshProvider = (prev: SettingsOut | undefined, updated: SettingsOut, formData: SettingsFormValues): boolean => {
-    const switched = !prev || prev.llm_provider !== updated.llm_provider;
-    if (updated.llm_provider === 'ollama') return switched || prev.ollama_base_url !== updated.ollama_base_url;
-    if (updated.llm_provider === 'gemini') return updated.gemini_api_key_set && (switched || Boolean(formData.geminiApiKeyInput.trim()) || geminiTest.items.length === 0);
-    if (updated.llm_provider === 'anthropic') return updated.anthropic_api_key_set && (switched || Boolean(formData.anthropicApiKeyInput.trim()) || anthropicTest.items.length === 0);
-    return switched || prev.openai_base_url !== updated.openai_base_url || Boolean(formData.openaiApiKeyInput.trim()) || openaiTest.items.length === 0;
-  };
-
   const refreshActiveProviderAfterSave = (prev: SettingsOut | undefined, updated: SettingsOut, formData: SettingsFormValues) => {
-    if (shouldRefreshProvider(prev, updated, formData)) {
+    const counts = { gemini: geminiTest.items.length, anthropic: anthropicTest.items.length, openai: openaiTest.items.length };
+    if (shouldRefreshProvider(prev, updated, formData, counts)) {
       if (updated.llm_provider === 'ollama') void loadModels(updated.ollama_base_url);
       else if (updated.llm_provider === 'gemini') void testGeminiConnection();
       else if (updated.llm_provider === 'anthropic') void testAnthropicConnection();
@@ -200,7 +202,7 @@ export function SettingsPage() {
       map[0].reset();
       setValue(map[1], '');
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to clear API key.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to clear API key.')),
   });
 
   const saveMutation = useMutation({
@@ -209,18 +211,35 @@ export function SettingsPage() {
       const prev = queryClient.getQueryData<SettingsOut>(queryKeys.settings);
       queryClient.setQueryData(queryKeys.settings, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      if (!mountedRef.current) return;
       hydratedAtRef.current = queryClient.getQueryState(queryKeys.settings)?.dataUpdatedAt ?? 0;
+      if (!mountedRef.current) return;
       reset(toFormValues(updated));
       setSavedToast(true);
       refreshActiveProviderAfterSave(prev, updated, formData);
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => mountedRef.current && setSavedToast(false), 3000);
+      clearHideToast();
+      scheduleHideToast();
     },
-    onError: (err) => { if (mountedRef.current) setSaveError(errMsg(err, 'Failed to save settings.')); },
+    onError: (err) => setSaveError(errMsg(err, 'Failed to save settings.')),
   });
 
   const saving = saveMutation.isPending || clearKeyMutation.isPending;
+
+  const savingRef = useLatestRef(saving);
+
+  const requestClearKey = async (field: ClearKeyTarget) => {
+    if (savingRef.current) return;
+    const label = field === 'openai_api_key' && values.providerTab === 'chatgpt'
+      ? 'OpenAI API key'
+      : CLEAR_KEY_LABELS[field];
+    const ok = await confirmAction({
+      title: 'Clear saved API key?',
+      message: `Remove the saved ${label} from Cookerer?`,
+      confirmLabel: 'Clear key',
+      tone: 'danger',
+    });
+    if (!ok || savingRef.current) return;
+    clearKeyMutation.mutate(field);
+  };
 
   const handleSelectProvider = (tabId: ProviderTabId) => {
     if (tabId === values.providerTab) return;
@@ -253,7 +272,75 @@ export function SettingsPage() {
     saveMutation.mutate(formData);
   });
 
-  const displayError = saveError ?? (settingsQuery.error ? errMsg(settingsQuery.error, 'Failed to load settings.') : null);
+  const displayError = saveError ?? (loadError ? errMsg(loadError, 'Failed to load settings.') : null);
+
+  return (
+    <Paper withBorder p="lg">
+      <form onSubmit={onSave} className="space-y-5">
+        <div className="space-y-3 border-b border-border-warm pb-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-terracotta" aria-hidden="true" />
+            <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-ink">AI Provider</h2>
+          </div>
+          <div className="-mx-1 overflow-x-auto px-1">
+            <SegmentedControl
+              fullWidth
+              data={PROVIDER_TABS}
+              value={values.providerTab}
+              onChange={(v) => handleSelectProvider(v as ProviderTabId)}
+              color="ink.9"
+              disabled={saving || settings === null}
+              aria-labelledby="ai-provider-heading"
+              classNames={{ root: 'min-w-max sm:min-w-0', label: 'px-2.5 sm:px-3' }}
+            />
+          </div>
+        </div>
+
+        {displayError && <Alert color="red" role="alert" p="sm" className="text-xs">{displayError}</Alert>}
+
+        <fieldset disabled={saving || settings === null} className="min-w-0 space-y-5">
+          <ActiveProviderPanel
+            values={values} settings={settings} register={register} setValue={setValue} saving={saving}
+            ollamaTest={ollamaTest} geminiTest={geminiTest} openaiTest={openaiTest} anthropicTest={anthropicTest}
+            onLoadOllama={(url) => void loadModels(url)}
+            onTestGemini={(key) => void testGeminiConnection(key)}
+            onTestAnthropic={(key) => void testAnthropicConnection(key)}
+            onTestOpenAI={(baseUrl, key) => void testOpenAIConnection(baseUrl, key)}
+            onRequestClearKey={(field) => void requestClearKey(field)}
+          />
+
+          <WhisperSection
+            values={values} register={register} setValue={setValue} saving={saving} settings={settings}
+            testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
+            onResetTest={whisperTest.reset}
+            onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
+            onClearKey={() => void requestClearKey('whisper_api_key')}
+          />
+        </fieldset>
+
+        <div className="flex items-center justify-between pt-2">
+          {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
+          <Button
+            type="submit"
+            size="md"
+            disabled={saving || settings === null}
+            aria-busy={saving || undefined}
+            leftSection={saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}
+          >
+            {saving ? 'Saving...' : 'Save Settings'}
+          </Button>
+        </div>
+      </form>
+    </Paper>
+  );
+}
+
+export function SettingsPage() {
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => api.getSettings(signal),
+  });
+  const settings = settingsQuery.data ?? null;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -264,100 +351,7 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <Card padding="lg">
-        <form onSubmit={onSave} className="space-y-5">
-          <div className="space-y-3 border-b border-border-warm pb-4">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-terracotta" aria-hidden="true" />
-              <h2 id="ai-provider-heading" className="font-display text-lg font-semibold text-ink">AI Provider</h2>
-            </div>
-            <div role="group" aria-labelledby="ai-provider-heading" className="grid grid-cols-2 gap-1.5 rounded-xl border border-border-warm bg-cream p-1 sm:grid-cols-5">
-              {PROVIDER_TABS.map(({ id: pId, label, icon: Icon }) => (
-                <button
-                  key={pId}
-                  type="button"
-                  aria-pressed={values.providerTab === pId}
-                  disabled={saving || settings === null}
-                  onClick={() => handleSelectProvider(pId)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                    values.providerTab === pId ? 'bg-ink text-white shadow-xs' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {displayError && <Alert tone="error" size="sm">{displayError}</Alert>}
-
-          {values.providerTab === 'gemini' && (
-            <GeminiPanel
-              values={values} register={register} setValue={setValue} saving={saving}
-              keySet={Boolean(settings?.gemini_api_key_set)} testing={geminiTest.testing}
-              status={geminiTest.status} items={geminiTest.items}
-              onTest={() => void testGeminiConnection(values.geminiApiKeyInput)}
-              onClearKey={() => !saving && clearKeyMutation.mutate('gemini_api_key')}
-            />
-          )}
-
-          {values.providerTab === 'anthropic' && (
-            <AnthropicPanel
-              values={values} register={register} setValue={setValue} saving={saving}
-              keySet={Boolean(settings?.anthropic_api_key_set)} testing={anthropicTest.testing}
-              status={anthropicTest.status} items={anthropicTest.items}
-              onTest={() => void testAnthropicConnection(values.anthropicApiKeyInput)}
-              onClearKey={() => !saving && clearKeyMutation.mutate('anthropic_api_key')}
-            />
-          )}
-
-          {values.providerTab === 'chatgpt' && (
-            <ChatGPTPanel
-              values={values} register={register} setValue={setValue} saving={saving}
-              openaiApiKeySet={Boolean(settings?.openai_api_key_set)} savedOpenaiBaseUrl={settings?.openai_base_url}
-              testing={openaiTest.testing} status={openaiTest.status} items={openaiTest.items}
-              onTest={() => void testOpenAIConnection(OPENAI_OFFICIAL_BASE_URL, values.openaiApiKeyInput)}
-              onClearKey={() => !saving && clearKeyMutation.mutate('openai_api_key')}
-            />
-          )}
-
-          {values.providerTab === 'ollama' && (
-            <OllamaPanel
-              values={values} register={register} setValue={setValue} saving={saving}
-              testing={ollamaTest.testing} status={ollamaTest.status} items={ollamaTest.items}
-              onTest={() => void loadModels(values.baseUrl.trim())}
-            />
-          )}
-
-          {values.providerTab === 'openai_compatible' && (
-            <OpenAIPanel
-              values={values} register={register} setValue={setValue} saving={saving}
-              openaiApiKeySet={Boolean(settings?.openai_api_key_set)} savedOpenaiBaseUrl={settings?.openai_base_url}
-              testing={openaiTest.testing} status={openaiTest.status} items={openaiTest.items}
-              onResetTest={openaiTest.reset}
-              onTest={() => void testOpenAIConnection(values.openaiBaseUrl, values.openaiApiKeyInput)}
-              onClearKey={() => !saving && clearKeyMutation.mutate('openai_api_key')}
-            />
-          )}
-
-          <WhisperSection
-            values={values} register={register} setValue={setValue} saving={saving} settings={settings}
-            testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
-            onResetTest={whisperTest.reset}
-            onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
-            onClearKey={() => !saving && clearKeyMutation.mutate('whisper_api_key')}
-          />
-
-          <div className="flex items-center justify-between pt-2">
-            {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
-            <Button type="submit" variant="primary" size="cta" disabled={saving || settings === null}>
-              {saving ? 'Saving...' : 'Save Settings'}
-            </Button>
-          </div>
-        </form>
-      </Card>
-
+      <SettingsFormCard settings={settings} dataUpdatedAt={settingsQuery.dataUpdatedAt} loadError={settingsQuery.error} />
       <RecipeBackfillSection />
       <MobileShareCard />
       {settings && <ContainerEnvironmentCard settings={settings} />}

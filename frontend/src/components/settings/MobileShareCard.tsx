@@ -1,39 +1,64 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { Badge, Button, Paper, Popover, TextInput } from '@mantine/core';
+import { useTimeout } from '@mantine/hooks';
 import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
+import { useMountedRef } from '../../hooks/useMountedRef';
 import type { SettingsOut } from '../../types/recipe';
-import { Badge, Button, Card, HoverCard } from '../ui';
+
+function copyFromInputElement(input: HTMLInputElement | null): boolean {
+  if (!input) return false;
+  input.focus();
+  input.select();
+  input.setSelectionRange?.(0, input.value.length);
+  try {
+    return typeof document.execCommand === 'function' && Boolean(document.execCommand('copy'));
+  } catch {
+    return false;
+  }
+}
 
 export function MobileShareCard() {
-  const [copiedShortcut, setCopiedShortcut] = useState(false);
-  const mountedRef = useRef(true);
-  const copyTimerRef = useRef<number | null>(null);
-  const shortcutInputRef = useRef<HTMLInputElement | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const mountedRef = useMountedRef();
+  const { start: scheduleResetCopied, clear: clearResetCopied } = useTimeout(() => setCopied(false), 2500);
+  const inputRef = useRef<HTMLInputElement>(null);
   const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
+  const markCopied = () => {
+    setCopyFailed(false);
+    setCopied(true);
+    scheduleResetCopied();
+  };
 
-  const handleCopyShortcutUrl = async () => {
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(shortcutUrlTemplate); copied = true; }
-    } catch { copied = false; }
-    if (!copied && shortcutInputRef.current) {
-      try { shortcutInputRef.current.focus(); shortcutInputRef.current.select(); copied = document.execCommand('copy'); } catch { copied = false; }
+  const markCopyFailed = () => {
+    setCopied(false);
+    setCopyFailed(true);
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    if (inputRef.current) inputRef.current.setSelectionRange?.(0, inputRef.current.value.length);
+  };
+
+  const handleCopy = async () => {
+    clearResetCopied();
+    if (!navigator.clipboard?.writeText) {
+      if (copyFromInputElement(inputRef.current)) markCopied();
+      else markCopyFailed();
+      return;
     }
-    if (!mountedRef.current || !copied) return;
-    setCopiedShortcut(true);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => mountedRef.current && setCopiedShortcut(false), 2500);
+    try {
+      await navigator.clipboard.writeText(shortcutUrlTemplate);
+      if (mountedRef.current) markCopied();
+      return;
+    } catch {
+      if (!mountedRef.current) return;
+      if (copyFromInputElement(inputRef.current)) markCopied();
+      else markCopyFailed();
+    }
   };
 
   return (
-    <Card padding="lg" className="space-y-4">
+    <Paper withBorder p="lg" className="space-y-4">
       <div className="flex items-center gap-2 border-b border-border-warm pb-3">
         <Smartphone className="h-5 w-5 text-terracotta" />
         <h2 className="font-display text-lg font-semibold text-ink">Share Reels from Your Phone</h2>
@@ -45,34 +70,63 @@ export function MobileShareCard() {
           <li>Add <strong>URL Encode</strong> on <em>Shortcut Input</em>, then add <strong>Open URLs</strong> with the template below + the encoded input:</li>
         </ol>
         <div className="flex items-center gap-2 pt-1">
-          <input ref={shortcutInputRef} type="text" readOnly aria-label="Cookerer iOS Shortcut URL template" value={shortcutUrlTemplate} onFocus={(e) => e.target.select()} className="min-w-0 flex-1 rounded-xl border border-border-warm bg-cream px-3 py-2 font-mono text-xs text-ink" />
-          <Button variant="secondary" size="sm" onClick={() => void handleCopyShortcutUrl()} icon={copiedShortcut ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}>
-            {copiedShortcut ? 'Copied' : 'Copy'}
+          <TextInput
+            ref={inputRef}
+            readOnly
+            aria-label="Cookerer iOS Shortcut URL template"
+            value={shortcutUrlTemplate}
+            onFocus={(e) => e.target.select()}
+            size="xs"
+            className="min-w-0 flex-1"
+            classNames={{ input: 'bg-cream font-mono text-xs' }}
+          />
+          <Button
+            variant="default"
+            size="xs"
+            onClick={() => void handleCopy()}
+            leftSection={copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          >
+            {copied ? 'Copied' : 'Copy'}
           </Button>
-          <span className="sr-only" role="status" aria-live="polite">{copiedShortcut ? 'Shortcut URL template copied to clipboard.' : ''}</span>
+          <span className="sr-only" role="status" aria-live="polite">
+            {copied
+              ? 'Shortcut URL template copied to clipboard.'
+              : copyFailed
+                ? 'Could not access clipboard. Template selected — press Copy manually.'
+                : ''}
+          </span>
         </div>
+        {copyFailed && (
+          <p className="text-2xs font-medium text-amber-800">
+            Clipboard unavailable — URL selected above; copy it manually.
+          </p>
+        )}
       </div>
       <div className="space-y-1 border-t border-sand pt-3 text-xs text-ink-muted">
         <p className="font-semibold text-ink">Android (PWA Share Sheet)</p>
         <p>Open Cookerer over HTTPS (e.g. via Tailscale Serve or reverse proxy) in Chrome and tap <strong>Install App / Add to Home Screen</strong>. Cookerer will appear directly in Instagram&apos;s and TikTok&apos;s Share menu.</p>
       </div>
-    </Card>
+    </Paper>
   );
 }
 
-function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
+function CookiesStatusBadge({ present, cookiesPath }: { present: boolean; cookiesPath: string }) {
   return (
-    <HoverCard
-      align="right-sm"
-      width="lg"
-      trigger={
-        <Badge tone={present ? 'emerald' : 'neutral'}>
+    <Popover width={320} position="top-end">
+      <Popover.Target>
+        <Badge
+          component="button"
+          type="button"
+          variant="light"
+          color={present ? 'teal' : 'ink'}
+          size="sm"
+          rightSection={<Info className="h-3 w-3 opacity-75" aria-hidden="true" />}
+          className="min-h-6 cursor-pointer focus-ring"
+        >
           {present ? 'cookies.txt detected' : 'No cookies.txt'}
-          <Info className="h-3 w-3 opacity-75" aria-hidden="true" />
         </Badge>
-      }
-    >
-      <div className="space-y-2">
+      </Popover.Target>
+      <Popover.Dropdown className="space-y-2 border-border-warm text-xs text-ink-muted">
         <p className="font-semibold text-ink">What is cookies.txt?</p>
         <p>
           An optional browser cookies file used by <code className="font-mono text-ink">yt-dlp</code> when Instagram,
@@ -86,21 +140,21 @@ function CookiesStatusHoverBadge({ present, cookiesPath }: { present: boolean; c
             <li>Cookerer detects it automatically — no restart required.</li>
           </ol>
         </div>
-      </div>
-    </HoverCard>
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
 export function ContainerEnvironmentCard({ settings }: { settings: SettingsOut }) {
   return (
-    <Card tone="translucent" className="space-y-2 text-xs text-ink-muted">
+    <Paper withBorder p="md" className="space-y-2 bg-white/75 text-xs text-ink-muted">
       <div className="flex items-center gap-2 font-semibold text-ink">
         <Database className="h-4 w-4 text-sage" aria-hidden="true" /> Storage &amp; Container Environment
       </div>
       <div>SQLite database: <code className="font-mono text-ink">{settings.database_path}</code></div>
       <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
         <span>Cookies file path: <code className="break-all font-mono text-ink">{settings.ytdlp_cookies_path}</code></span>
-        <CookiesStatusHoverBadge present={settings.cookies_file_present} cookiesPath={settings.ytdlp_cookies_path} />
+        <CookiesStatusBadge present={settings.cookies_file_present} cookiesPath={settings.ytdlp_cookies_path} />
       </div>
       <div>
         Env defaults: <code className="font-mono">{settings.env_defaults.llm_provider ?? 'ollama'}</code> ·{' '}
@@ -110,6 +164,6 @@ export function ContainerEnvironmentCard({ settings }: { settings: SettingsOut }
         {settings.env_defaults.anthropic_model && <> · <code className="font-mono">{settings.env_defaults.anthropic_model}</code></>}
         {settings.env_defaults.openai_model && <> · <code className="font-mono">{settings.env_defaults.openai_model}</code></>}
       </div>
-    </Card>
+    </Paper>
   );
 }
