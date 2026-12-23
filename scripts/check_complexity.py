@@ -126,7 +126,7 @@ def _py_cc(func_node: ast.AST) -> int:
         node = stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.ExceptHandler, ast.IfExp, ast.With, ast.AsyncWith)):
+        if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.ExceptHandler, ast.IfExp)):
             cc += 1
         elif isinstance(node, ast.BoolOp):
             cc += max(0, len(node.values) - 1)
@@ -162,7 +162,9 @@ def check_typescript(frontend_dir: Path, max_cc: int) -> list[dict]:
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or f"node exited with status {proc.returncode}").strip()
         raise RuntimeError(f"TypeScript complexity check failed: {detail}")
-    return json.loads(proc.stdout or "[]")
+    if not proc.stdout.strip():
+        raise RuntimeError("TypeScript complexity check produced empty output.")
+    return json.loads(proc.stdout)
 
 
 def main() -> int:

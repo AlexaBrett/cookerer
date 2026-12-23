@@ -12,4 +12,7 @@
 **/.env
 **/.env.*
 backend/tests
+frontend/tests
+frontend/vitest.config.ts
+frontend/tsconfig.test.json
 .git

@@ -32,26 +32,28 @@ jobs:
   test:
     name: Backend & Frontend Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
+          version: "0.11.16"
           python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: backend/pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
 
-      - name: Install backend dependencies & run pytest
+      - name: Install locked backend dependencies & run pytest
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pytest -v tests
+          uv lock --check
+          uv sync --frozen --extra dev
+          uv run --frozen --no-sync pytest -v tests
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
           cache: "npm"
@@ -64,12 +66,84 @@ jobs:
           npm run build
           npm test
 
-      - name: Check cyclomatic complexity (<= 15)
-        run: python3 scripts/check_complexity.py --max-cc 15
+      - name: Check cyclomatic complexity (<= 15) & shell syntax
+        run: |
+          python3 scripts/check_complexity.py --max-cc 15
+          sh -n docker/entrypoint.sh
+
+  docker-smoke:
+    name: Docker Build & Smoke Test
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build local linux/amd64 image for smoke test
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: cookerer:smoke
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
+
+      - name: Smoke-test container /api/health/live, /api/recipes, mounted /data, and SPA
+        run: |
+          CID=""
+          DATA_DIR="$(mktemp -d)"
+          chmod 755 "$DATA_DIR"
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ] && [ -n "$CID" ]; then
+              echo "::group::Container logs on smoke failure"
+              docker logs "$CID" || true
+              echo "::endgroup::"
+            fi
+            if [ -n "$CID" ]; then
+              docker rm -f "$CID" >/dev/null 2>&1 || true
+            fi
+            sudo rm -rf "$DATA_DIR" 2>/dev/null || rm -rf "$DATA_DIR" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          CID="$(docker run -d -p 127.0.0.1:18000:8000 -v "$DATA_DIR:/data" -e DATABASE_PATH=/data/smoke.db cookerer:smoke)"
+          for _ in $(seq 1 20); do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$CID" 2>/dev/null || echo false)" != "true" ]; then
+              echo "::error::Container exited prematurely during smoke test"
+              exit 1
+            fi
+            if BODY="$(curl -fsS --max-time 5 http://127.0.0.1:18000/api/health/live 2>/dev/null)"; then
+              echo "Health response: $BODY"
+              printf '%s' "$BODY" | python3 -c 'import json, sys; assert json.load(sys.stdin).get("status") == "ok"'
+              RECIPES="$(curl -fsS --max-time 5 http://127.0.0.1:18000/api/recipes)"
+              printf '%s' "$RECIPES" | python3 -c 'import json, sys; assert json.load(sys.stdin) == []'
+              OWNER="$(docker exec "$CID" stat -c '%u:%g' /data/smoke.db)"
+              echo "Mounted DB owner: $OWNER"
+              [ "$OWNER" = "99:100" ]
+              EP_CHECK="$(docker run --rm cookerer:smoke sh -c 'test -w "$HOME" && printf "%s:%s:%s" "$(id -u)" "$(id -g)" "$HOME"')"
+              echo "Entrypoint dropped-privilege check: $EP_CHECK"
+              [ "$EP_CHECK" = "99:100:/tmp/home-99" ]
+              NONROOT_CHECK="$(docker run --rm --user 65534:65534 -e HOME=/nonexistent -e DATABASE_PATH=:memory: cookerer:smoke sh -c 'test -w "$HOME" && printf "%s:%s" "$(id -u)" "$HOME"')"
+              echo "Non-root HOME fallback check: $NONROOT_CHECK"
+              [ "$NONROOT_CHECK" = "65534:/tmp/home-65534" ]
+              HTML="$(curl -fsS --max-time 5 http://127.0.0.1:18000/)"
+              grep -qi '<!doctype html>' <<<"$HTML"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Container failed /api/health/live smoke test"
+          exit 1
 
   build-and-push:
     name: Build & Push GHCR Image
-    needs: test
+    needs: [test, docker-smoke]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'workflow_dispatch'
@@ -77,12 +151,13 @@ jobs:
       group: ghcr-publish
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -118,7 +193,7 @@ jobs:
             fi
           elif [[ "$REF" =~ $STABLE_RE ]]; then
             TAG_NAME="${REF#refs/tags/}"
-            read -r IS_LATEST IS_LATEST_MINOR < <(python3 - "$TAG_NAME" <<'PY'
+            TAG_OUT="$(python3 - "$TAG_NAME" <<'PY'
           import re, subprocess, sys
           cur = tuple(int(x) for x in sys.argv[1].lstrip("v").split("."))
           raw_tags = subprocess.check_output(["git", "tag", "--list", "v*.*.*"], text=True).splitlines()
@@ -132,7 +207,9 @@ jobs:
           is_latest_minor = "true" if (not same_minor or cur >= max(same_minor)) else "false"
           print(is_latest, is_latest_minor)
           PY
-          )
+            )"
+            read -r IS_LATEST IS_LATEST_MINOR <<<"$TAG_OUT"
+            [ -n "$IS_LATEST" ] && [ -n "$IS_LATEST_MINOR" ]
             echo "is_tag=true" >> "$GITHUB_OUTPUT"
             echo "is_stable=true" >> "$GITHUB_OUTPUT"
             echo "is_latest=$IS_LATEST" >> "$GITHUB_OUTPUT"
@@ -153,10 +230,10 @@ jobs:
         run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -164,24 +241,24 @@ jobs:
 
       - name: Extract Docker metadata (tags & OCI labels)
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.IMAGE_NAME }}
           flavor: |
             latest=false
+          labels: |
+            org.opencontainers.image.title=Cookerer
+            org.opencontainers.image.description=Self-hosted recipe manager and kitchen notebook with versioned recipes, diffs, lettered prep bowls, Cookbook mode, and Reels import
+            org.opencontainers.image.licenses=MIT
           tags: |
             type=semver,pattern={{version}},enable=${{ steps.channel.outputs.is_tag == 'true' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.channel.outputs.is_tag == 'true' && steps.channel.outputs.is_latest_minor == 'true' }}
             type=raw,value=latest,enable=${{ steps.channel.outputs.is_latest == 'true' }}
             type=raw,value=edge,enable=${{ steps.channel.outputs.is_edge == 'true' }}
             type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=Cookerer
-            org.opencontainers.image.description=Self-hosted recipe manager and kitchen notebook with versioned recipes, diffs, lettered prep bowls, Cookbook mode, and Reels import
-            org.opencontainers.image.licenses=MIT
 
       - name: Build and push linux/amd64 image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64
@@ -192,7 +269,6 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Write publish summary
         env:

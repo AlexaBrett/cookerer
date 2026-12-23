@@ -1,5 +1,5 @@
 # Stage 1: Build Vite + React frontend
-FROM node:22-alpine AS frontend-builder
+FROM node:24-alpine AS frontend-builder
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -30,6 +30,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OPENAI_API_KEY="" \
     OPENAI_MODEL=gpt-4o-mini \
     WHISPER_BASE_URL="" \
+    WHISPER_API_KEY="" \
     WHISPER_MODEL=Systran/faster-whisper-small \
     YTDLP_COOKIES_PATH=/data/cookies.txt \
     PUID=99 \
@@ -39,13 +40,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends gosu ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Cache Python third-party dependencies before copying backend source
-COPY backend/pyproject.toml /app/backend/pyproject.toml
-RUN python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('/app/backend/pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', 'setuptools>=68', *deps])"
+# Cache locked Python third-party dependencies before copying backend source
+COPY backend/pyproject.toml backend/uv.lock /app/backend/
+RUN --mount=from=ghcr.io/astral-sh/uv:0.11.16,source=/uv,target=/bin/uv \
+    UV_COMPILE_BYTECODE=1 uv sync --frozen --no-dev --no-install-project --no-cache \
+    --no-python-downloads --python /usr/local/bin/python \
+    --directory /app/backend
 
-COPY backend/app /app/backend/app
-RUN pip install --no-cache-dir --no-deps --no-build-isolation /app/backend \
-    && rm -rf /app/backend
+ENV PATH="/app/backend/.venv/bin:$PATH" \
+    PYTHONPATH="/app"
+
+COPY backend/app /app/app
 
 COPY --from=frontend-builder /build/frontend/dist /app/static
 COPY docker/entrypoint.sh /app/entrypoint.sh
@@ -54,7 +59,7 @@ RUN chmod +x /app/entrypoint.sh && mkdir -p /data && chown 99:100 /data
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3)" || exit 1
+    CMD python -c "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8000/api/health/live', timeout=3)" || exit 1
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--timeout-graceful-shutdown", "5"]
