@@ -274,8 +274,8 @@ def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
 
 
 def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
-    """Reject non-public IP literals and disallowed ports before issuing any DNS lookup."""
-    _, parsed, hop_port = parse_http_url(current_url, allow_credentials=True)
+    """Reject credentials, non-public IP literals, and disallowed ports before issuing any DNS lookup."""
+    _, parsed, hop_port = parse_http_url(current_url)
     host = parsed.hostname or ""
     if host and _is_ip_literal(host) and not is_public_routable_ip(host):
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
@@ -338,7 +338,7 @@ async def _iter_bounded_chunks(
     max_bytes: int,
     make_oversize: Callable[[], Exception],
 ) -> AsyncIterator[bytes]:
-    """Stream decoded HTTP response chunks while bounding zlib decompression strictly to max_bytes."""
+    """Stream decoded HTTP response chunks while bounding both wire and decompressed bytes."""
     if resp.is_stream_consumed:
         if len(body := resp.content) > max_bytes:
             raise make_oversize()
@@ -346,11 +346,16 @@ async def _iter_bounded_chunks(
             yield body
         return
     decompressor = _make_decompressor((resp.headers.get("content-encoding") or "").lower().strip())
+    max_raw_bytes = max_bytes + 65536
+    raw_bytes = 0
     total_bytes = 0
     try:
         async for raw_chunk in resp.aiter_raw(chunk_size=65536):
             if not raw_chunk:
                 continue
+            raw_bytes += len(raw_chunk)
+            if raw_bytes > max_raw_bytes:
+                raise make_oversize()
             if chunk := _decode_bounded_chunk(decompressor, raw_chunk, max_bytes - total_bytes, make_oversize):
                 total_bytes += len(chunk)
                 yield chunk

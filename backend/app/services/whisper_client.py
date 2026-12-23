@@ -50,7 +50,7 @@ def _auth_headers(api_key: str) -> dict[str, str]:
 def _extract_models(resp: httpx.Response) -> list[str]:
     try:
         data = resp.json()
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return []
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         return []

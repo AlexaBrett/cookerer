@@ -196,15 +196,15 @@ def _collect_audit_updates(
     rejected_correction = False
     if authoritative in ("both", "cookbook"):
         if audit.corrected_prep_tasks is not None:
-            if audit.corrected_prep_tasks or not normalized.prep_tasks:
+            if audit.corrected_prep_tasks:
                 updates["prep_tasks"] = preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
-            else:
+            elif normalized.prep_tasks:
                 rejected_correction = True
         steps, step_rejected = _apply_non_empty_steps(normalized.steps, audit.corrected_steps)
         if steps is not None:
             updates["steps"] = steps
         rejected_correction = rejected_correction or step_rejected
-    elif audit.corrected_prep_tasks is not None or audit.corrected_steps is not None:
+    elif audit.corrected_prep_tasks or audit.corrected_steps:
         rejected_correction = True
 
     if authoritative in ("both", "mise_en_place"):
@@ -212,7 +212,7 @@ def _collect_audit_updates(
         if cookbook_steps is not None:
             updates["cookbook_steps"] = cookbook_steps
         rejected_correction = rejected_correction or cb_rejected
-    elif audit.corrected_cookbook_steps is not None:
+    elif audit.corrected_cookbook_steps:
         rejected_correction = True
     return updates, rejected_correction
 
