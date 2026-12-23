@@ -1,4 +1,4 @@
-import { formatFixedDecimal, formatKitchenNumber, parseKitchenNumber, scaleAmountText } from './kitchenMath.ts';
+import { formatFixedDecimal, formatKitchenNumber, parseKitchenNumber, scaleAmountText } from './kitchenMath';
 
 export const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
 export const MIN_SCALE_FACTOR = 0.1;

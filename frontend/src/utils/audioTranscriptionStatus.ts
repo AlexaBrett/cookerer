@@ -1,5 +1,5 @@
 import type { LLMProvider } from '../types/recipe';
-import { parseUrl } from './recipeHelpers.ts';
+import { parseUrl } from './recipeHelpers';
 
 export type ProviderTabId = 'gemini' | 'anthropic' | 'chatgpt' | 'ollama' | 'openai_compatible';
 

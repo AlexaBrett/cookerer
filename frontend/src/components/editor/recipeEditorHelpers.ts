@@ -1,5 +1,5 @@
 import type { IngredientItem, ModeSyncStale, PrepTaskItem, RecipeData, RecipeEditMode, StepItem } from '../../types/recipe';
-import { stripStepBowlRefs } from '../../utils/prepBowls.ts';
+import { stripStepBowlRefs } from '../../utils/prepBowls';
 
 export interface RecipeEditorFormValues {
   title: string;

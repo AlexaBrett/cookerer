@@ -1,5 +1,5 @@
 import type { IngredientItem, RecipeDiff, StepDiff } from '../types/recipe';
-import { fmtIngredient } from './recipeHelpers.ts';
+import { fmtIngredient } from './recipeHelpers';
 
 const MAX_INGREDIENT_BULLETS = 6;
 const fmtQty = (ing: IngredientItem) => [ing.amount, ing.unit].filter(Boolean).join(' ').trim() || 'to taste';

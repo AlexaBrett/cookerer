@@ -5,17 +5,26 @@ from pydantic import ValidationError
 
 from app.schemas import (
     IngredientItem,
+    IngestParseRequest,
     NoteCreate,
     PrepTaskItem,
     RecipeCreate,
     RecipeData,
+    RecipeDiff,
     StepItem,
 )
-from app.services.prep_planner import ensure_item_ids
+from app.services.context_builder import format_recipe_markdown
 from app.services.diff_engine import (
     compute_recipe_diff,
     compute_word_diff_tokens,
     format_diff_for_llm,
+)
+from app.services.prep_planner import (
+    bowl_index_to_letter,
+    ensure_item_ids,
+    get_bowl_letter_map,
+    safe_during_step_budget_minutes,
+    sanitize_step_bowl_refs,
 )
 
 
@@ -327,12 +336,7 @@ def test_ensure_item_ids_resolves_one_based_ingredient_refs_without_remapping_de
     assert out.prep_tasks[2].ingredient_ids == ["1"]
 
 
-def test_prep_task_bowls_coercion_diff_and_context_markdown():
-    from app.services.prep_planner import ensure_item_ids
-    from app.schemas import RecipeDiff
-    from app.services.context_builder import format_recipe_markdown
-
-    # Coerce color synonyms, unknown colors, collapse internal whitespace, ignore non-scalars, and truncate >60-char labels
+def test_prep_task_bowl_coercion_and_color_canonicalization():
     p_alias = PrepTaskItem.model_validate(
         {"id": "prep_1", "text": "Grind garam masala", "bowl": "  Spice   " + ("Bowl " * 14), "bowl_color": "GOLD"}
     )
@@ -340,38 +344,17 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     assert "  " not in p_alias.bowl
     assert p_alias.bowl_color == "amber"
 
-    p_unknown = PrepTaskItem.model_validate(
-        {"id": "prep_2", "text": "Slice garlic", "bowl": "Garlic & Ginger", "bowl_color": "neon-chartreuse"}
-    )
-    assert p_unknown.bowl_color == ""
+    assert PrepTaskItem.model_validate({"id": "prep_2", "text": "Slice garlic", "bowl": "Garlic & Ginger", "bowl_color": "neon-chartreuse"}).bowl_color == ""
+    assert PrepTaskItem.model_validate({"id": "prep_t", "text": "Measure coconut cream", "bowl": "Coconut Cream", "bowl_color": "cyan"}).bowl_color == "teal"
+    assert PrepTaskItem.model_validate({"id": "prep_i", "text": "Crush cardamom", "bowl": "Whole Spices", "bowl_color": "navy"}).bowl_color == "indigo"
 
-    p_teal = PrepTaskItem.model_validate(
-        {"id": "prep_t", "text": "Measure coconut cream", "bowl": "Coconut Cream", "bowl_color": "cyan"}
-    )
-    assert p_teal.bowl_color == "teal"
+    p_orphan = PrepTaskItem.model_validate({"id": "prep_3", "text": "Preheat oven", "bowl": False, "bowl_color": "terracotta"})
+    assert p_orphan.bowl == "" and p_orphan.bowl_color == ""
 
-    p_indigo = PrepTaskItem.model_validate(
-        {"id": "prep_i", "text": "Crush cardamom", "bowl": "Whole Spices", "bowl_color": "navy"}
-    )
-    assert p_indigo.bowl_color == "indigo"
+    legacy_recipe = RecipeData.model_validate({"title": "Legacy Soup", "prep_tasks": [{"id": "p1", "text": "Dice carrots"}]})
+    assert legacy_recipe.prep_tasks[0].bowl == "" and legacy_recipe.prep_tasks[0].bowl_color == ""
+    assert RecipeDiff.model_validate({"has_changes": False}).prep_tasks.modified == []
 
-    # Orphan bowl_color is cleared when bowl is empty or non-scalar
-    p_orphan = PrepTaskItem.model_validate(
-        {"id": "prep_3", "text": "Preheat oven", "bowl": False, "bowl_color": "terracotta"}
-    )
-    assert p_orphan.bowl == ""
-    assert p_orphan.bowl_color == ""
-
-    # Legacy RecipeData & RecipeDiff payloads without bowl fields still validate cleanly
-    legacy_recipe = RecipeData.model_validate(
-        {"title": "Legacy Soup", "prep_tasks": [{"id": "p1", "text": "Dice carrots"}]}
-    )
-    assert legacy_recipe.prep_tasks[0].bowl == ""
-    assert legacy_recipe.prep_tasks[0].bowl_color == ""
-    legacy_diff = RecipeDiff.model_validate({"has_changes": False})
-    assert legacy_diff.prep_tasks.modified == []
-
-    # ensure_item_ids canonicalizes conflicting colors within the same bowl
     canonicalized = ensure_item_ids(
         RecipeData(
             title="Curry",
@@ -383,11 +366,11 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     )
     assert [p.bowl_color for p in canonicalized.prep_tasks] == ["amber", "amber"]
 
+
+def test_prep_task_bowl_diffs_and_markdown_rendering():
     before = RecipeData(
         title="Chicken Curry",
-        prep_tasks=[
-            PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="amber"),
-        ],
+        prep_tasks=[PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="amber")],
     )
     after = RecipeData(
         title="Chicken Curry",
@@ -398,40 +381,25 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     )
     diff = compute_recipe_diff(before, after)
     assert len(diff.prep_tasks.modified) == 1
-    assert diff.prep_tasks.modified[0].bowl_changed == {
-        "before": "Spice Mix",
-        "after": "Finishing Bowl",
-    }
-    assert diff.prep_tasks.modified[0].bowl_color_changed == {
-        "before": "amber",
-        "after": "sage",
-    }
+    assert diff.prep_tasks.modified[0].bowl_changed == {"before": "Spice Mix", "after": "Finishing Bowl"}
+    assert diff.prep_tasks.modified[0].bowl_color_changed == {"before": "amber", "after": "sage"}
     assert len(diff.prep_tasks.added) == 1
 
-    # Bowl-only change with unchanged text still renders in format_diff_for_llm
     diff_txt = format_diff_for_llm(diff, "v1", "v2")
     assert 'Prep task updated ("Measure garam masala")' in diff_txt
     assert "bowl: Spice Mix -> Finishing Bowl" in diff_txt
     assert "color: amber -> sage" in diff_txt
     assert "[Garnish] Chop cilantro" in diff_txt
 
-    # Color-only change is detected as a real structural diff
     recolored = RecipeData(
         title="Chicken Curry",
-        prep_tasks=[
-            PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="plum"),
-        ],
+        prep_tasks=[PrepTaskItem(id="prep_a", text="Measure garam masala", bowl="Spice Mix", bowl_color="plum")],
     )
     color_diff = compute_recipe_diff(before, recolored)
     assert color_diff.has_changes is True
-    assert len(color_diff.prep_tasks.modified) == 1
     assert color_diff.prep_tasks.modified[0].bowl_changed is None
-    assert color_diff.prep_tasks.modified[0].bowl_color_changed == {
-        "before": "amber",
-        "after": "plum",
-    }
+    assert color_diff.prep_tasks.modified[0].bowl_color_changed == {"before": "amber", "after": "plum"}
 
-    # Duplicate prep task text across different bowls matches by (text, bowl) when IDs are omitted
     dup_before = RecipeData(
         title="Tacos",
         prep_tasks=[
@@ -441,46 +409,29 @@ def test_prep_task_bowls_coercion_diff_and_context_markdown():
     )
     dup_after = RecipeData(
         title="Tacos",
-        prep_tasks=[
-            PrepTaskItem(id="", text="Measure 1 tsp salt", bowl="Sauce", bowl_color="sage"),
-        ],
+        prep_tasks=[PrepTaskItem(id="", text="Measure 1 tsp salt", bowl="Sauce", bowl_color="sage")],
     )
     dup_diff = compute_recipe_diff(dup_before, dup_after)
     assert dup_diff.prep_tasks.modified == []
-    assert len(dup_diff.prep_tasks.removed) == 1
-    assert dup_diff.prep_tasks.removed[0].bowl == "Marinade"
+    assert len(dup_diff.prep_tasks.removed) == 1 and dup_diff.prep_tasks.removed[0].bowl == "Marinade"
 
     md = format_recipe_markdown(after, 2, "Bowl polish")
     assert "(Bowl A: Finishing Bowl, color: sage)" in md
     assert "(Bowl B: Garnish, color: sage)" in md
 
 
-def test_prep_as_you_go_time_budget_guardrail_and_diffs():
-    from app.services.prep_planner import ensure_item_ids, safe_during_step_budget_minutes
-    from app.services.context_builder import format_recipe_markdown
-
-    # Safety budget never allows prep in untimed or <5 min gaps, and preserves headroom
+def test_prep_as_you_go_time_budget_guardrail():
     assert safe_during_step_budget_minutes(None) == 0
     assert safe_during_step_budget_minutes(4) == 0
     assert safe_during_step_budget_minutes(5) == 3
     assert safe_during_step_budget_minutes(10) == 7
     assert safe_during_step_budget_minutes(20) == 15
 
-    # Coercion handles messy LLM inputs cleanly
     p_messy = PrepTaskItem.model_validate(
-        {
-            "text": "Chop herbs",
-            "estimated_minutes": "4 mins",
-            "jit_placement": "while cooking",
-            "jit_step_id": "2",
-        }
+        {"text": "Chop herbs", "estimated_minutes": "4 mins", "jit_placement": "while cooking", "jit_step_id": "2"}
     )
-    assert p_messy.estimated_minutes == 4
-    assert p_messy.jit_placement == "during_step"
-    assert p_messy.jit_step_id == "2"
+    assert p_messy.estimated_minutes == 4 and p_messy.jit_placement == "during_step" and p_messy.jit_step_id == "2"
 
-    # 20 mins of prep MUST NOT fit in a 5-min gap; cumulative overflow demotes safely to upfront;
-    # 1-based step index refs ("2") resolve to real step IDs during initial ingest.
     raw = RecipeData(
         title="Braised Curry",
         steps=[
@@ -489,101 +440,45 @@ def test_prep_as_you_go_time_budget_guardrail_and_diffs():
             StepItem(id="", text="Saute quickly on high heat", timer_minutes=None),
         ],
         prep_tasks=[
-            PrepTaskItem(
-                id="",
-                text="Peel and dice 2kg squash and carrots",
-                estimated_minutes=20,
-                jit_placement="during_step",
-                jit_step_id="1",  # 20m > 3m safe budget in 5m step -> must demote to upfront!
-            ),
-            PrepTaskItem(
-                id="",
-                text="Measure cream and garam masala",
-                estimated_minutes=4,
-                jit_placement="during_step",
-                jit_step_id="2",  # fits in 15m step (budget 11m): used 4/11
-            ),
-            PrepTaskItem(
-                id="",
-                text="Chop cilantro and slice chilies",
-                estimated_minutes=5,
-                jit_placement="during_step",
-                jit_step_id="step 2",  # fits: used 9/11
-            ),
-            PrepTaskItem(
-                id="",
-                text="Make quick cucumber raita",
-                estimated_minutes=5,
-                jit_placement="during_step",
-                jit_step_id="2",  # overflows 9 + 5 = 14 > 11 -> must demote to upfront!
-            ),
-            PrepTaskItem(
-                id="",
-                text="Toast cashews",
-                estimated_minutes=2,
-                jit_placement="during_step",
-                jit_step_id="3",  # untimed step -> must demote to upfront!
-            ),
+            PrepTaskItem(id="", text="Peel and dice 2kg squash and carrots", estimated_minutes=20, jit_placement="during_step", jit_step_id="1"),
+            PrepTaskItem(id="", text="Measure cream and garam masala", estimated_minutes=4, jit_placement="during_step", jit_step_id="2"),
+            PrepTaskItem(id="", text="Chop cilantro and slice chilies", estimated_minutes=5, jit_placement="during_step", jit_step_id="step 2"),
+            PrepTaskItem(id="", text="Make quick cucumber raita", estimated_minutes=5, jit_placement="during_step", jit_step_id="2"),
+            PrepTaskItem(id="", text="Toast cashews", estimated_minutes=2, jit_placement="during_step", jit_step_id="3"),
         ],
     )
     clean = ensure_item_ids(raw)
     step2_id = clean.steps[1].id
 
-    assert clean.prep_tasks[0].jit_placement == "upfront"
-    assert clean.prep_tasks[0].jit_step_id == ""
-    assert clean.prep_tasks[1].jit_placement == "during_step"
-    assert clean.prep_tasks[1].jit_step_id == step2_id
-    assert clean.prep_tasks[2].jit_placement == "during_step"
-    assert clean.prep_tasks[2].jit_step_id == step2_id
-    assert clean.prep_tasks[3].jit_placement == "upfront"
-    assert clean.prep_tasks[3].jit_step_id == ""
-    assert clean.prep_tasks[4].jit_placement == "upfront"
-    assert clean.prep_tasks[4].jit_step_id == ""
+    assert clean.prep_tasks[0].jit_placement == "upfront" and clean.prep_tasks[0].jit_step_id == ""
+    assert clean.prep_tasks[1].jit_placement == "during_step" and clean.prep_tasks[1].jit_step_id == step2_id
+    assert clean.prep_tasks[2].jit_placement == "during_step" and clean.prep_tasks[2].jit_step_id == step2_id
+    assert clean.prep_tasks[3].jit_placement == "upfront" and clean.prep_tasks[3].jit_step_id == ""
+    assert clean.prep_tasks[4].jit_placement == "upfront" and clean.prep_tasks[4].jit_step_id == ""
 
-    # Markdown context includes estimated minutes and step placement
     md = format_recipe_markdown(clean, 1, "Initial")
     assert f"~4m; during {step2_id}" in md
     assert "~20m; upfront" in md
 
-    # Diff detects schedule changes cleanly
+
+def test_prep_schedule_change_diff_formatting():
     before = RecipeData(
         title="Pasta",
         steps=[StepItem(id="step_1", text="Boil pasta", timer_minutes=10)],
-        prep_tasks=[
-            PrepTaskItem(
-                id="prep_1",
-                text="Grate parmesan",
-                estimated_minutes=3,
-                jit_placement="upfront",
-            )
-        ],
+        prep_tasks=[PrepTaskItem(id="prep_1", text="Grate parmesan", estimated_minutes=3, jit_placement="upfront")],
     )
     after = RecipeData(
         title="Pasta",
         steps=[StepItem(id="step_1", text="Boil pasta", timer_minutes=10)],
-        prep_tasks=[
-            PrepTaskItem(
-                id="prep_1",
-                text="Grate parmesan",
-                estimated_minutes=3,
-                jit_placement="during_step",
-                jit_step_id="step_1",
-            )
-        ],
+        prep_tasks=[PrepTaskItem(id="prep_1", text="Grate parmesan", estimated_minutes=3, jit_placement="during_step", jit_step_id="step_1")],
     )
     diff = compute_recipe_diff(before, after)
     assert diff.has_changes is True
-    assert diff.prep_tasks.modified[0].schedule_changed == {
-        "before": "Upfront (~3m)",
-        "after": "During Step 1 (~3m)",
-    }
-    diff_txt = format_diff_for_llm(diff, "v1", "v2")
-    assert "timing: Upfront (~3m) -> During Step 1 (~3m)" in diff_txt
+    assert diff.prep_tasks.modified[0].schedule_changed == {"before": "Upfront (~3m)", "after": "During Step 1 (~3m)"}
+    assert "timing: Upfront (~3m) -> During Step 1 (~3m)" in format_diff_for_llm(diff, "v1", "v2")
 
 
 def test_bowl_letter_mapping_and_step_ref_sanitization():
-    from app.services.prep_planner import bowl_index_to_letter, get_bowl_letter_map, sanitize_step_bowl_refs
-
     assert bowl_index_to_letter(0) == "A"
     assert bowl_index_to_letter(1) == "B"
     assert bowl_index_to_letter(25) == "Z"
@@ -694,9 +589,8 @@ def test_prep_as_you_go_enforces_step_order_and_advance_prep_upfront():
     assert by_id["p_preheat"].jit_placement == "upfront"
     assert by_id["p_preheat"].jit_step_id == ""
 
-    # Separate check: bowl-level advance-prep propagation even without (Bowl A) markers in steps,
-    # including noun "Marinade", "Soak", and negative cases ("Bring water", "Slice chillies")
-    # plus direct target_idx > first_used_idx, final-step rejection, and hour/cap coercion.
+
+def test_prep_as_you_go_noun_marinade_false_positives_and_final_step_demotion():
     assert PrepTaskItem.model_validate({"text": "Marinate", "estimated_minutes": "8 hours"}).estimated_minutes == 480
     assert PrepTaskItem.model_validate({"text": "Marinate", "estimated_minutes": "1h 30m"}).estimated_minutes == 90
     assert PrepTaskItem.model_validate({"text": "Brine", "estimated_minutes": 2000}).estimated_minutes == 1440
@@ -779,3 +673,35 @@ def test_prep_as_you_go_enforces_step_order_and_advance_prep_upfront():
     assert edge_by_id["slice_chillies"].jit_step_id == "s2"
     assert edge_by_id["last_step_task"].jit_placement == "upfront"
     assert edge_by_id["last_step_task"].jit_step_id == ""
+
+
+def test_http_url_control_chars_and_opt_trimmed_str_strictness():
+    for bad_url in (
+        "https://example.com/a\nb",
+        "https://example.com/a\rb",
+        "https://example.com/a\x00b",
+        "https://example.com/a\x7fb",
+        "https://example.com/has space",
+        ["https://example.com"],
+        {"url": "https://example.com"},
+    ):
+        with pytest.raises(ValidationError):
+            RecipeCreate.model_validate({"source_url": bad_url, "data": {"title": "Soup"}})
+        with pytest.raises(ValidationError):
+            IngestParseRequest.model_validate({"url": bad_url})
+
+    # OptTrimmedStr rejects non-string types (lists/dicts/ints) instead of stringifying them
+    for bad_val in (["2026-01-01"], {"a": 1}, 123):
+        with pytest.raises(ValidationError):
+            NoteCreate.model_validate({"version_id": "v1", "content": "Great", "cooked_at": bad_val})
+        with pytest.raises(ValidationError):
+            NoteCreate.model_validate(
+                {"version_id": "v1", "content": "Great", "target_type": "step", "target_id": bad_val}
+            )
+
+    # TrimmedStr on LLM-parsed RecipeData still coerces numeric scalars while clearing bool/list/dict
+    llm_ing = IngredientItem.model_validate({"item": "flour", "amount": 250, "unit": ["g"], "notes": {"a": 1}, "group": True})
+    assert llm_ing.amount == "250"
+    assert llm_ing.unit == ""
+    assert llm_ing.notes == ""
+    assert llm_ing.group == ""

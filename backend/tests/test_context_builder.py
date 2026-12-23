@@ -250,3 +250,55 @@ def test_sqlite_in_memory_utc_roundtrip_parent_set_null_and_cascades():
             assert model.strip() != ""
     finally:
         eng.dispose()
+
+
+def test_chat_action_tags_strip_and_scope_timer_note_out_of_update_mode():
+    from app.services.context_builder import build_chat_draft_action_instructions, strip_chat_action_tags
+
+    raw_reply = (
+        "Simmer gently for 12 minutes.\n"
+        "[[START_TIMER: 12 | Simmer sauce]]\n"
+        "`[[SAVE_NOTE: Used 200ml cream instead of 150ml — much richer]]`\n"
+        "[[DRAFT_VERSION: Increase cream to 200ml]]"
+    )
+    assert strip_chat_action_tags(raw_reply) == "Simmer gently for 12 minutes."
+    assert strip_chat_action_tags("Rest dough\n[[START_TIMER: 10 | Rest") == "Rest dough"
+    assert strip_chat_action_tags("Good batch\n[[SAVE_NOTE: Less salt next time]") == "Good batch"
+
+    cook_prompt = build_chat_draft_action_instructions(in_update_mode=False)
+    assert "[[START_TIMER:" in cook_prompt and "[[SAVE_NOTE:" in cook_prompt and "Open Update Screen & Draft" in cook_prompt
+
+    update_prompt = build_chat_draft_action_instructions(in_update_mode=True)
+    assert "[[APPLY_DRAFT:" in update_prompt and "[[START_TIMER:" not in update_prompt and "[[SAVE_NOTE:" not in update_prompt
+
+
+def test_context_builder_resolves_cookbook_step_target_labels():
+    from app.services import context_builder
+
+    ver = RecipeVersion(
+        id="ver_1",
+        recipe_id="rec_1",
+        version_number=1,
+        data_json=RecipeData(
+            title="Soup",
+            steps=[StepItem(id="step_1", text="Simmer")],
+            cookbook_steps=[StepItem(id="cstep_2", text="Simmer gently")],
+        ).model_dump(),
+    )
+    ing_names, step_labels = context_builder._build_target_lookup(ver)
+    assert context_builder._resolve_target_label("step", "cstep_2", ing_names, step_labels) == "on cookbook step 1"
+    assert context_builder._resolve_target_label("step", "step_1", ing_names, step_labels) == "on step 1"
+
+
+def test_strip_chat_action_tags_linear_perf_nested_brackets_and_non_action_tags():
+    import time
+
+    from app.services.context_builder import strip_chat_action_tags
+
+    assert strip_chat_action_tags("[[DRAFT_VERSION: use [2 tbsp]]] keep") == "keep"
+    assert strip_chat_action_tags("Keep [[foo]] intact\n[[SAVE_NOTE: less salt]]") == "Keep [[foo]] intact"
+
+    payload = "[[DRAFT_VERSION: " * 1200  # ~20 KB of repeated unclosed openers
+    t0 = time.monotonic()
+    assert strip_chat_action_tags(payload) == ""
+    assert (time.monotonic() - t0) < 3.0

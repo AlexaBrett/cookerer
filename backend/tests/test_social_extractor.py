@@ -7,12 +7,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
 
 import app.config as config_module
-import app.db as db_module
-from app.main import create_app
 from app.schemas import RecipeData
 from app.services import ollama_client, social_extractor, whisper_client
 
@@ -351,22 +347,41 @@ async def test_extract_social_duration_cap_bool_nan_and_whisper_validation():
 
 @pytest.mark.asyncio
 async def test_default_run_ytdlp_kills_subprocess_on_timeout_and_cancel(monkeypatch):
+    real_exec = asyncio.create_subprocess_exec
+    spawned: list[asyncio.subprocess.Process] = []
+    ready = asyncio.Event()
+
+    async def tracked_exec(*args, **kwargs):
+        proc = await real_exec(*args, **kwargs)
+        spawned.append(proc)
+        assert proc.stdout is not None
+        line = await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
+        assert line.strip() == b"READY"
+        ready.set()
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", tracked_exec)
     monkeypatch.setattr(
         social_extractor,
         "_build_ytdlp_command",
-        lambda _args: [sys.executable, "-c", "import time; time.sleep(30)"],
+        lambda _args: [sys.executable, "-u", "-c", "import time; print('READY', flush=True); time.sleep(30)"],
     )
 
-    # Timeout cleanly kills subprocess
+    # Timeout cleanly kills subprocess and reaps it
     with pytest.raises(ValueError, match="Timed out"):
-        await social_extractor._default_run_ytdlp([], timeout=0.1)
+        await social_extractor._default_run_ytdlp([], timeout=0.15)
+    assert len(spawned) == 1
+    assert spawned[0].returncode is not None
 
-    # Cancellation cleanly kills subprocess and propagates CancelledError
+    # Cancellation cleanly kills subprocess after child is confirmed running and propagates CancelledError
+    ready.clear()
     task = asyncio.create_task(social_extractor._default_run_ytdlp([], timeout=10.0))
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(ready.wait(), timeout=5.0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert len(spawned) == 2
+    assert spawned[1].returncode is not None
 
 
 @pytest.mark.asyncio
@@ -407,113 +422,101 @@ async def test_whisper_check_connection_and_transcribe_errors(tmp_path):
         )
 
 
-def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, monkeypatch):
-    db_file = tmp_path / "social_api.db"
-    test_engine = db_module.make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
-    db_module.init_db(test_engine)
-
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-    monkeypatch.setattr(config_module.settings, "static_dir", "")
+def test_api_whisper_settings_env_override_and_social_ingest_routing(tmp_path, monkeypatch, test_client_factory):
     # Start with a NON-EMPTY env default so clearing via PUT "" truly proves DB override disables Whisper
     monkeypatch.setattr(config_module.settings, "whisper_base_url", "http://192.168.1.99:8001")
     monkeypatch.setattr(config_module.settings, "ytdlp_cookies_path", str(tmp_path / "cookies.txt"))
 
-    app = create_app()
-    try:
-        with TestClient(app) as client:
-            r_get = client.get("/api/settings")
-            assert r_get.status_code == 200
-            body = r_get.json()
-            assert body["whisper_base_url"] == "http://192.168.1.99:8001"
-            assert body["cookies_file_present"] is False
+    with test_client_factory(db_name="social_api.db") as (client, _):
+        r_get = client.get("/api/settings")
+        assert r_get.status_code == 200
+        body = r_get.json()
+        assert body["whisper_base_url"] == "http://192.168.1.99:8001"
+        assert body["cookies_file_present"] is False
 
-            assert (
-                client.put("/api/settings", json={"whisper_base_url": "http://169.254.169.254:8001"}).status_code
-                == 422
+        assert (
+            client.put("/api/settings", json={"whisper_base_url": "http://169.254.169.254:8001"}).status_code
+            == 422
+        )
+
+        # Explicit empty string disables Whisper even when env default is non-empty
+        r_clear = client.put("/api/settings", json={"whisper_base_url": ""})
+        assert r_clear.status_code == 200
+        assert r_clear.json()["whisper_base_url"] == ""
+        assert client.get("/api/settings").json()["whisper_base_url"] == ""
+        # Testing Whisper without a base_url when disabled returns 422
+        assert client.post("/api/settings/whisper/test", json={}).status_code == 422
+
+        # Re-enable with a different Whisper URL
+        r_put = client.put(
+            "/api/settings",
+            json={
+                "whisper_base_url": "http://192.168.1.50:8001/",
+                "whisper_model": "Systran/faster-whisper-medium",
+            },
+        )
+        assert r_put.status_code == 200
+        assert r_put.json()["whisper_base_url"] == "http://192.168.1.50:8001"
+        assert r_put.json()["whisper_model"] == "Systran/faster-whisper-medium"
+
+        # Route-level tests for POST /api/settings/whisper/test (200 ok & 502 unreachable)
+        async def ok_check(_url: str, *, api_key: str = ""):
+            return True, ["Systran/faster-whisper-medium"], None
+
+        monkeypatch.setattr(whisper_client, "check_connection", ok_check)
+        r_wtest = client.post("/api/settings/whisper/test", json={})
+        assert r_wtest.status_code == 200
+        assert r_wtest.json()["reachable"] is True
+        assert r_wtest.json()["models"] == ["Systran/faster-whisper-medium"]
+
+        async def fail_check(_url: str, *, api_key: str = ""):
+            return False, [], "Connection refused"
+
+        monkeypatch.setattr(whisper_client, "check_connection", fail_check)
+        assert client.post("/api/settings/whisper/test", json={}).status_code == 502
+
+        # Verify WhisperError surfaces as HTTP 502 from /api/ingest/parse
+        async def failing_social_extract(url: str, **kwargs):
+            raise whisper_client.WhisperError("Whisper server unreachable")
+
+        monkeypatch.setattr(social_extractor, "extract_social_recipe_text", failing_social_extract)
+        r_502 = client.post(
+            "/api/ingest/parse",
+            json={"url": "https://www.instagram.com/reel/C8down/", "transcribe_mode": "auto"},
+        )
+        assert r_502.status_code == 502
+
+        # Verify successful social ingest routing
+        async def fake_social_extract(url: str, **kwargs):
+            return social_extractor.SocialExtractionResult(
+                text="Title: Crispy Tofu\n\nCaption:\nPress tofu...\n\nSpoken Audio Transcript:\nFry 10 min.",
+                extraction_method="social_caption+whisper",
+                caption="Press tofu...",
+                transcript="Fry 10 min.",
+                title="Crispy Tofu",
+                uploader="Chef",
+                used_whisper=True,
             )
 
-            # Explicit empty string disables Whisper even when env default is non-empty
-            r_clear = client.put("/api/settings", json={"whisper_base_url": ""})
-            assert r_clear.status_code == 200
-            assert r_clear.json()["whisper_base_url"] == ""
-            assert client.get("/api/settings").json()["whisper_base_url"] == ""
-            # Testing Whisper without a base_url when disabled returns 422
-            assert client.post("/api/settings/whisper/test", json={}).status_code == 422
-
-            # Re-enable with a different Whisper URL
-            r_put = client.put(
-                "/api/settings",
-                json={
-                    "whisper_base_url": "http://192.168.1.50:8001/",
-                    "whisper_model": "Systran/faster-whisper-medium",
-                },
+        async def fake_ollama_parse(**kwargs):
+            return RecipeData(
+                title="Crispy Tofu",
+                ingredients=[{"item": "firm tofu", "amount": "14", "unit": "oz"}],
+                steps=[{"text": "Press and pan-fry tofu until crisp.", "timer_minutes": 10}],
             )
-            assert r_put.status_code == 200
-            assert r_put.json()["whisper_base_url"] == "http://192.168.1.50:8001"
-            assert r_put.json()["whisper_model"] == "Systran/faster-whisper-medium"
 
-            # Route-level tests for POST /api/settings/whisper/test (200 ok & 502 unreachable)
-            async def ok_check(_url: str, *, api_key: str = ""):
-                return True, ["Systran/faster-whisper-medium"], None
+        monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_social_extract)
+        monkeypatch.setattr(ollama_client, "chat_structured", fake_ollama_parse)
 
-            monkeypatch.setattr(whisper_client, "check_connection", ok_check)
-            r_wtest = client.post("/api/settings/whisper/test", json={})
-            assert r_wtest.status_code == 200
-            assert r_wtest.json()["reachable"] is True
-            assert r_wtest.json()["models"] == ["Systran/faster-whisper-medium"]
-
-            async def fail_check(_url: str, *, api_key: str = ""):
-                return False, [], "Connection refused"
-
-            monkeypatch.setattr(whisper_client, "check_connection", fail_check)
-            assert client.post("/api/settings/whisper/test", json={}).status_code == 502
-
-            # Verify WhisperError surfaces as HTTP 502 from /api/ingest/parse
-            async def failing_social_extract(url: str, **kwargs):
-                raise whisper_client.WhisperError("Whisper server unreachable")
-
-            monkeypatch.setattr(social_extractor, "extract_social_recipe_text", failing_social_extract)
-            r_502 = client.post(
-                "/api/ingest/parse",
-                json={"url": "https://www.instagram.com/reel/C8down/", "transcribe_mode": "auto"},
-            )
-            assert r_502.status_code == 502
-
-            # Verify successful social ingest routing
-            async def fake_social_extract(url: str, **kwargs):
-                return social_extractor.SocialExtractionResult(
-                    text="Title: Crispy Tofu\n\nCaption:\nPress tofu...\n\nSpoken Audio Transcript:\nFry 10 min.",
-                    extraction_method="social_caption+whisper",
-                    caption="Press tofu...",
-                    transcript="Fry 10 min.",
-                    title="Crispy Tofu",
-                    uploader="Chef",
-                    used_whisper=True,
-                )
-
-            async def fake_ollama_parse(**kwargs):
-                return RecipeData(
-                    title="Crispy Tofu",
-                    ingredients=[{"item": "firm tofu", "amount": "14", "unit": "oz"}],
-                    steps=[{"text": "Press and pan-fry tofu until crisp.", "timer_minutes": 10}],
-                )
-
-            monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_social_extract)
-            monkeypatch.setattr(ollama_client, "chat_structured", fake_ollama_parse)
-
-            r_ingest = client.post(
-                "/api/ingest/parse",
-                json={"url": "https://www.instagram.com/reel/C8tofu/", "transcribe_mode": "auto"},
-            )
-            assert r_ingest.status_code == 200
-            parsed = r_ingest.json()
-            assert parsed["source_type"] == "url"
-            assert parsed["extraction_method"] == "social_caption+whisper+ollama"
-            assert parsed["data"]["title"] == "Crispy Tofu"
-    finally:
-        test_engine.dispose()
+        r_ingest = client.post(
+            "/api/ingest/parse",
+            json={"url": "https://www.instagram.com/reel/C8tofu/", "transcribe_mode": "auto"},
+        )
+        assert r_ingest.status_code == 200
+        parsed = r_ingest.json()
+        assert parsed["source_type"] == "url"
+        assert parsed["extraction_method"] == "social_caption+whisper+ollama"
+        assert parsed["data"]["title"] == "Crispy Tofu"
 
 
 @pytest.mark.asyncio
@@ -564,7 +567,7 @@ async def test_whisper_client_v1_paths_bearer_auth_and_audio_model_filter(tmp_pa
     assert seen_headers[-1] == "Bearer gsk_test_key_123"
 
 
-def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, monkeypatch):
+def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(test_client_factory, monkeypatch):
     from app.services.ingest_service import resolve_social_audio_config as _resolve_social_audio_config
 
     # Auto-fallback for OpenAI and Groq when active and no explicit Whisper URL is set
@@ -624,13 +627,6 @@ def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, 
         assert _resolve_social_audio_config(bad_cfg, "", "", "") == ("", "", "", "")
 
     # API-level origin scoping for whisper_api_key (including env default override & clearing with empty URL)
-    db_file = tmp_path / "whisper_key.db"
-    test_engine = db_module.make_engine(str(db_file))
-    TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
-    db_module.init_db(test_engine)
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", TestSessionLocal)
-    monkeypatch.setattr(config_module.settings, "static_dir", "")
     monkeypatch.setattr(config_module.settings, "whisper_api_key", "env_secret_key")
 
     captured: list[tuple[str, str]] = []
@@ -641,90 +637,86 @@ def test_whisper_api_key_origin_scoping_and_openai_groq_auto_fallback(tmp_path, 
 
     monkeypatch.setattr(whisper_client, "check_connection", fake_check)
 
-    app = create_app()
-    try:
-        with TestClient(app) as client:
-            r1 = client.put(
+    with test_client_factory(db_name="whisper_key.db") as (client, _):
+        r1 = client.put(
+            "/api/settings",
+            json={
+                "whisper_base_url": "https://api.groq.com/openai/v1",
+                "whisper_api_key": "gsk_secret_1",
+                "whisper_model": "whisper-large-v3-turbo",
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["whisper_api_key_set"] is True
+        assert "gsk_secret_1" not in r1.text
+
+        # POST test to matching origin forwards saved key; different origin does NOT
+        assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.groq.com/openai/v1"}).status_code == 200
+        assert captured[-1] == ("https://api.groq.com/openai/v1", "gsk_secret_1")
+
+        assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.openai.com/v1"}).status_code == 200
+        assert captured[-1] == ("https://api.openai.com/v1", "")
+
+        # POST test with explicit pre-save key forwards that explicit key to the target origin
+        assert (
+            client.post(
+                "/api/settings/whisper/test",
+                json={"base_url": "https://api.openai.com/v1", "api_key": "sk-explicit-test"},
+            ).status_code
+            == 200
+        )
+        assert captured[-1] == ("https://api.openai.com/v1", "sk-explicit-test")
+
+        # End-to-end ingest forwards explicit whisper_api_key to social_extractor
+        ingest_seen: list[dict] = []
+
+        async def fake_extract(url: str, **kwargs):
+            ingest_seen.append(kwargs)
+            return social_extractor.SocialExtractionResult(
+                text="Title: Pasta\n\nSpoken Audio Transcript:\nBoil pasta 8 min.",
+                extraction_method="social_whisper",
+                caption="",
+                transcript="Boil pasta 8 min.",
+                title="Pasta",
+                uploader="Chef",
+                used_whisper=True,
+            )
+
+        async def fake_parse(**kwargs):
+            return RecipeData(
+                title="Pasta",
+                ingredients=[{"item": "pasta", "amount": "200", "unit": "g"}],
+                steps=[{"text": "Boil pasta 8 min.", "timer_minutes": 8}],
+            )
+
+        monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_extract)
+        monkeypatch.setattr(ollama_client, "chat_structured", fake_parse)
+
+        r_ing = client.post(
+            "/api/ingest/parse",
+            json={"url": "https://www.instagram.com/reel/C8key/", "transcribe_mode": "auto"},
+        )
+        assert r_ing.status_code == 200
+        assert ingest_seen[-1]["whisper_base_url"] == "https://api.groq.com/openai/v1"
+        assert ingest_seen[-1]["whisper_api_key"] == "gsk_secret_1"
+
+        # Disabling custom transcription via whisper_base_url="" ALWAYS clears key even if env default or payload key is set
+        r_disable = client.put(
+            "/api/settings",
+            json={"whisper_base_url": "", "whisper_api_key": "should_not_persist"},
+        )
+        assert r_disable.status_code == 200
+        assert r_disable.json()["whisper_base_url"] == ""
+        assert r_disable.json()["whisper_api_key_set"] is False
+
+        # Changing whisper_base_url origin without a new key clears saved key
+        assert (
+            client.put(
                 "/api/settings",
-                json={
-                    "whisper_base_url": "https://api.groq.com/openai/v1",
-                    "whisper_api_key": "gsk_secret_1",
-                    "whisper_model": "whisper-large-v3-turbo",
-                },
-            )
-            assert r1.status_code == 200
-            assert r1.json()["whisper_api_key_set"] is True
-            assert "gsk_secret_1" not in r1.text
-
-            # POST test to matching origin forwards saved key; different origin does NOT
-            assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.groq.com/openai/v1"}).status_code == 200
-            assert captured[-1] == ("https://api.groq.com/openai/v1", "gsk_secret_1")
-
-            assert client.post("/api/settings/whisper/test", json={"base_url": "https://api.openai.com/v1"}).status_code == 200
-            assert captured[-1] == ("https://api.openai.com/v1", "")
-
-            # POST test with explicit pre-save key forwards that explicit key to the target origin
-            assert (
-                client.post(
-                    "/api/settings/whisper/test",
-                    json={"base_url": "https://api.openai.com/v1", "api_key": "sk-explicit-test"},
-                ).status_code
-                == 200
-            )
-            assert captured[-1] == ("https://api.openai.com/v1", "sk-explicit-test")
-
-            # End-to-end ingest forwards explicit whisper_api_key to social_extractor
-            ingest_seen: list[dict] = []
-
-            async def fake_extract(url: str, **kwargs):
-                ingest_seen.append(kwargs)
-                return social_extractor.SocialExtractionResult(
-                    text="Title: Pasta\n\nSpoken Audio Transcript:\nBoil pasta 8 min.",
-                    extraction_method="social_whisper",
-                    caption="",
-                    transcript="Boil pasta 8 min.",
-                    title="Pasta",
-                    uploader="Chef",
-                    used_whisper=True,
-                )
-
-            async def fake_parse(**kwargs):
-                return RecipeData(
-                    title="Pasta",
-                    ingredients=[{"item": "pasta", "amount": "200", "unit": "g"}],
-                    steps=[{"text": "Boil pasta 8 min.", "timer_minutes": 8}],
-                )
-
-            monkeypatch.setattr(social_extractor, "extract_social_recipe_text", fake_extract)
-            monkeypatch.setattr(ollama_client, "chat_structured", fake_parse)
-
-            r_ing = client.post(
-                "/api/ingest/parse",
-                json={"url": "https://www.instagram.com/reel/C8key/", "transcribe_mode": "auto"},
-            )
-            assert r_ing.status_code == 200
-            assert ingest_seen[-1]["whisper_base_url"] == "https://api.groq.com/openai/v1"
-            assert ingest_seen[-1]["whisper_api_key"] == "gsk_secret_1"
-
-            # Disabling custom transcription via whisper_base_url="" ALWAYS clears key even if env default or payload key is set
-            r_disable = client.put(
-                "/api/settings",
-                json={"whisper_base_url": "", "whisper_api_key": "should_not_persist"},
-            )
-            assert r_disable.status_code == 200
-            assert r_disable.json()["whisper_base_url"] == ""
-            assert r_disable.json()["whisper_api_key_set"] is False
-
-            # Changing whisper_base_url origin without a new key clears saved key
-            assert (
-                client.put(
-                    "/api/settings",
-                    json={"whisper_base_url": "https://api.groq.com/openai/v1", "whisper_api_key": "gsk_secret_2"},
-                ).json()["whisper_api_key_set"]
-                is True
-            )
-            r2 = client.put("/api/settings", json={"whisper_base_url": "https://api.openai.com/v1"})
-            assert r2.status_code == 200
-            assert r2.json()["whisper_api_key_set"] is False
-    finally:
-        test_engine.dispose()
+                json={"whisper_base_url": "https://api.groq.com/openai/v1", "whisper_api_key": "gsk_secret_2"},
+            ).json()["whisper_api_key_set"]
+            is True
+        )
+        r2 = client.put("/api/settings", json={"whisper_base_url": "https://api.openai.com/v1"})
+        assert r2.status_code == 200
+        assert r2.json()["whisper_api_key_set"] is False

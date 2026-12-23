@@ -1,18 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from pathlib import Path
+import socket
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
 
 import app.config as config_module
-import app.db as db_module
-from app.main import create_app
 from app.schemas import RecipeData
-from app.services import anthropic_client, openai_compat_client
+from app.services import anthropic_client, llm_http, ollama_client, openai_compat_client, safe_http, whisper_client
 
 
 def test_openai_url_and_key_validation_and_secret_repr():
@@ -195,13 +193,7 @@ async def test_anthropic_messages_list_structured_tool_and_stream():
     assert "".join(chunks) == "Simmer gently."
 
 
-def test_settings_and_origin_scoped_openai_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    db_file = tmp_path / "providers.db"
-    engine = db_module.make_engine(str(db_file))
-    test_session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    monkeypatch.setattr(db_module, "engine", engine)
-    monkeypatch.setattr(db_module, "SessionLocal", test_session_local)
-    monkeypatch.setattr(config_module.settings, "database_path", str(db_file))
+def test_settings_and_origin_scoped_openai_test(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config_module.settings, "llm_provider", "ollama")
     monkeypatch.setattr(config_module.settings, "openai_api_key", "")
     monkeypatch.setattr(config_module.settings, "anthropic_api_key", "")
@@ -218,76 +210,73 @@ def test_settings_and_origin_scoped_openai_test(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(openai_compat_client, "list_models", fake_openai_list)
     monkeypatch.setattr(anthropic_client, "list_models", fake_anthropic_list)
 
-    with TestClient(create_app()) as client:
-        # Save OpenAI-compatible provider + key
-        put_resp = client.put(
-            "/api/settings",
-            json={
-                "llm_provider": "openai_compatible",
-                "openai_base_url": "https://api.openai.com/v1",
-                "openai_api_key": "sk-saved-openai-key",
-                "openai_model": "gpt-4o-mini",
-            },
-        )
-        assert put_resp.status_code == 200
-        s = put_resp.json()
-        assert s["llm_provider"] == "openai_compatible"
-        assert s["openai_api_key_set"] is True
-        assert "sk-saved-openai-key" not in put_resp.text
+    # Save OpenAI-compatible provider + key
+    put_resp = client.put(
+        "/api/settings",
+        json={
+            "llm_provider": "openai_compatible",
+            "openai_base_url": "https://api.openai.com/v1",
+            "openai_api_key": "sk-saved-openai-key",
+            "openai_model": "gpt-4o-mini",
+        },
+    )
+    assert put_resp.status_code == 200
+    s = put_resp.json()
+    assert s["llm_provider"] == "openai_compatible"
+    assert s["openai_api_key_set"] is True
+    assert "sk-saved-openai-key" not in put_resp.text
 
-        # Testing same origin reuses saved key
-        t1 = client.post("/api/settings/openai/test", json={"base_url": "https://api.openai.com/v1"})
-        assert t1.status_code == 200
-        assert seen_openai_calls[-1] == ("https://api.openai.com/v1", "sk-saved-openai-key")
+    # Testing same origin reuses saved key
+    t1 = client.post("/api/settings/openai/test", json={"base_url": "https://api.openai.com/v1"})
+    assert t1.status_code == 200
+    assert seen_openai_calls[-1] == ("https://api.openai.com/v1", "sk-saved-openai-key")
 
-        # Security: testing a DIFFERENT origin MUST NOT forward the saved API key
-        t2 = client.post("/api/settings/openai/test", json={"base_url": "https://evil.example.com/v1"})
-        assert t2.status_code == 200
-        assert seen_openai_calls[-1] == ("https://evil.example.com/v1", "")
+    # Security: testing a DIFFERENT origin MUST NOT forward the saved API key
+    t2 = client.post("/api/settings/openai/test", json={"base_url": "https://evil.example.com/v1"})
+    assert t2.status_code == 200
+    assert seen_openai_calls[-1] == ("https://evil.example.com/v1", "")
 
-        # Health endpoint reflects OpenAI-compatible provider
-        h = client.get("/api/health").json()
-        assert h["llm"]["provider"] == "openai_compatible"
-        assert h["llm"]["reachable"] is True
-        assert h["llm"]["model_available"] is True
+    # Health endpoint reflects OpenAI-compatible provider
+    h = client.get("/api/health").json()
+    assert h["llm"]["provider"] == "openai_compatible"
+    assert h["llm"]["reachable"] is True
+    assert h["llm"]["model_available"] is True
 
-        # Security: changing openai_base_url to a different origin on PUT without a new key clears the saved key
-        put_switch = client.put(
-            "/api/settings",
-            json={"llm_provider": "openai_compatible", "openai_base_url": "https://openrouter.ai/api/v1"},
-        )
-        assert put_switch.status_code == 200
-        assert put_switch.json()["openai_api_key_set"] is False
-        t3 = client.post("/api/settings/openai/test", json={"base_url": "https://openrouter.ai/api/v1"})
-        assert t3.status_code == 200
-        assert seen_openai_calls[-1] == ("https://openrouter.ai/api/v1", "")
+    # Security: changing openai_base_url to a different origin on PUT without a new key clears the saved key
+    put_switch = client.put(
+        "/api/settings",
+        json={"llm_provider": "openai_compatible", "openai_base_url": "https://openrouter.ai/api/v1"},
+    )
+    assert put_switch.status_code == 200
+    assert put_switch.json()["openai_api_key_set"] is False
+    t3 = client.post("/api/settings/openai/test", json={"base_url": "https://openrouter.ai/api/v1"})
+    assert t3.status_code == 200
+    assert seen_openai_calls[-1] == ("https://openrouter.ai/api/v1", "")
 
-        # Switch to Anthropic Claude — alias 'claude-sonnet-4-5' matches dated snapshot 'claude-sonnet-4-5-20250929'
-        assert client.post("/api/settings/anthropic/test", json={}).status_code == 422
-        put_ant = client.put(
-            "/api/settings",
-            json={"llm_provider": "anthropic", "anthropic_api_key": "sk-ant-secret", "anthropic_model": "claude-sonnet-4-5"},
-        )
-        assert put_ant.status_code == 200
-        assert put_ant.json()["anthropic_api_key_set"] is True
-        assert "sk-ant-secret" not in put_ant.text
+    # Switch to Anthropic Claude — alias 'claude-sonnet-4-5' matches dated snapshot 'claude-sonnet-4-5-20250929'
+    assert client.post("/api/settings/anthropic/test", json={}).status_code == 422
+    put_ant = client.put(
+        "/api/settings",
+        json={"llm_provider": "anthropic", "anthropic_api_key": "sk-ant-secret", "anthropic_model": "claude-sonnet-4-5"},
+    )
+    assert put_ant.status_code == 200
+    assert put_ant.json()["anthropic_api_key_set"] is True
+    assert "sk-ant-secret" not in put_ant.text
 
-        h_ant = client.get("/api/health").json()
-        assert h_ant["llm"]["provider"] == "anthropic"
-        assert h_ant["llm"]["reachable"] is True
-        assert h_ant["llm"]["model_available"] is True
+    h_ant = client.get("/api/health").json()
+    assert h_ant["llm"]["provider"] == "anthropic"
+    assert h_ant["llm"]["reachable"] is True
+    assert h_ant["llm"]["model_available"] is True
 
-        t_ant = client.post("/api/settings/anthropic/test", json={})
-        assert t_ant.status_code == 200
-        assert t_ant.json()["models"][0]["name"] == "claude-sonnet-4-5-20250929"
+    t_ant = client.post("/api/settings/anthropic/test", json={})
+    assert t_ant.status_code == 200
+    assert t_ant.json()["models"][0]["name"] == "claude-sonnet-4-5-20250929"
 
-        # Clear keys cleanly
-        clr = client.put("/api/settings", json={"openai_api_key": "", "anthropic_api_key": ""})
-        assert clr.status_code == 200
-        assert clr.json()["openai_api_key_set"] is False
-        assert clr.json()["anthropic_api_key_set"] is False
-
-    engine.dispose()
+    # Clear keys cleanly
+    clr = client.put("/api/settings", json={"openai_api_key": "", "anthropic_api_key": ""})
+    assert clr.status_code == 200
+    assert clr.json()["openai_api_key_set"] is False
+    assert clr.json()["anthropic_api_key_set"] is False
 
 
 @pytest.mark.asyncio
@@ -345,3 +334,158 @@ async def test_truncation_and_error_streams_for_openai_and_anthropic():
             "https://api.openai.com/v1", "sk-test", "gpt-4o-mini", [{"role": "user", "content": "Hi"}], transport=filter_transport
         ):
             pass
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stream_raises_on_refusal_and_completes_on_max_tokens():
+    refusal_sse = (
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Partial"}}\n\n'
+        'data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}\n\n'
+        'data: {"type":"message_stop"}\n\n'
+    )
+    refusal_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=refusal_sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+    )
+    with pytest.raises(anthropic_client.AnthropicError, match="refused"):
+        async for _ in anthropic_client.chat_stream(
+            "sk-ant-valid", "claude-sonnet-4-5", [{"role": "user", "content": "Hi"}], transport=refusal_transport
+        ):
+            pass
+
+    max_tok_sse = (
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Long reply"}}\n\n'
+        'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}\n\n'
+        'data: {"type":"message_stop"}\n\n'
+    )
+    max_tok_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=max_tok_sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+    )
+    chunks = [
+        tok
+        async for tok in anthropic_client.chat_stream(
+            "sk-ant-valid", "claude-sonnet-4-5", [{"role": "user", "content": "Hi"}], transport=max_tok_transport
+        )
+    ]
+    assert "".join(chunks) == "Long reply"
+
+
+@pytest.mark.asyncio
+async def test_safe_http_wall_timeout_port_pre_dns_sni_and_pinned_failover(monkeypatch: pytest.MonkeyPatch):
+    async def slow_resolver(url: str):
+        await asyncio.Event().wait()
+        return url, [url], "example.com", "example.com"
+
+    with pytest.raises(TimeoutError):
+        await safe_http.fetch_public_bytes(
+            "https://example.com/slow",
+            headers={},
+            max_bytes=1024,
+            wall_timeout_seconds=0.02,
+            resolver=slow_resolver,
+        )
+
+    # Disallowed port must be rejected BEFORE calling DNS resolver
+    dns_called = False
+
+    async def fail_if_dns_called(url: str):
+        nonlocal dns_called
+        dns_called = True
+        return url, [url], "attacker.example", "attacker.example"
+
+    with pytest.raises(ValueError, match="standard HTTP/HTTPS ports"):
+        await safe_http.fetch_public_bytes(
+            "http://attacker.example:22/",
+            headers={},
+            max_bytes=1024,
+            allowed_ports=(80, 443),
+            resolver=fail_if_dns_called,
+        )
+    assert dns_called is False
+
+    # gaierror must reject instead of silently bypassing
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(socket.gaierror("NXDOMAIN")))
+    with pytest.raises(ollama_client.OllamaError, match="Could not resolve"):
+        await ollama_client._prepare_request("http://nonexistent.invalid:11434")
+
+    # Multi-IP pinning: returns IPv4 + IPv6, strips default :443 from Host, sets SNI for hostname (omits for IP literal)
+    fake_infos = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
+    bases, hdrs, ext = await safe_http.resolve_pinned_endpoint(
+        "https://api.example.com:443/v1", service_label="Endpoint"
+    )
+    assert bases == ["https://127.0.0.1:443/v1", "https://[::1]:443/v1"]
+    assert hdrs == {"Host": "api.example.com"}
+    assert ext == {"sni_hostname": "api.example.com"}
+
+    # resolve_and_pin_public_url also strips default :443/:80 from Host while keeping non-default ports
+    pub_infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: pub_infos)
+    _, _, pub_host_443, _ = await safe_http.resolve_and_pin_public_url("https://example.com:443/recipe")
+    assert pub_host_443 == "example.com"
+    _, _, pub_host_8443, _ = await safe_http.resolve_and_pin_public_url("https://example.com:8443/recipe")
+    assert pub_host_8443 == "example.com:8443"
+
+    # IP literal omits sni_hostname in both resolve_pinned_endpoint and public fetch_public_bytes (RFC 6066)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
+    _, _, ip_ext = await safe_http.resolve_pinned_endpoint("http://127.0.0.1:11434", service_label="Ollama")
+    assert ip_ext == {}
+
+    seen_extensions: list[dict] = []
+
+    def capture_ext(req: httpx.Request) -> httpx.Response:
+        seen_extensions.append(dict(req.extensions))
+        return httpx.Response(200, content=b"ok", headers={"content-type": "text/html"})
+
+    async def ip_resolver(url: str):
+        return url, ["https://93.184.216.34/"], "93.184.216.34", "93.184.216.34"
+
+    await safe_http.fetch_public_bytes(
+        "https://93.184.216.34/",
+        headers={},
+        max_bytes=1024,
+        resolver=ip_resolver,
+        transport=httpx.MockTransport(capture_ext),
+    )
+    assert "sni_hostname" not in seen_extensions[0]
+
+    # Failover tries second pinned IP on ConnectError
+    seen_urls: list[str] = []
+
+    def failover_handler(req: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(req.url))
+        if "127.0.0.1" in str(req.url):
+            raise httpx.ConnectError("IPv4 refused")
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(failover_handler)) as hc:
+        resp = await safe_http.request_pinned(hc, "GET", ["http://127.0.0.1:11434", "http://[::1]:11434"], "/api/tags")
+        assert resp.status_code == 200
+    assert seen_urls == ["http://127.0.0.1:11434/api/tags", "http://[::1]:11434/api/tags"]
+    assert safe_http.make_client_kwargs(httpx.Timeout(5.0))["trust_env"] is False
+
+
+def test_llm_http_and_whisper_handle_binary_non_utf8_and_html_200():
+    binary_resp = httpx.Response(200, content=b"\xff\xfe\x80\x81", headers={"content-type": "application/json"})
+    with pytest.raises(openai_compat_client.OpenAICompatError, match="invalid JSON"):
+        llm_http.parse_json_response(binary_resp, label="OpenAI", error_cls=openai_compat_client.OpenAICompatError)
+
+    with pytest.raises(whisper_client.WhisperError, match="invalid JSON"):
+        whisper_client._parse_whisper_response(binary_resp)
+    assert whisper_client._extract_models(binary_resp) == []
+
+    html_resp = httpx.Response(200, content=b"<html><body>502 proxy login</body></html>", headers={"content-type": "text/html; charset=utf-8"})
+    with pytest.raises(whisper_client.WhisperError, match="unexpected content type"):
+        whisper_client._parse_whisper_response(html_resp)
+
+    headerless_html = httpx.Response(200, content=b"<!doctype html><html><body>Login</body></html>")
+    with pytest.raises(whisper_client.WhisperError, match="HTML page"):
+        whisper_client._parse_whisper_response(headerless_html)
+
+    plain_ok = httpx.Response(200, content=b"Boil pasta for 8 minutes.", headers={"content-type": "text/plain; charset=utf-8"})
+    assert whisper_client._parse_whisper_response(plain_ok) == "Boil pasta for 8 minutes."
+
+    json_ok = httpx.Response(200, json={"text": "Simmer gently."}, headers={"content-type": "application/json"})
+    assert whisper_client._parse_whisper_response(json_ok) == "Simmer gently."
