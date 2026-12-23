@@ -223,7 +223,7 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
         cookbook_steps=[StepItem(id="cstep_1", text="Boil pasta 8 minutes and serve.")],
     )
 
-    # Under authoritative="both", default empty corrected_prep_tasks=[] with only cookbook_steps changed must NOT wipe prep_tasks
+    # Under authoritative="both", empty corrected_prep_tasks=[] must NOT wipe prep_tasks and must flag unverified
     async def fake_audit_cookbook_only(config, messages, response_model, temperature=0.1):
         return response_model(
             matches=False,
@@ -234,14 +234,14 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
 
     monkeypatch.setattr(llm_client, "chat_structured", fake_audit_cookbook_only)
     reconciled_safe, verified_safe, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="both")
-    assert verified_safe is True
+    assert verified_safe is False
     assert len(reconciled_safe.prep_tasks) == 1
 
-    # Under authoritative="cookbook", intentionally clearing prep_tasks=[] + changing step count preserves matching step IDs
-    async def fake_audit_clear_prep(config, messages, response_model, temperature=0.1):
+    # Under authoritative="cookbook", empty corrected_prep_tasks=[] also must NOT wipe prep_tasks and flags unverified
+    async def fake_audit_empty_prep_cookbook(config, messages, response_model, temperature=0.1):
         return response_model(
             matches=False,
-            discrepancies=["No separate prep needed; add drain step."],
+            discrepancies=["Add drain step."],
             corrected_prep_tasks=[],
             corrected_steps=[
                 StepItem(id="", text="Boil pasta for 8 minutes.", timer_minutes=8),
@@ -250,10 +250,31 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
             ],
         )
 
-    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_clear_prep)
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_empty_prep_cookbook)
+    reconciled_cb, verified_cb, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="cookbook")
+    assert verified_cb is False
+    assert len(reconciled_cb.prep_tasks) == 1
+    assert reconciled_cb.steps[0].id == "step_boil"
+    assert reconciled_cb.steps[2].id == "step_serve"
+    assert reconciled_cb.steps[1].id.startswith("step_")
+
+    # Leaving corrected_prep_tasks=None while changing step count returns verified=True and preserves matching step IDs
+    async def fake_audit_steps_only(config, messages, response_model, temperature=0.1):
+        return response_model(
+            matches=False,
+            discrepancies=["Add drain step."],
+            corrected_prep_tasks=None,
+            corrected_steps=[
+                StepItem(id="", text="Boil pasta for 8 minutes.", timer_minutes=8),
+                StepItem(id="", text="Drain well."),
+                StepItem(id="", text="Serve warm."),
+            ],
+        )
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_steps_only)
     reconciled, verified, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="cookbook")
     assert verified is True
-    assert reconciled.prep_tasks == []
+    assert len(reconciled.prep_tasks) == 1
     assert reconciled.steps[0].id == "step_boil"
     assert reconciled.steps[2].id == "step_serve"
     assert reconciled.steps[1].id.startswith("step_")

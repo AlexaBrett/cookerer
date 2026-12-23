@@ -148,7 +148,7 @@ def parse_json_response(resp: httpx.Response, *, label: str, error_cls: type[E])
         raise error_cls(f"{label} returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
     try:
         return resp.json()
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise error_cls(f"{label} returned invalid JSON ({err_detail(exc)}).") from exc
 
 

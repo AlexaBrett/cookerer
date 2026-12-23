@@ -194,6 +194,10 @@ def _extract_meta_image_url(soup: BeautifulSoup, base_url: str = "") -> str | No
     return _normalize_candidate_image_url(link_tag.get("href"), base_url) if link_tag else None
 
 
+class ScrapeTimeoutError(ValueError):
+    """Raised when fetching a recipe webpage times out."""
+
+
 def parse_html_content_with_image(
     html_doc: str, base_url: str = "", *, require_text: bool = True
 ) -> tuple[str, dict | None, str | None]:
@@ -206,11 +210,11 @@ def parse_html_content_with_image(
         if not (raw_json := (script.string or script.get_text() or "").strip()):
             continue
         try:
-            recipe_node = _find_recipe_jsonld(json.loads(raw_json, strict=False))
-            if recipe_node:
-                return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
+            parsed = json.loads(raw_json, strict=False)
         except (ValueError, RecursionError):
             continue
+        if recipe_node := _find_recipe_jsonld(parsed):
+            return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
 
     if not require_text:
         return "", None, meta_image
@@ -254,6 +258,8 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
             transport=transport,
         )
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise ScrapeTimeoutError("Timed out while fetching recipe URL.") from exc
     except (httpx.HTTPError, OSError) as exc:
         raise ValueError(
             f"Could not fetch URL ({type(exc).__name__}). If this is Instagram/TikTok or a login-gated site, "

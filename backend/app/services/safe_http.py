@@ -5,14 +5,15 @@ import ipaddress
 import re
 import socket
 import sys
+import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import ParseResult, unquote, urljoin, urlparse, urlunparse
+from urllib.parse import unquote, urljoin, urlparse, urlunparse
 
 import httpx
 
-from app.url_utils import has_control_chars, parse_http_url, parse_valid_port
+from app.url_utils import parse_http_url, parse_valid_port
 
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -309,6 +310,60 @@ def _allows_image_type(allowed_content_types: tuple[str, ...] | None) -> bool:
     return allowed_content_types is None or any(ct.startswith("image/") for ct in allowed_content_types)
 
 
+def _make_decompressor(encoding: str) -> Any | None:
+    if encoding in ("", "identity"):
+        return None
+    if encoding in ("gzip", "x-gzip"):
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+    if encoding == "deflate":
+        return zlib.decompressobj(zlib.MAX_WBITS)
+    raise ValueError(f"Unsupported content encoding '{encoding}'.")
+
+
+def _decode_bounded_chunk(
+    decompressor: Any | None, raw_chunk: bytes, remaining: int, make_oversize: Callable[[], Exception]
+) -> bytes:
+    if decompressor is None:
+        if len(raw_chunk) > remaining:
+            raise make_oversize()
+        return raw_chunk
+    chunk = decompressor.decompress(raw_chunk, remaining + 1)
+    if len(chunk) > remaining or decompressor.unconsumed_tail:
+        raise make_oversize()
+    return chunk
+
+
+async def _iter_bounded_chunks(
+    resp: httpx.Response,
+    max_bytes: int,
+    make_oversize: Callable[[], Exception],
+) -> AsyncIterator[bytes]:
+    """Stream decoded HTTP response chunks while bounding zlib decompression strictly to max_bytes."""
+    if resp.is_stream_consumed:
+        if len(body := resp.content) > max_bytes:
+            raise make_oversize()
+        if body:
+            yield body
+        return
+    decompressor = _make_decompressor((resp.headers.get("content-encoding") or "").lower().strip())
+    total_bytes = 0
+    try:
+        async for raw_chunk in resp.aiter_raw(chunk_size=65536):
+            if not raw_chunk:
+                continue
+            if chunk := _decode_bounded_chunk(decompressor, raw_chunk, max_bytes - total_bytes, make_oversize):
+                total_bytes += len(chunk)
+                yield chunk
+        if decompressor is not None:
+            remaining = max_bytes - total_bytes
+            if len(tail := decompressor.flush()) > remaining:
+                raise make_oversize()
+            if tail:
+                yield tail
+    except zlib.error as exc:
+        raise ValueError("Invalid compressed HTTP response.") from exc
+
+
 async def _read_capped_response(
     resp: httpx.Response,
     max_bytes: int,
@@ -320,13 +375,12 @@ async def _read_capped_response(
     ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
     if allowed_content_types is not None and ctype and ctype not in allowed_content_types:
         raise UnsupportedContentTypeError(ctype, expected_label)
+    make_oversize = oversize_exc_factory or (lambda: ValueError(f"Response exceeds the {max_bytes} byte limit."))
     chunks: list[bytes] = []
     total_bytes = 0
     reject_headerless_image = not ctype and not _allows_image_type(allowed_content_types)
-    async for chunk in resp.aiter_bytes(chunk_size=65536):
+    async for chunk in _iter_bounded_chunks(resp, max_bytes, make_oversize):
         total_bytes += len(chunk)
-        if total_bytes > max_bytes:
-            raise oversize_exc_factory() if oversize_exc_factory else ValueError(f"Response exceeds the {max_bytes} byte limit.")
         chunks.append(chunk)
         if reject_headerless_image and total_bytes >= 12:
             reject_headerless_image = False
@@ -399,7 +453,7 @@ async def fetch_public_bytes(
         for _ in range(max_redirects + 1):
             _check_pre_dns_hop(current_url, allowed_ports)
             orig_url, pinned_urls, host_header, ascii_sni = await active_resolver(current_url)
-            req_headers = {**headers, "Host": host_header}
+            req_headers = {"Accept-Encoding": "identity", **headers, "Host": host_header}
             if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
                 req_headers["Referer"] = safe_ref
 

@@ -182,7 +182,6 @@ async def _fetch_single_url_reference(
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
     except (
         ValueError,
-        TimeoutError,
         OSError,
         social_extractor.DependencyUnavailableError,
         social_extractor.CookiesReadError,

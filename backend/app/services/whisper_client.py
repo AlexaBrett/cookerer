@@ -103,16 +103,21 @@ async def check_connection(
 
 
 def _parse_whisper_response(resp: httpx.Response) -> str:
-    if "application/json" not in (resp.headers.get("content-type") or "").lower():
-        transcript = resp.text.strip()
-    else:
+    ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+    if ctype == "application/json" or ctype.endswith("+json"):
         try:
             payload = resp.json()
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
         if not isinstance(payload, dict):
             raise WhisperError("Whisper returned a non-object JSON payload.")
         transcript = str(payload.get("text") or "").strip()
+    elif ctype in ("", "text/plain"):
+        transcript = resp.text.strip()
+        if not ctype and transcript.lstrip().lower().startswith(("<!doctype", "<html")):
+            raise WhisperError("Whisper returned an HTML page instead of a transcript.")
+    else:
+        raise WhisperError(f"Whisper returned unexpected content type '{ctype}'.")
     if not transcript:
         raise WhisperError("Whisper returned an empty transcript.")
     return transcript

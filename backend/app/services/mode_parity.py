@@ -179,17 +179,14 @@ def preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Prep
     return out
 
 
-def _can_apply_prep_correction(
-    normalized: RecipeData,
-    corrected_prep: list[PrepTaskItem],
-    corrected_steps: list[StepItem] | None,
-    authoritative: AuthoritativeMode,
-) -> bool:
-    if corrected_prep or not normalized.prep_tasks:
-        return True
-    if authoritative != "cookbook" or not corrected_steps:
-        return False
-    return not any(sanitize_step_bowl_refs(s.text, set()) != s.text for s in corrected_steps)
+def _apply_non_empty_steps(
+    existing: list[StepItem], corrected: list[StepItem] | None
+) -> tuple[list[StepItem] | None, bool]:
+    if corrected is None:
+        return None, False
+    if corrected:
+        return preserve_step_ids(existing, corrected), False
+    return None, bool(existing)
 
 
 def _collect_audit_updates(
@@ -198,19 +195,24 @@ def _collect_audit_updates(
     updates: dict[str, object] = {}
     rejected_correction = False
     if authoritative in ("both", "cookbook"):
-        if audit.corrected_prep_tasks is not None and _can_apply_prep_correction(
-            normalized, audit.corrected_prep_tasks, audit.corrected_steps, authoritative
-        ):
-            updates["prep_tasks"] = preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
-        if audit.corrected_steps:
-            updates["steps"] = preserve_step_ids(normalized.steps, audit.corrected_steps)
-    elif audit.corrected_prep_tasks or audit.corrected_steps:
+        if audit.corrected_prep_tasks is not None:
+            if audit.corrected_prep_tasks or not normalized.prep_tasks:
+                updates["prep_tasks"] = preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
+            else:
+                rejected_correction = True
+        steps, step_rejected = _apply_non_empty_steps(normalized.steps, audit.corrected_steps)
+        if steps is not None:
+            updates["steps"] = steps
+        rejected_correction = rejected_correction or step_rejected
+    elif audit.corrected_prep_tasks is not None or audit.corrected_steps is not None:
         rejected_correction = True
 
     if authoritative in ("both", "mise_en_place"):
-        if audit.corrected_cookbook_steps:
-            updates["cookbook_steps"] = preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
-    elif audit.corrected_cookbook_steps:
+        cookbook_steps, cb_rejected = _apply_non_empty_steps(normalized.cookbook_steps, audit.corrected_cookbook_steps)
+        if cookbook_steps is not None:
+            updates["cookbook_steps"] = cookbook_steps
+        rejected_correction = rejected_correction or cb_rejected
+    elif audit.corrected_cookbook_steps is not None:
         rejected_correction = True
     return updates, rejected_correction
 
