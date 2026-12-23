@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from functools import partial
@@ -10,11 +11,11 @@ import httpx
 from pydantic import BaseModel
 
 from app.services.llm_http import (
-    _HTTP_IO_ERRORS,
+    HTTP_IO_ERRORS,
     LLMError,
     check_connection_from_lister,
     check_stream_completed,
-    extract_api_error_message,
+    parse_json_response,
     parse_structured_json,
     request_json,
     stream_sse_json,
@@ -192,13 +193,8 @@ async def chat_structured(
                 resp = await request_pinned(
                     client, "POST", pinned_bases, "/chat/completions", headers=hdrs, extensions=extensions, json=payload
                 )
-            if resp.status_code >= 300:
-                raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
-            try:
-                data = resp.json()
-            except json.JSONDecodeError as exc:
-                raise OpenAICompatError(f"Endpoint returned invalid JSON ({err_detail(exc)}).") from exc
-    except _HTTP_IO_ERRORS as exc:
+            data = parse_json_response(resp, label="Endpoint", error_cls=OpenAICompatError)
+    except HTTP_IO_ERRORS as exc:
         raise OpenAICompatError(f"Failed calling {safe_url} ({err_detail(exc)}).") from exc
 
     if not isinstance(data, dict):
@@ -246,26 +242,30 @@ async def chat_stream(
     payload = {"model": model_id, "messages": messages, "stream": True, "temperature": temperature}
     saw_done = yielded_any = False
 
-    async for chunk in stream_sse_json(
-        pinned_bases,
-        path="/chat/completions",
-        headers={**host_headers, **_headers(safe_url, clean_key)},
-        extensions=extensions,
-        body=payload,
-        timeout=timeout,
-        label=safe_url,
-        error_cls=OpenAICompatError,
-        transport=transport,
-        stop_on_done=True,
-    ):
-        if chunk is None:
-            saw_done = True
-            break
-        token, finished = _parse_openai_sse_chunk(chunk)
-        if token:
-            yielded_any = True
-            yield token
-        if finished:
-            saw_done = True
+    def _mark_done() -> None:
+        nonlocal saw_done
+        saw_done = True
+
+    async with contextlib.aclosing(
+        stream_sse_json(
+            pinned_bases,
+            path="/chat/completions",
+            headers={**host_headers, **_headers(safe_url, clean_key)},
+            extensions=extensions,
+            body=payload,
+            timeout=timeout,
+            label=safe_url,
+            error_cls=OpenAICompatError,
+            transport=transport,
+            on_done=_mark_done,
+        )
+    ) as events:
+        async for chunk in events:
+            token, finished = _parse_openai_sse_chunk(chunk)
+            if token:
+                yielded_any = True
+                yield token
+            if finished:
+                saw_done = True
 
     check_stream_completed(saw_done, yielded_any, label="Stream", error_cls=OpenAICompatError)

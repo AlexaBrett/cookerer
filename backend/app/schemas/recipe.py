@@ -49,14 +49,18 @@ _JIT_PLACEMENT_ALIASES: dict[str, PrepJitPlacement] = {
 }
 
 
-def _clamp_minutes(val: float, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
+_MAX_UNBOUNDED_MINUTES = 100_800  # 10 weeks
+
+
+def _clamp_minutes(val: int | float, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
+    cap = _MAX_UNBOUNDED_MINUTES if max_minutes is None else max_minutes
+    min_val = 0 if allow_zero else 1
+    if isinstance(val, int) and not isinstance(val, bool):
+        return min(cap, val) if val >= min_val else None
     if not math.isfinite(val) or val < 0:
         return None
     rounded = int(math.floor(val + 0.5))
-    min_val = 0 if allow_zero else 1
-    if rounded < min_val:
-        return None
-    return min(max_minutes, rounded) if max_minutes is not None else rounded
+    return min(cap, rounded) if rounded >= min_val else None
 
 
 def _parse_minutes_string(raw: str, *, allow_zero: bool = False, max_minutes: int | None = 1440) -> int | None:
@@ -84,7 +88,7 @@ def _coerce_minutes(v: Any, *, allow_zero: bool = False, max_minutes: int | None
     if v is None or isinstance(v, (bool, list, dict)):
         return None
     if isinstance(v, (int, float)):
-        return _clamp_minutes(v, allow_zero=allow_zero, max_minutes=max_minutes) if math.isfinite(v) else None
+        return _clamp_minutes(v, allow_zero=allow_zero, max_minutes=max_minutes)
     if isinstance(v, str):
         return _parse_minutes_string(v, allow_zero=allow_zero, max_minutes=max_minutes)
     return None

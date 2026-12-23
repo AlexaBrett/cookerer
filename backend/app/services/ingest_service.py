@@ -178,6 +178,8 @@ async def _extract_url_source(
         return raw_text, jsonld_node, None, candidate_image_url
     except (whisper_client.WhisperError, gemini_client.GeminiError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except social_extractor.SocialTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except social_extractor.DependencyUnavailableError as exc:
@@ -199,7 +201,7 @@ async def _fetch_thumbnail_best_effort(
             )
     except (
         ValueError,
-        TimeoutError,
+        image_store.ImageDownloadTimeoutError,
         OSError,
         image_store.StorageError,
         social_extractor.DependencyUnavailableError,

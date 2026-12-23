@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any, Literal, TypeVar, overload
+from typing import Any, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -22,7 +22,7 @@ E = TypeVar("E", bound=Exception)
 T = TypeVar("T", bound=BaseModel)
 
 _SIMPLE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_HTTP_IO_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError)
+HTTP_IO_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError)
 
 
 class LLMError(Exception):
@@ -142,6 +142,16 @@ def check_stream_completed(saw_done: bool, yielded_any: bool, *, label: str, err
         raise error_cls(f"{label} terminated unexpectedly before completion.")
 
 
+def parse_json_response(resp: httpx.Response, *, label: str, error_cls: type[E]) -> Any:
+    """Assert HTTP 2xx on a response and parse its JSON body into Python data."""
+    if resp.status_code >= 300:
+        raise error_cls(f"{label} returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
+    try:
+        return resp.json()
+    except json.JSONDecodeError as exc:
+        raise error_cls(f"{label} returned invalid JSON ({err_detail(exc)}).") from exc
+
+
 async def request_json(
     method: str,
     url: str | list[str],
@@ -163,13 +173,8 @@ async def request_json(
                 if isinstance(url, list)
                 else await client.request(method, url, headers=headers, json=body)
             )
-            if resp.status_code >= 300:
-                raise error_cls(f"{label} returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
-            try:
-                return resp.json()
-            except json.JSONDecodeError as exc:
-                raise error_cls(f"{label} returned invalid JSON ({err_detail(exc)}).") from exc
-    except _HTTP_IO_ERRORS as exc:
+            return parse_json_response(resp, label=label, error_cls=error_cls)
+    except HTTP_IO_ERRORS as exc:
         verb = "Could not reach" if method == "GET" else "Failed calling"
         raise error_cls(f"{verb} {label} ({err_detail(exc)}).") from exc
 
@@ -197,38 +202,6 @@ async def request_json_object(
     return data
 
 
-@overload
-def stream_sse_json(
-    url: str | list[str],
-    *,
-    headers: dict[str, str],
-    body: dict[str, Any],
-    timeout: httpx.Timeout,
-    label: str,
-    error_cls: type[E],
-    path: str = "",
-    extensions: dict[str, Any] | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-    stop_on_done: Literal[False] = False,
-) -> AsyncIterator[dict[str, Any]]: ...
-
-
-@overload
-def stream_sse_json(
-    url: str | list[str],
-    *,
-    headers: dict[str, str],
-    body: dict[str, Any],
-    timeout: httpx.Timeout,
-    label: str,
-    error_cls: type[E],
-    path: str = "",
-    extensions: dict[str, Any] | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-    stop_on_done: Literal[True],
-) -> AsyncIterator[dict[str, Any] | None]: ...
-
-
 async def stream_sse_json(
     url: str | list[str],
     *,
@@ -240,9 +213,9 @@ async def stream_sse_json(
     path: str = "",
     extensions: dict[str, Any] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-    stop_on_done: bool = False,
-) -> AsyncIterator[dict[str, Any] | None]:
-    """Stream SSE JSON dicts (yielding None on `[DONE]` when stop_on_done=True) from a direct or pinned URL."""
+    on_done: Callable[[], None] | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Stream SSE JSON dicts from a direct or pinned URL; stops and invokes on_done on `[DONE]` when provided."""
     try:
         async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
             cm = (
@@ -256,8 +229,8 @@ async def stream_sse_json(
                     raise error_cls(f"{label} returned HTTP {resp.status_code}: {extract_api_error_message(raw_body)}")
                 async for data_str in iter_sse_data(resp):
                     if data_str == "[DONE]":
-                        if stop_on_done:
-                            yield None
+                        if on_done is not None:
+                            on_done()
                             break
                         continue
                     try:
@@ -266,5 +239,5 @@ async def stream_sse_json(
                         raise error_cls(f"{label} sent malformed SSE JSON ({err_detail(exc)}).") from exc
                     if isinstance(chunk, dict):
                         yield chunk
-    except _HTTP_IO_ERRORS as exc:
+    except HTTP_IO_ERRORS as exc:
         raise error_cls(f"Streaming error from {label} ({err_detail(exc)}).") from exc

@@ -69,7 +69,7 @@ _SERVINGS_NON_YIELD_RE = re.compile(
 )
 
 
-def _format_live_factor(factor: float) -> str:
+def format_live_factor(factor: float) -> str:
     base = format_kitchen_number(factor, allow_fractions=False)
     if abs(factor - 1.0) >= LIVE_SCALE_EPS and base == "1":
         exact = format_fixed_decimal(factor, 3)
@@ -376,7 +376,7 @@ def format_live_scale_context(recipe_data: RecipeData, factor: float | None) -> 
     """Return a system-prompt block when the user is viewing/cooking a temporary scaled view."""
     if factor is None or not valid_scale_factor(factor) or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return ""
-    factor_label = _format_live_factor(factor)
+    factor_label = format_live_factor(factor)
     servings_note = ""
     if recipe_data.servings and (base_clean := clean_inline(recipe_data.servings)):
         scaled_yield = scale_servings_label(base_clean, factor)

@@ -17,7 +17,7 @@ from app.schemas import (
     RecipeUpdate,
     ThumbnailFetchRequest,
 )
-from app.routers import run_image_acquire
+from app.routers._images import read_upload_bytes, run_image_acquire
 from app.services import image_store
 from app.services.prep_planner import ensure_item_ids
 from app.services.recipe_repo import (
@@ -161,7 +161,7 @@ async def upload_recipe_thumbnail(recipe_id: str, request: Request):
     await asyncio.to_thread(_ensure_recipe_exists, recipe_id)
 
     async def _store() -> str:
-        return await image_store.store_image_bytes(await image_store.read_limited_upload_bytes(request))
+        return await image_store.store_image_bytes(await read_upload_bytes(request))
 
     return await _apply_thumbnail(recipe_id, _store)
 

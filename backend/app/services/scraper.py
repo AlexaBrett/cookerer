@@ -38,11 +38,14 @@ def _clean_html_text(raw: Any) -> str:
 def _parse_iso_duration_minutes(raw: Any) -> int | None:
     if not raw or not isinstance(raw, str):
         return None
-    m = re.match(r"^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$", raw.strip().upper())
+    m = re.match(
+        r"^P(?:(\d{1,7})W)?(?:(\d{1,7})D)?(?:T(?:(\d{1,7})H)?(?:(\d{1,7})M)?(?:(\d{1,7})S)?)?$",
+        raw.strip().upper(),
+    )
     if not m or not any(m.groups()):
         return None
     w, d, h, mins, secs = (int(g or 0) for g in m.groups())
-    total = w * 7 * 1440 + d * 1440 + h * 60 + mins + round(secs / 60)
+    total = w * 7 * 1440 + d * 1440 + h * 60 + mins + (secs + 30) // 60
     return total if total > 0 else None
 
 
@@ -144,9 +147,13 @@ def _normalize_candidate_image_url(raw_url: Any, base_url: str = "") -> str | No
 
 
 def _parse_width(raw: Any) -> int:
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
-        return int(raw)
-    if isinstance(raw, str) and (digits := raw.strip()).isascii() and digits.isdigit():
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw if raw > 0 else 0
+    if isinstance(raw, float):
+        return int(raw) if math.isfinite(raw) and raw > 0 else 0
+    if isinstance(raw, str) and (digits := raw.strip()).isascii() and digits.isdigit() and len(digits) <= 9:
         return int(digits)
     return 0
 
@@ -187,7 +194,7 @@ def _extract_meta_image_url(soup: BeautifulSoup, base_url: str = "") -> str | No
     return _normalize_candidate_image_url(link_tag.get("href"), base_url) if link_tag else None
 
 
-def _parse_html_content_with_image(
+def parse_html_content_with_image(
     html_doc: str, base_url: str = "", *, require_text: bool = True
 ) -> tuple[str, dict | None, str | None]:
     soup = BeautifulSoup(html_doc, "html.parser")
@@ -202,7 +209,7 @@ def _parse_html_content_with_image(
             recipe_node = _find_recipe_jsonld(json.loads(raw_json, strict=False))
             if recipe_node:
                 return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             continue
 
     if not require_text:
@@ -260,7 +267,7 @@ async def fetch_url_with_image(
     url: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[str, dict | None, str | None]:
     html_doc, final_url = await _fetch_raw_html(url, transport=transport)
-    return await asyncio.to_thread(_parse_html_content_with_image, html_doc, final_url)
+    return await asyncio.to_thread(parse_html_content_with_image, html_doc, final_url)
 
 
 async def fetch_url_content(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, dict | None]:

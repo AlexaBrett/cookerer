@@ -12,6 +12,8 @@ from urllib.parse import ParseResult, unquote, urljoin, urlparse, urlunparse
 
 import httpx
 
+from app.url_utils import has_control_chars, parse_http_url, parse_valid_port
+
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -19,31 +21,6 @@ BROWSER_USER_AGENT = (
 
 UrlResolver = Callable[[str], Awaitable[tuple[str, list[str], str, str]]]
 _BAD_ENDPOINT_URL_RE = re.compile(r"[?#;@\\\x00-\x1f\x7f\s]")
-
-
-def has_control_chars(value: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-
-
-def parse_http_url(raw: object, *, allow_credentials: bool = False) -> tuple[str, ParseResult, int | None]:
-    """Validate a strict http(s) URL string; return (cleaned, parsed, port) or raise ValueError."""
-    if not isinstance(raw, str):
-        raise ValueError("URL must be a string.")
-    cleaned = raw.strip()
-    if not cleaned or has_control_chars(cleaned) or any(ch.isspace() for ch in cleaned):
-        raise ValueError("URL must not contain whitespace or control characters.")
-    try:
-        parsed = urlparse(cleaned)
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError("URL must use http:// or https:// with a valid host and port.") from exc
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("URL must use http:// or https:// with a valid host.")
-    if not allow_credentials and ("@" in parsed.netloc or parsed.username is not None or parsed.password is not None):
-        raise ValueError("URL must not include embedded credentials.")
-    if port is not None and not (1 <= port <= 65535):
-        raise ValueError("URL port must be between 1 and 65535.")
-    return cleaned, parsed, port
 
 
 def err_detail(exc: Exception) -> str:
@@ -117,16 +94,6 @@ def _clean_endpoint_path(raw_path: str, label: str, strip_suffixes: tuple[str, .
     return path
 
 
-def _parse_valid_port(parsed: ParseResult, label: str) -> int | None:
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError(f"{label} port must be between 1 and 65535.") from exc
-    if port is not None and not (1 <= port <= 65535):
-        raise ValueError(f"{label} port must be between 1 and 65535.")
-    return port
-
-
 def validate_endpoint_base_url(
     raw_url: str,
     *,
@@ -143,11 +110,9 @@ def validate_endpoint_base_url(
     example_hint = f" (e.g. {example})" if example else ""
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"{label} must be a valid http:// or https:// URL{example_hint}.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"{label} must not contain credentials.")
     if not allow_path and parsed.path not in ("", "/"):
         raise ValueError(f"{label} should be an origin only{example_hint}.")
-    port = _parse_valid_port(parsed, label)
+    port = parse_valid_port(parsed, label)
 
     host_part = _canonicalize_endpoint_host(parsed.hostname, label)
     path = _clean_endpoint_path(parsed.path or "", label, strip_suffixes) if allow_path else ""
@@ -309,14 +274,11 @@ def extract_json_block(raw: str, *, strip_think: bool = False) -> str:
 
 def _check_pre_dns_hop(current_url: str, allowed_ports: tuple[int, ...] | None) -> None:
     """Reject non-public IP literals and disallowed ports before issuing any DNS lookup."""
-    parsed = urlparse(current_url)
+    _, parsed, hop_port = parse_http_url(current_url, allow_credentials=True)
     host = parsed.hostname or ""
     if host and _is_ip_literal(host) and not is_public_routable_ip(host):
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
-    if allowed_ports is None:
-        return
-    hop_port = _parse_valid_port(parsed, "URL")
-    if hop_port is not None and hop_port not in allowed_ports:
+    if allowed_ports is not None and hop_port is not None and hop_port not in allowed_ports:
         raise ValueError("URLs must use standard HTTP/HTTPS ports (80 or 443).")
 
 

@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import BeforeValidator
 
-from app.services.safe_http import parse_http_url
+from app.url_utils import parse_http_url
 
 
 def strip_if_str(v: Any) -> Any:
@@ -29,14 +29,7 @@ def validate_http_url(v: Any) -> str | None:
 
 
 def validate_http_url_or_empty(v: Any) -> str:
-    if v is None:
-        return ""
-    if not isinstance(v, str):
-        raise ValueError("URL must be a string.")
-    if not v.strip():
-        return ""
-    cleaned, _, _ = parse_http_url(v)
-    return cleaned
+    return validate_http_url(v) or ""
 
 
 def coerce_list(v: Any) -> Any:
@@ -49,6 +42,6 @@ def scalar_str(v: Any) -> str:
 
 TrimmedStr = Annotated[str, BeforeValidator(scalar_str)]
 StrippedText = Annotated[str, BeforeValidator(strip_if_str)]
-OptStrippedText = Annotated[str | None, BeforeValidator(lambda v: None if v is None else strip_if_str(v))]
+OptStrippedText = Annotated[str | None, BeforeValidator(strip_if_str)]
 OptTrimmedStr = Annotated[str | None, BeforeValidator(strip_opt_str)]
 OptHttpUrl = Annotated[str | None, BeforeValidator(validate_http_url)]

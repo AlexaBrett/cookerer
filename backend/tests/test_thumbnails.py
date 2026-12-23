@@ -71,7 +71,7 @@ def test_scraper_extracts_jsonld_and_og_images():
       </script>
     </head><body></body></html>
     """
-    _text, node, img_url = scraper._parse_html_content_with_image(
+    _text, node, img_url = scraper.parse_html_content_with_image(
         html_jsonld, "https://recipes.example.com/posts/tomato-soup"
     )
     assert node is not None
@@ -82,7 +82,7 @@ def test_scraper_extracts_jsonld_and_og_images():
       <meta property="og:image" content="/photos/pasta.webp" />
     </head><body><p>A long recipe paragraph that has plenty of readable text for fallback extraction so it passes the minimum character check cleanly.</p></body></html>
     """
-    _text2, node2, img_url2 = scraper._parse_html_content_with_image(
+    _text2, node2, img_url2 = scraper.parse_html_content_with_image(
         html_og, "https://blog.example.com/pasta"
     )
     assert node2 is None

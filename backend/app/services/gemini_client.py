@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import mimetypes
 from collections.abc import AsyncIterator
 from functools import partial
@@ -202,23 +203,26 @@ async def chat_stream(
     key, model_id = _require_key_and_model(api_key, model)
     saw_finish = yielded_any = False
 
-    async for chunk in stream_sse_json(
-        f"{GEMINI_API_BASE}/models/{model_id}:streamGenerateContent?alt=sse",
-        headers=_headers(key),
-        body=_to_gemini_payload(messages, temperature=temperature),
-        timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
-        label="Gemini API",
-        error_cls=GeminiError,
-        transport=transport,
-    ):
-        token_text, finish_reason = _extract_candidate_text(chunk)
-        if token_text:
-            yielded_any = True
-            yield token_text
-        if finish_reason:
-            saw_finish = True
-            if finish_reason not in ("STOP", "MAX_TOKENS"):
-                raise GeminiError(f"Gemini stopped early ({finish_reason}).")
+    async with contextlib.aclosing(
+        stream_sse_json(
+            f"{GEMINI_API_BASE}/models/{model_id}:streamGenerateContent?alt=sse",
+            headers=_headers(key),
+            body=_to_gemini_payload(messages, temperature=temperature),
+            timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+            label="Gemini API",
+            error_cls=GeminiError,
+            transport=transport,
+        )
+    ) as events:
+        async for chunk in events:
+            token_text, finish_reason = _extract_candidate_text(chunk)
+            if token_text:
+                yielded_any = True
+                yield token_text
+            if finish_reason:
+                saw_finish = True
+                if finish_reason not in ("STOP", "MAX_TOKENS"):
+                    raise GeminiError(f"Gemini stopped early ({finish_reason}).")
 
     check_stream_completed(saw_finish, yielded_any, label="Gemini stream", error_cls=GeminiError)
 

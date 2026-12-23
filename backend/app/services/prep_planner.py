@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from app.schemas.recipe import PrepBowlColor, PrepTaskItem, RecipeData, StepItem
 
-_STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d+)$", re.IGNORECASE)
-_ING_NUM_REF_RE = re.compile(r"^(?:ingredient[\s-]+(?:#\s*)?|#\s*)?(\d+)\.?$", re.IGNORECASE)
+_STEP_NUM_REF_RE = re.compile(r"^(?:step[\s-]+|#)?(\d{1,6})$", re.IGNORECASE)
+_ING_NUM_REF_RE = re.compile(r"^(?:ingredient[\s-]+(?:#\s*)?|#\s*)?(\d{1,6})\.?$", re.IGNORECASE)
 _STEP_BOWL_REF_RE = re.compile(r"[\(\[]\s*bowl\s+([A-Za-z]{1,2})\s*[\)\]]", re.IGNORECASE)
 _MUST_BE_UPFRONT_RE = re.compile(
     r"\b(?:marina(?:de[ds]?|te[ds]?|ting|tion)|brin(?:e[ds]?|ing)|soak(?:ed|ing|s)?|"

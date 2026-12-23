@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from typing import TypeVar
 
@@ -73,5 +74,6 @@ async def chat_stream(
         stream = ollama_client.chat_stream(
             base_url=config.ollama_base_url, model=config.ollama_model, messages=messages, temperature=temperature
         )
-    async for token in stream:
-        yield token
+    async with contextlib.aclosing(stream) as tokens:
+        async for token in tokens:
+            yield token

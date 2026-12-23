@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from app.config import settings
-from app.routers import run_image_acquire
+from app.routers._images import read_upload_bytes, run_image_acquire
 from app.schemas import ImageUploadOut, ThumbnailFetchRequest
 from app.services import image_store
 
@@ -24,7 +24,7 @@ async def _store_standalone_image(acquire: Callable[[], Awaitable[str]]) -> Imag
 async def upload_standalone_image(request: Request):
     """Upload a raw image file for preview/attachment before saving a new recipe."""
     async def _upload() -> str:
-        return await image_store.store_image_bytes(await image_store.read_limited_upload_bytes(request))
+        return await image_store.store_image_bytes(await read_upload_bytes(request))
 
     return await _store_standalone_image(_upload)
 

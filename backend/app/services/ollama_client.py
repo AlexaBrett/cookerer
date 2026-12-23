@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.services.llm_http import (
+    HTTP_IO_ERRORS,
     LLMError,
     check_connection_from_lister,
     extract_api_error_message,
@@ -139,7 +140,7 @@ async def chat_stream(
                     if chunk.get("done"):
                         saw_done = True
                         break
-    except (httpx.HTTPError, httpx.InvalidURL, OSError, json.JSONDecodeError) as exc:
+    except (*HTTP_IO_ERRORS, json.JSONDecodeError) as exc:
         raise OllamaError(f"Streaming error from Ollama at {safe_url}: {err_detail(exc)}") from exc
 
     if not saw_done:

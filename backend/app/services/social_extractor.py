@@ -31,6 +31,10 @@ class DependencyUnavailableError(RuntimeError):
 class CookiesReadError(RuntimeError):
     """Raised when a mounted cookies.txt file cannot be read on the server."""
 
+
+class SocialTimeoutError(ValueError):
+    """Raised when yt-dlp metadata/audio extraction times out."""
+
 MAX_VIDEO_DURATION_SECONDS = 600  # 10 minutes max for recipe reels/shorts
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB cap
 MAX_CAPTION_CHARS = 8_000
@@ -71,8 +75,12 @@ class SocialExtractionResult:
 
 
 def _finite_float(val: object) -> float | None:
-    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
-        return float(val)
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        try:
+            f = float(val)
+        except OverflowError:
+            return None
+        return f if math.isfinite(f) else None
     return None
 
 
@@ -241,7 +249,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError as exc:
         await _kill_process_group(proc)
-        raise ValueError("Timed out while fetching social video metadata/audio.") from exc
+        raise SocialTimeoutError("Timed out while fetching social video metadata/audio.") from exc
     except BaseException:
         await _kill_process_group(proc)
         raise

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 
-from app.services.llm_http import extract_api_error_message, validate_printable_api_key
+from app.services.llm_http import HTTP_IO_ERRORS, extract_api_error_message, validate_printable_api_key
 from app.services.safe_http import (
     err_detail,
     make_client_kwargs,
@@ -98,7 +98,7 @@ async def check_connection(
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
             return False, [], f"Transcription server returned HTTP {resp.status_code}."
-    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
+    except HTTP_IO_ERRORS as exc:
         return False, [], f"Could not reach transcription server at {safe_url} ({err_detail(exc)})."
 
 
@@ -163,7 +163,7 @@ async def transcribe_audio(
                 raise WhisperError(
                     f"Whisper returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}"
                 )
-    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
+    except HTTP_IO_ERRORS as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
     return _parse_whisper_response(resp)

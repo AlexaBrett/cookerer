@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -218,9 +219,10 @@ def _stream_chat_response(
                 if url_block and chat_messages and chat_messages[0].get("role") == "system":
                     chat_messages[0]["content"] += url_block
                 yield _sse({"type": "status", "status": ""})
-            async for token in llm_client.chat_stream(config=llm_cfg, messages=chat_messages):
-                collected.append(token)
-                yield _sse({"type": "token", "token": token})
+            async with contextlib.aclosing(llm_client.chat_stream(config=llm_cfg, messages=chat_messages)) as tokens:
+                async for token in tokens:
+                    collected.append(token)
+                    yield _sse({"type": "token", "token": token})
         except llm_client.LLMError as exc:
             yield _sse({"type": "error", "error": str(exc)})
             return

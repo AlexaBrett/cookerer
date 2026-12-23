@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from functools import partial
 from typing import Any, TypeVar
@@ -214,20 +215,23 @@ async def chat_stream(
         body["system"] = system_text
 
     saw_stop = yielded_any = False
-    async for evt in stream_sse_json(
-        f"{ANTHROPIC_API_BASE}/messages",
-        headers=_headers(key),
-        body=body,
-        timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
-        label="Anthropic API",
-        error_cls=AnthropicError,
-        transport=transport,
-    ):
-        tok, stopped = _parse_anthropic_sse_event(evt)
-        if tok:
-            yielded_any = True
-            yield tok
-        if stopped:
-            saw_stop = True
+    async with contextlib.aclosing(
+        stream_sse_json(
+            f"{ANTHROPIC_API_BASE}/messages",
+            headers=_headers(key),
+            body=body,
+            timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+            label="Anthropic API",
+            error_cls=AnthropicError,
+            transport=transport,
+        )
+    ) as events:
+        async for evt in events:
+            tok, stopped = _parse_anthropic_sse_event(evt)
+            if tok:
+                yielded_any = True
+                yield tok
+            if stopped:
+                saw_stop = True
 
     check_stream_completed(saw_stop, yielded_any, label="Anthropic stream", error_cls=AnthropicError)

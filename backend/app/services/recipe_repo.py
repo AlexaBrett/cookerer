@@ -38,7 +38,6 @@ def load_recipe_and_version(
     version_id: str | None = None,
     *,
     include_notes: bool = False,
-    empty_status: int = 400,
     missing_version_detail: str = "Recipe version not found.",
 ) -> tuple[Recipe, list[RecipeVersion], RecipeVersion]:
     """Load a recipe, its sorted versions, and the requested (or active/latest) version."""
@@ -48,7 +47,7 @@ def load_recipe_and_version(
         raise HTTPException(status_code=404, detail="Recipe not found.")
     versions = sorted(recipe.versions, key=lambda v: v.version_number)
     if not versions:
-        raise HTTPException(status_code=empty_status, detail="Recipe has no versions.")
+        raise HTTPException(status_code=500, detail="Recipe has no versions.")
 
     by_id = {v.id: v for v in versions}
     clean_vid = (version_id or "").strip() or None
@@ -110,7 +109,7 @@ def build_note_out(note: Note, version_number: int | None) -> NoteOut:
 
 
 def load_recipe_detail(db: Session, recipe_id: str, version_id: str | None = None) -> RecipeDetailOut:
-    recipe, versions, active_ver = load_recipe_and_version(db, recipe_id, version_id, include_notes=True, empty_status=500)
+    recipe, versions, active_ver = load_recipe_and_version(db, recipe_id, version_id, include_notes=True)
     version_num_map = {v.id: v.version_number for v in versions}
     notes_count = count_notes_by_version(recipe.notes)
 
