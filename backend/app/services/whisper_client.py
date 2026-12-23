@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 from pathlib import Path
+from typing import Any
 
 import httpx
 
 from app.services import ollama_client, openai_compat_client
-from app.services.safe_http import err_detail, make_client_kwargs
+from app.services.safe_http import err_detail, make_client_kwargs, request_pinned, resolve_pinned_endpoint
 
 _AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
 
@@ -33,17 +34,22 @@ def validate_whisper_base_url(raw_url: str) -> str:
         raise ValueError(str(exc).replace("Base URL", "Whisper base URL")) from exc
 
 
-async def _ensure_whisper_host_safe(safe_url: str) -> None:
+async def _ensure_whisper_host_safe(
+    safe_url: str, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[list[str], dict[str, str], dict[str, Any]]:
     try:
-        await ollama_client._ensure_ollama_host_safe(safe_url)
-    except ollama_client.OllamaError as exc:
-        raise WhisperError(str(exc).replace("Ollama", "Whisper")) from exc
+        return await resolve_pinned_endpoint(
+            safe_url,
+            is_blocked_ip=ollama_client._is_blocked_ollama_ip,
+            service_label="Whisper",
+            transport=transport,
+        )
+    except ValueError as exc:
+        raise WhisperError(str(exc)) from exc
 
 
-def _endpoint_url(safe_url: str, suffix: str) -> str:
-    if safe_url.lower().endswith("/v1"):
-        return f"{safe_url}/{suffix}"
-    return f"{safe_url}/v1/{suffix}"
+def _endpoint_path(safe_url: str, suffix: str) -> str:
+    return f"/{suffix}" if safe_url.lower().endswith("/v1") else f"/v1/{suffix}"
 
 
 def _auth_headers(api_key: str) -> dict[str, str]:
@@ -66,9 +72,8 @@ def _extract_models(resp: httpx.Response) -> list[str]:
     return models
 
 
-def _health_url(safe_url: str) -> str:
-    root = safe_url[:-3].rstrip("/") if safe_url.lower().endswith("/v1") else safe_url
-    return f"{root}/health"
+def _health_bases(pinned_bases: list[str]) -> list[str]:
+    return [b[:-3].rstrip("/") if b.lower().endswith("/v1") else b for b in pinned_bases]
 
 
 async def check_connection(
@@ -81,18 +86,22 @@ async def check_connection(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
-        if transport is None:
-            await _ensure_whisper_host_safe(safe_url)
+        pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
     except (ValueError, WhisperError) as exc:
         return False, [], str(exc)
 
+    req_headers = {**host_headers, **headers}
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport), trust_env=False) as client:
-            resp = await client.get(_endpoint_url(safe_url, "models"), headers=headers)
+        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(8.0), transport)) as client:
+            resp = await request_pinned(
+                client, "GET", pinned_bases, _endpoint_path(safe_url, "models"), headers=req_headers, extensions=extensions
+            )
             if resp.is_success:
                 return True, _extract_models(resp), None
             if resp.status_code in (404, 405):
-                health_resp = await client.get(_health_url(safe_url), headers=headers)
+                health_resp = await request_pinned(
+                    client, "GET", _health_bases(pinned_bases), "/health", headers=req_headers, extensions=extensions
+                )
                 if health_resp.is_success:
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
@@ -131,8 +140,7 @@ async def transcribe_audio(
         headers = _auth_headers(api_key)
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
-    if transport is None:
-        await _ensure_whisper_host_safe(safe_url)
+    pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
     if not audio_path.is_file():
         raise WhisperError("Audio file for transcription was not found.")
     if not (audio_bytes := await asyncio.to_thread(audio_path.read_bytes)):
@@ -141,10 +149,14 @@ async def transcribe_audio(
     mime_type = mimetypes.guess_type(audio_path.name)[0] or "application/octet-stream"
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
     try:
-        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport), trust_env=False) as client:
-            resp = await client.post(
-                _endpoint_url(safe_url, "audio/transcriptions"),
-                headers=headers,
+        async with httpx.AsyncClient(**make_client_kwargs(timeout, transport)) as client:
+            resp = await request_pinned(
+                client,
+                "POST",
+                pinned_bases,
+                _endpoint_path(safe_url, "audio/transcriptions"),
+                headers={**host_headers, **headers},
+                extensions=extensions,
                 data={"model": model or "Systran/faster-whisper-small", "response_format": "json"},
                 files={"file": (audio_path.name, audio_bytes, mime_type)},
             )

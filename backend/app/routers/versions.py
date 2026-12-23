@@ -224,6 +224,8 @@ def get_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
 
 @router.post("/versions/{version_id}/activate", response_model=VersionDetailOut)
 def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
+    if not version_id.strip():
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
     recipe, _, version = load_recipe_and_version(db, recipe_id, version_id)
     data = RecipeData.model_validate(version.data_json)
     recipe.current_version_id, recipe.title, recipe.description, recipe.updated_at = (
@@ -233,25 +235,38 @@ def activate_version(recipe_id: str, version_id: str, db: Session = Depends(get_
     return build_version_detail(version)
 
 
+def _relink_children_after_delete(
+    remaining: list[RecipeVersion], target_id: str, grandparent: RecipeVersion | None
+) -> None:
+    grandparent_data = RecipeData.model_validate(grandparent.data_json) if grandparent else None
+    for child in remaining:
+        if child.parent_version_id != target_id:
+            continue
+        child.parent_version_id = grandparent.id if grandparent else None
+        child.diff_from_parent_json = (
+            compute_recipe_diff(grandparent_data, RecipeData.model_validate(child.data_json)).model_dump()
+            if grandparent_data is not None
+            else None
+        )
+
+
 @router.delete("/versions/{version_id}", response_model=VersionDeleteOut)
 def delete_version(recipe_id: str, version_id: str, db: Session = Depends(get_db)):
+    if not version_id.strip():
+        raise HTTPException(status_code=404, detail="Recipe version not found.")
+    # Acquire an immediate write lock on the recipe row before counting versions (prevents concurrent last-version deletion)
+    locked = db.query(Recipe).filter(Recipe.id == recipe_id).update({Recipe.updated_at: utcnow()}, synchronize_session=False)
+    if not locked:
+        raise HTTPException(status_code=404, detail="Recipe not found.")
     recipe, versions, target = load_recipe_and_version(db, recipe_id, version_id)
     if len(versions) <= 1:
+        db.rollback()
         raise HTTPException(status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead.")
 
     by_id = {v.id: v for v in versions}
     remaining = [v for v in versions if v.id != target.id]
     grandparent = by_id.get(target.parent_version_id) if target.parent_version_id else None
-    grandparent_data = RecipeData.model_validate(grandparent.data_json) if grandparent else None
-
-    for child in remaining:
-        if child.parent_version_id == target.id:
-            child.parent_version_id = grandparent.id if grandparent else None
-            child.diff_from_parent_json = (
-                compute_recipe_diff(grandparent_data, RecipeData.model_validate(child.data_json)).model_dump()
-                if grandparent_data is not None
-                else None
-            )
+    _relink_children_after_delete(remaining, target.id, grandparent)
 
     if recipe.current_version_id == target.id or recipe.current_version_id not in {v.id for v in remaining}:
         fallback = grandparent if grandparent is not None else remaining[-1]

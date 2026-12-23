@@ -369,7 +369,7 @@ export function RecipeDetailPage() {
 
   const handleConsumeInitialTimer = useCallback(() => setPendingTimer(null), []);
 
-  const openUpdatePage = useCallback((draftSource?: 'chat' | 'notes', draftInstruction?: string) => {
+  const openUpdatePage = useCallback((draftSource?: 'chat' | 'notes' | 'scale', draftInstruction?: string) => {
     if (!id) return;
     const params = new URLSearchParams();
     if (viewedVersionIdRef.current) params.set('base', viewedVersionIdRef.current);
@@ -476,6 +476,7 @@ export function RecipeDetailPage() {
           data={data}
           scaleFactor={scaleFactor}
           onScaleChange={setScaleFactor}
+          onDraftScaled={(instruction) => openUpdatePage('scale', instruction)}
           stage={cookStage}
           onStageChange={changeCookStage}
           miseEnPlaceEnabled={miseEnPlaceEnabled}
@@ -547,7 +548,7 @@ export function RecipeDetailPage() {
             onGeneratePrep={() => void actions.handleGenerateAndSaveMiseEnPlace()}
             onSyncStaleMode={(src) => void actions.handleSyncStaleMode(src)}
             onOpenCookMode={() => openCookMode()}
-            onDraftScaled={(instruction) => openUpdatePage('chat', instruction)}
+            onDraftScaled={(instruction) => openUpdatePage('scale', instruction)}
             onToggleRawSource={() => setShowRawSource((v) => !v)}
           />
 

@@ -20,7 +20,7 @@ from .conversions import (
     valid_scale_factor,
 )
 from .densities import UNIT_ALIASES, UNIT_DISPLAY_LABELS
-from .scaling import extract_primary_servings, format_scaled_ingredients
+from .scaling import _format_live_factor, extract_primary_servings, format_scaled_ingredients
 
 _NON_TEMP_ALIASES = sorted(
     (k for k, v in UNIT_ALIASES.items() if v not in ("c", "f")),
@@ -273,23 +273,44 @@ def _collect_conversion_lines(user_text: str) -> list[str]:
     return lines[:8]
 
 
-def _collect_scaling_lines(user_text: str, recipe_data: RecipeData) -> list[str]:
+def _collect_scaling_lines(
+    user_text: str, recipe_data: RecipeData, *, active_scale_factor: float | None = None
+) -> list[str]:
     base_servings = extract_primary_servings(recipe_data.servings)
     req = _extract_scale_request(user_text, base_servings)
     if not req or not recipe_data.ingredients:
         return []
     factor, label = req
-    return [f"Scaled ingredients for **{label}**:", *format_scaled_ingredients(recipe_data, factor)]
+    header = f"Scaled ingredients for **{label}**:"
+    if (
+        active_scale_factor is not None
+        and valid_scale_factor(active_scale_factor)
+        and abs(active_scale_factor - 1.0) >= 1e-4
+        and abs(active_scale_factor - factor) >= 1e-4
+        and (active_lbl := _format_live_factor(active_scale_factor)) != "1×"
+    ):
+        header = (
+            f"Scaled ingredients from the **1× base recipe** for **{label}** "
+            f"(note: user's live view is currently at **{active_lbl}**; clarify if they meant scaling relative to their live view):"
+        )
+    return [header, *format_scaled_ingredients(recipe_data, factor, scale_notes=True)]
 
 
-def compute_verified_kitchen_math(user_text: str, recipe_data: RecipeData | None = None) -> str:
+def compute_verified_kitchen_math(
+    user_text: str,
+    recipe_data: RecipeData | None = None,
+    *,
+    active_scale_factor: float | None = None,
+) -> str:
     """Return an exact math prompt block if the user's message asks for conversions or scaling."""
     if not user_text.strip():
         return ""
     sections: list[str] = []
     if conv_lines := _collect_conversion_lines(user_text):
         sections.append("\n".join(conv_lines))
-    if recipe_data is not None and (scale_lines := _collect_scaling_lines(user_text, recipe_data)):
+    if recipe_data is not None and (
+        scale_lines := _collect_scaling_lines(user_text, recipe_data, active_scale_factor=active_scale_factor)
+    ):
         sections.append("\n".join(scale_lines))
     if not sections:
         return ""

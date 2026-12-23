@@ -242,8 +242,8 @@ export function RecipeEditor({
         </Field>
         <div className="grid grid-cols-3 gap-3 sm:col-span-2">
           <Field label="Servings" htmlFor="editor-servings"><input id="editor-servings" type="text" placeholder="2-4" className={INPUT_WHITE_CLS} {...register('servings')} /></Field>
-          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} placeholder="15" className={INPUT_WHITE_CLS} {...register('prepTime')} /></Field>
-          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} placeholder="20" className={INPUT_WHITE_CLS} {...register('cookTime')} /></Field>
+          <Field label="Prep (min)" htmlFor="editor-prep-time"><input id="editor-prep-time" type="number" min={0} step="any" placeholder="15" className={INPUT_WHITE_CLS} {...register('prepTime')} /></Field>
+          <Field label="Cook (min)" htmlFor="editor-cook-time"><input id="editor-cook-time" type="number" min={0} step="any" placeholder="20" className={INPUT_WHITE_CLS} {...register('cookTime')} /></Field>
         </div>
         <Field label="Tags (comma separated)" htmlFor="editor-tags" className="sm:col-span-2">
           <input id="editor-tags" type="text" placeholder="noodles, spicy, weeknight" className={INPUT_WHITE_CLS} {...register('tagsText')} />

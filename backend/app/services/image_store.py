@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -28,9 +29,17 @@ class ImageTooLargeError(ValueError):
     """Raised when an uploaded or downloaded image exceeds MAX_IMAGE_BYTES."""
 
 
+class _UnsupportedImageFormatError(ValueError):
+    """Raised when fetched bytes do not match JPEG/PNG/WebP/GIF magic headers."""
+
+
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp|gif)$")
 _EXT_TO_MEDIA_TYPE = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
+_DIRECT_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 _MEMORY_FALLBACK_DIR: Path | None = None
+_LAST_PRUNE_MONOTONIC: float = 0.0
+_PRUNE_INTERVAL_SECONDS = 3600.0
+_PRUNE_LOCK = threading.Lock()
 
 
 def get_images_dir(*, create: bool = True) -> Path:
@@ -193,6 +202,65 @@ async def read_limited_upload_bytes(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def maybe_prune_orphaned_images(
+    referenced_loader, *, force: bool = False, min_interval_seconds: float = _PRUNE_INTERVAL_SECONDS
+) -> int:
+    """Prune stale orphaned images at most once per interval (thread-safe; advances timestamp on success)."""
+    global _LAST_PRUNE_MONOTONIC
+    with _PRUNE_LOCK:
+        now = time.monotonic()
+        if not force and _LAST_PRUNE_MONOTONIC and (now - _LAST_PRUNE_MONOTONIC) < min_interval_seconds:
+            return 0
+        try:
+            removed = prune_orphaned_images(referenced_loader())
+        except Exception:
+            return 0
+        _LAST_PRUNE_MONOTONIC = time.monotonic()
+        return removed
+
+
+def prune_orphaned_images_from_db(*, force: bool = False) -> int:
+    """Shared DB-backed throttled orphan image pruner for startup and upload/ingest routes."""
+    from app.models import Recipe
+
+    def _load_refs() -> set[str]:
+        with db_module.db_session() as db:
+            rows = db.query(Recipe.image_path).filter(Recipe.image_path.is_not(None)).all()
+            return {row[0] for row in rows if row[0]}
+
+    return maybe_prune_orphaned_images(_load_refs, force=force)
+
+
+def _looks_like_direct_image_url(url: str) -> bool:
+    return (urlparse(url).path or "").lower().endswith(_DIRECT_IMAGE_EXTS)
+
+
+async def _fetch_thumbnail_from_web_or_image(
+    cleaned: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> str:
+    if _looks_like_direct_image_url(cleaned):
+        try:
+            return await download_and_store_image(cleaned, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
+        except _UnsupportedImageFormatError:
+            # URLs like Wikimedia Commons File:Pasta.jpg return an HTML page rather than raw bytes
+            pass
+
+    try:
+        download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
+    except ValueError as exc:
+        lower_err = str(exc).lower()
+        if "unsupported content type 'image/svg" in lower_err:
+            raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
+        if "unsupported content type 'image/" in lower_err or "unsupported content type 'application/octet-stream'" in lower_err:
+            download_target = cleaned
+        else:
+            raise
+
+    if not download_target:
+        raise ValueError("No recipe image was found on that page.")
+    return await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
+
+
 async def fetch_and_store_thumbnail_from_url(
     target_url: str,
     *,
@@ -207,28 +275,9 @@ async def fetch_and_store_thumbnail_from_url(
         download_target = await social_extractor.extract_social_thumbnail_url(cleaned, cookies_path=cookies_path)
         if not download_target:
             raise ValueError("No thumbnail image was found for that video link.")
-    else:
-        try:
-            download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
-        except ValueError as exc:
-            lower_err = str(exc).lower()
-            path_lower = (urlparse(cleaned).path or "").lower()
-            if "unsupported content type 'image/svg" in lower_err:
-                raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
-            if "unsupported content type 'image/" in lower_err or (
-                "unsupported content type 'application/octet-stream'" in lower_err
-                and path_lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
-            ):
-                download_target = cleaned
-            else:
-                raise
-        if not download_target:
-            raise ValueError("No recipe image was found on that page.")
+        return await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
 
-    filename = await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)
-    if not filename:
-        raise ValueError("Could not save recipe image.")
-    return filename
+    return await _fetch_thumbnail_from_web_or_image(cleaned, transport=transport)
 
 
 async def download_and_store_image(
@@ -253,19 +302,19 @@ async def download_and_store_image(
         "Accept-Language": "en-US,en;q=0.9",
     }
     try:
-        async with asyncio.timeout(IMAGE_DOWNLOAD_WALL_TIMEOUT):
-            raw_bytes, _, _ = await safe_http.fetch_public_bytes(
-                current_url,
-                headers=headers,
-                max_bytes=MAX_IMAGE_BYTES,
-                max_redirects=MAX_IMAGE_REDIRECTS,
-                timeout_seconds=12.0,
-                allowed_ports=_ALLOWED_IMAGE_PORTS,
-                oversize_exc_factory=lambda: ImageTooLargeError("Recipe image exceeds the 5 MB limit."),
-                referer_fn=(lambda target: _safe_referer_origin(referer, target)) if referer else None,
-                resolver=scraper._resolve_and_pin_public_url,
-                transport=transport,
-            )
+        raw_bytes, _, _ = await safe_http.fetch_public_bytes(
+            current_url,
+            headers=headers,
+            max_bytes=MAX_IMAGE_BYTES,
+            max_redirects=MAX_IMAGE_REDIRECTS,
+            timeout_seconds=12.0,
+            wall_timeout_seconds=IMAGE_DOWNLOAD_WALL_TIMEOUT,
+            allowed_ports=_ALLOWED_IMAGE_PORTS,
+            oversize_exc_factory=lambda: ImageTooLargeError("Recipe image exceeds the 5 MB limit."),
+            referer_fn=(lambda target: _safe_referer_origin(referer, target)) if referer else None,
+            resolver=scraper._resolve_and_pin_public_url,
+            transport=transport,
+        )
     except TimeoutError:
         _fail(ValueError("Timed out while downloading recipe image."))
         return None
@@ -280,7 +329,7 @@ async def download_and_store_image(
         _fail(ValueError("Downloaded image was empty."))
         return None
     if (ext := detect_image_extension(raw_bytes)) is None:
-        _fail(ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF)."))
+        _fail(_UnsupportedImageFormatError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF)."))
         return None
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)

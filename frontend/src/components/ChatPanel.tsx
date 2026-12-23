@@ -54,7 +54,7 @@ const MD_COMPONENTS: Components = {
   table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
   a: ({ href, children }) => {
     const safe = getSafeExternalUrl(href);
-    return safe ? <a href={safe} target="_blank" rel="noopener noreferrer" className="underline">{children}</a> : <span>{children}</span>;
+    return safe ? <a href={safe} target="_blank" rel="noopener noreferrer" className="wrap-anywhere underline">{children}</a> : <span className="wrap-anywhere">{children}</span>;
   },
 };
 
@@ -309,7 +309,7 @@ function ChatMessageBubble({
   return (
     <div className={`flex gap-2.5 ${isUserMsg ? 'justify-end' : 'justify-start'}`}>
       {!isUserMsg && <ChatAvatar role="assistant" />}
-      <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-ink text-white' : 'border border-border-warm bg-white text-ink'}`}>
+      <div className={`min-w-0 max-w-[85%] break-words rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-ink text-white' : 'border border-border-warm bg-white text-ink'}`}>
         {visibleText && <ChatMarkdown text={visibleText} isUser={isUserMsg} />}
         {!isUserMsg && (
           <AssistantMessageActions
@@ -371,7 +371,7 @@ function StreamingBubble({
       <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
         <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
       </span>
-      <div className="max-w-[85%] rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
+      <div className="min-w-0 max-w-[85%] break-words rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
         {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">{streamingStatus || 'Thinking...'}</span>}
         {pendingLabel && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-[11px] font-medium text-terracotta-dark">

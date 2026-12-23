@@ -30,7 +30,14 @@ export const serializePrep = (list: PrepTaskItem[]) =>
   JSON.stringify(list.filter((p) => p.text.trim()).map((p) => [p.text.trim(), (p.bowl ?? '').trim().replace(/\s+/g, ' '), (p.bowl ?? '').trim() ? p.bowl_color ?? '' : '']));
 
 export const serializeSteps = (list: StepItem[], stripBowls = false) =>
-  JSON.stringify(list.map((s) => ({ text: stripBowls ? stripStepBowlRefs(s.text).trim() : s.text.trim(), timer: s.timer_minutes ?? null })).filter((s) => s.text));
+  JSON.stringify(
+    list
+      .map((s) => ({
+        text: stripBowls ? stripStepBowlRefs(s.text).trim() : s.text.trim(),
+        timer: parseOptionalStepTimer(s.timer_minutes),
+      }))
+      .filter((s) => s.text)
+  );
 
 export function createInitialSnaps(data: RecipeData): EditorInitialSnaps {
   return {
@@ -56,15 +63,28 @@ export function toDefaultFormValues(initialData: RecipeData, initialLabel = '', 
       : [{ id: '', item: '', amount: '', unit: '', notes: '', group: '' }],
     prepTasks: initialData.prep_tasks.map((p) => ({ ...p, bowl: p.bowl ?? '', bowl_color: p.bowl_color ?? '' })),
     steps: initialData.steps.length > 0
-      ? initialData.steps.map((s) => ({ ...s }))
+      ? initialData.steps.map((s) => ({ ...s, timer_minutes: parseOptionalStepTimer(s.timer_minutes) }))
       : [{ id: '', text: '', timer_minutes: null }],
     cookbookSteps: initialData.cookbook_steps?.length
-      ? initialData.cookbook_steps.map((s) => ({ ...s }))
+      ? initialData.cookbook_steps.map((s) => ({ ...s, timer_minutes: parseOptionalStepTimer(s.timer_minutes) }))
       : [{ id: '', text: '', timer_minutes: null }],
   };
 }
 
-const parseOptionalMinutes = (raw: string): number | null => (raw.trim() ? Math.max(0, parseInt(raw, 10) || 0) : null);
+export function parseOptionalMinutes(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num) || 0;
+}
+
+export function parseOptionalStepTimer(raw: unknown): number | null {
+  if (raw === '' || raw == null) return null;
+  const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.min(1440, Math.max(1, Math.round(num)));
+}
 
 function isMetadataChanged(
   initialData: RecipeData,
@@ -101,9 +121,17 @@ export function buildCleanedParts(
     const cleanBowl = (rest.bowl ?? '').trim().replace(/\s+/g, ' ').slice(0, 60).trim();
     return { ...rest, bowl: cleanBowl, bowl_color: cleanBowl ? (rest.bowl_color ?? '') : '' };
   });
-  const cleanSteps = steps.filter((s) => s.text.trim());
+  const cleanSteps = steps
+    .filter((s) => s.text.trim())
+    .map((s) => ({ ...s, timer_minutes: parseOptionalStepTimer(s.timer_minutes) }));
   const cleanCookbookSteps: StepItem[] = hadInitialCookbookSteps || cookbookChanged
-    ? cookbookSteps.map((rest) => ({ ...rest, text: stripStepBowlRefs(rest.text).trim() })).filter((s) => s.text)
+    ? cookbookSteps
+      .map((rest) => ({
+        ...rest,
+        text: stripStepBowlRefs(rest.text).trim(),
+        timer_minutes: parseOptionalStepTimer(rest.timer_minutes),
+      }))
+      .filter((s) => s.text)
     : [];
   const effectiveSteps = cleanSteps.length > 0 ? cleanSteps : cleanCookbookSteps.map((s) => ({ ...s, id: '' }));
 

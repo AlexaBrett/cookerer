@@ -14,15 +14,25 @@ import { useMiseEnPlacePreference } from '../utils/prepModePreference';
 import { errMsg, isAbortError, toChatTurns } from '../utils/recipeHelpers';
 
 interface DraftApplyOpts {
-  source: 'initial_chat' | 'notes' | 'update_chat' | 'suggestion';
+  source: 'initial_chat' | 'notes' | 'scale' | 'update_chat' | 'suggestion';
   customInstruction?: string;
   replaceMessageId?: string;
   historyOverride?: ChatTurn[];
 }
 
+function parseInitialDraftSource(trigger: string | null): DraftApplyOpts['source'] | null {
+  if (trigger === 'chat') return 'initial_chat';
+  if (trigger === 'notes') return 'notes';
+  if (trigger === 'scale') return 'scale';
+  return null;
+}
+
 function resolveDraftInstruction(opts: DraftApplyOpts): string {
   const custom = opts.customInstruction?.trim();
   if (custom) return custom;
+  if (opts.source === 'scale') {
+    return 'Scale this recipe to the requested batch size while keeping method steps and prep tasks consistent.';
+  }
   return opts.source === 'notes'
     ? 'Incorporate the cook notes into an improved next version of this recipe.'
     : 'Incorporate our recent chat discussion and cook notes into an improved next version of this recipe.';
@@ -115,7 +125,7 @@ function buildDraftRequest(
   return {
     base_version_id: baseVersionId,
     instruction: resolveDraftInstruction(opts),
-    include_notes: true,
+    include_notes: opts.source !== 'scale',
     include_chat: opts.source === 'initial_chat',
     draft_data: draftHasChanges ? workingData : null,
     chat_history: buildUpdateChatHistory(opts, messages),
@@ -430,11 +440,11 @@ export function RecipeUpdatePage() {
   const handleApplyAiUpdateRef = useRef(handleApplyAiUpdate);
   handleApplyAiUpdateRef.current = handleApplyAiUpdate;
 
-  // Auto-run AI draft once when arriving via ?draft=chat or ?draft=notes
+  // Auto-run AI draft once when arriving via ?draft=chat, ?draft=notes, or ?draft=scale
   useEffect(() => {
+    const draftSource = parseInitialDraftSource(initialDraftTrigger);
     const ready = !recipeQuery.isPending && detail && activeVer && draftSeedData && detail.id === id
-      && (!requestedBaseId || activeVer.id === requestedBaseId) && !autoDraftFiredRef.current
-      && (initialDraftTrigger === 'chat' || initialDraftTrigger === 'notes');
+      && (!requestedBaseId || activeVer.id === requestedBaseId) && !autoDraftFiredRef.current && draftSource !== null;
     if (!ready) return;
     autoDraftFiredRef.current = true;
     const { instruction, cleanedState } = extractIncomingInstruction(location.state);
@@ -442,7 +452,8 @@ export function RecipeUpdatePage() {
     nextParams.delete('draft');
     const nextQs = nextParams.toString();
     navigate(`${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`, { replace: true, state: cleanedState });
-    void handleApplyAiUpdate({ source: initialDraftTrigger === 'notes' ? 'notes' : 'initial_chat', customInstruction: instruction });
+    if (draftSource === 'scale' && !instruction) return;
+    void handleApplyAiUpdate({ source: draftSource, customInstruction: instruction });
   }, [recipeQuery.isPending, detail, activeVer, draftSeedData, id, requestedBaseId, initialDraftTrigger, searchParams, location, navigate, handleApplyAiUpdate]);
 
   const handleBackToRecipe = () => {

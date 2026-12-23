@@ -235,6 +235,10 @@ def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
         err = evt.get("error")
         msg = err.get("message") if isinstance(err, dict) else str(err)
         raise AnthropicError(f"Anthropic API error: {msg}")
+    if evt_type == "message_delta":
+        delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
+        if delta.get("stop_reason") == "refusal":
+            raise AnthropicError("Anthropic refused to complete the response.")
     if evt_type == "content_block_delta":
         delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
         if delta.get("type") == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:

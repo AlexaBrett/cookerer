@@ -20,7 +20,6 @@ export function useStreamingChat() {
   const messagesRef = useRef<ChatMessageOut[]>([]);
   messagesRef.current = messages;
   const isStreamingRef = useRef(false);
-  isStreamingRef.current = isStreaming;
   const abortRef = useRef<AbortController | null>(null);
   const optimisticSeqRef = useRef(0);
 

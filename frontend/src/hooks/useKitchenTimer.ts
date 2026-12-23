@@ -168,17 +168,24 @@ export function useKitchenTimers(steps: StepItem[]) {
   useEffect(() => () => { stopActiveBeep(); }, [stopActiveBeep]);
 
   const [customTimers, setCustomTimers] = useState<CustomTimerMeta[]>([]);
+  const customTimersRef = useRef<CustomTimerMeta[]>([]);
   const customSeqRef = useRef(0);
   const [timers, setTimers] = useState<Record<string, TimerState>>(() =>
     Object.fromEntries(steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => [s.id, makeIdleTimer(s.timer_minutes!)]))
   );
-  const timersRef = useRef(timers);
-  timersRef.current = timers;
 
   useEffect(() => {
     setTimers((prev) => {
+      const validIds = new Set<string>([
+        ...customTimersRef.current.map((t) => t.id),
+        ...steps.filter((s) => s.timer_minutes && s.timer_minutes > 0).map((s) => s.id),
+      ]);
       let changed = false;
-      const next = { ...prev };
+      const next: Record<string, TimerState> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (validIds.has(k)) next[k] = v;
+        else changed = true;
+      }
       for (const s of steps) {
         if (s.timer_minutes && s.timer_minutes > 0 && !next[s.id]) {
           next[s.id] = makeIdleTimer(s.timer_minutes);
@@ -272,9 +279,6 @@ export function useKitchenTimers(steps: StepItem[]) {
   const resetTimer = (stepId: string, minutes: number) =>
     setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
 
-  const customTimersRef = useRef(customTimers);
-  customTimersRef.current = customTimers;
-
   const startCustomTimer = useCallback((seconds: number, label: string): string => {
     unlockKitchenAudio();
     const clampedSec = Math.max(15, Math.min(480 * 60, Math.round(seconds)));
@@ -296,7 +300,7 @@ export function useKitchenTimers(steps: StepItem[]) {
   }, []);
 
   const removeCustomTimer = (id: string) => {
-    if (timersRef.current[id]?.ringing) stopActiveBeep();
+    if (timers[id]?.ringing) stopActiveBeep();
     customTimersRef.current = customTimersRef.current.filter((t) => t.id !== id);
     setCustomTimers((prev) => prev.filter((t) => t.id !== id));
     setTimers((prev) => {
