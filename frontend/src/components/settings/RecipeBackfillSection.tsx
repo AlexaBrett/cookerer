@@ -218,11 +218,12 @@ export function RecipeBackfillSection() {
         </div>
 
         <Checkbox
-          size="xs"
+          size="sm"
           color="sage"
           checked={includeUpdated}
           disabled={Boolean(state?.running)}
           onChange={(e) => setIncludeUpdated(e.currentTarget.checked)}
+          classNames={{ body: 'items-center min-h-6' }}
           label="Also re-generate recipes that already have Prep Bowls & Cookbook prose"
         />
 

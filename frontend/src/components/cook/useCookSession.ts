@@ -201,23 +201,23 @@ export function useCookChecklist(
 ) {
   const [checklist, setChecklist] = useState<{ prep: Record<string, boolean>; ingredients: Record<string, boolean> }>({ prep: {}, ingredients: {} });
 
-  const togglePrepTask = (taskId: string) =>
+  const togglePrepTask = useCallback((taskId: string) =>
     setChecklist((prev) => {
       const nextPrep = { ...prev.prep, [taskId]: !prev.prep[taskId] };
       return { prep: nextPrep, ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, [taskId], taskToIngredientIds, ingredientToTaskIds) };
-    });
+    }), [taskToIngredientIds, ingredientToTaskIds]);
 
-  const toggleBowlTasks = (taskIds: string[], checked: boolean) => {
+  const toggleBowlTasks = useCallback((taskIds: string[], checked: boolean) => {
     setChecklist((prev) => {
       const changedIds = taskIds.filter((id) => Boolean(prev.prep[id]) !== checked);
       if (changedIds.length === 0) return prev;
       const nextPrep = { ...prev.prep, ...Object.fromEntries(changedIds.map((id) => [id, checked])) };
       return { prep: nextPrep, ingredients: computeSyncedIngredientChecks(nextPrep, prev.ingredients, changedIds, taskToIngredientIds, ingredientToTaskIds) };
     });
-  };
+  }, [taskToIngredientIds, ingredientToTaskIds]);
 
-  const toggleIngredient = (ingId: string) =>
-    setChecklist((prev) => ({ ...prev, ingredients: { ...prev.ingredients, [ingId]: !prev.ingredients[ingId] } }));
+  const toggleIngredient = useCallback((ingId: string) =>
+    setChecklist((prev) => ({ ...prev, ingredients: { ...prev.ingredients, [ingId]: !prev.ingredients[ingId] } })), []);
 
   const resetPrepChecks = useCallback(() => setChecklist((prev) => ({ ...prev, prep: {} })), []);
 

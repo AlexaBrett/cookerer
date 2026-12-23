@@ -108,8 +108,21 @@ export function CookModeView({
 }: CookModeViewProps) {
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [activePanel, setActivePanel] = useState<'chat' | 'tools' | null>(null);
+  const [returnFocusEl] = useState<HTMLElement | null>(() => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    return active instanceof HTMLElement && active !== document.body ? active : null;
+  });
   const mainRef = useRef<HTMLDivElement | null>(null);
   const hasOpenModal = useModals().modals.length > 0;
+
+  useEffect(() => () => {
+    if (!returnFocusEl) return;
+    queueMicrotask(() => {
+      if (returnFocusEl.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        returnFocusEl.focus({ preventScroll: true });
+      }
+    });
+  }, [returnFocusEl]);
 
   const {
     localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError,

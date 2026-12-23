@@ -117,7 +117,7 @@ export function RecipeDetailLeftColumn({
 
       {detail.source_raw && (
         <Paper withBorder className="bg-white/75 px-5 py-3">
-          <button type="button" aria-expanded={view.showRawSource} onClick={view.onToggleRawSource} className="rounded-sm text-xs font-semibold text-ink-muted hover:text-ink focus-ring">
+          <button type="button" aria-expanded={view.showRawSource} onClick={view.onToggleRawSource} className="inline-flex min-h-6 items-center rounded-sm text-xs font-semibold text-ink-muted hover:text-ink focus-ring">
             {view.showRawSource ? 'Hide original pasted source' : 'View original pasted source'}
           </button>
           {view.showRawSource && (

@@ -8,7 +8,7 @@ import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
 import { MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
-import { theme } from './theme';
+import { cssVariablesResolver, theme } from './theme';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
@@ -224,7 +224,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode; resetKey: stri
 
 export default function App() {
   return (
-    <MantineProvider theme={theme} forceColorScheme="light">
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme="light">
       <ModalsProvider>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>

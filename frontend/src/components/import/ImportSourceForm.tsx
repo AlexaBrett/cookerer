@@ -121,7 +121,7 @@ export function ImportSourceForm({
         {parseError && <Alert color="red" role="alert">{parseError}</Alert>}
 
         <div className="flex items-center justify-between pt-1">
-          <button type="button" onClick={onSwitchManual} className="rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
+          <button type="button" onClick={onSwitchManual} className="inline-flex min-h-6 items-center rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
             Skip AI &amp; enter manually
           </button>
           <Button

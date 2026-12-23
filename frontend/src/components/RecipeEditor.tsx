@@ -56,11 +56,12 @@ function EditorSyncFooter({
           <p className="text-xs text-ink-muted">Both views edited manually — saving both as written.</p>
         ) : (
           <Checkbox
-            size="xs"
+            size="sm"
             color="sage"
             checked={syncOtherMode}
             onChange={(e) => onToggleSync(e.currentTarget.checked)}
             disabled={busy}
+            classNames={{ body: 'items-center min-h-6' }}
             label={
               <span className="inline-flex items-center gap-1 text-xs font-medium text-ink">
                 <Sparkles className="h-3.5 w-3.5 text-sage" />

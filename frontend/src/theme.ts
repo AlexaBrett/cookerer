@@ -1,4 +1,4 @@
-import { createTheme, type MantineColorsTuple } from '@mantine/core';
+import { createTheme, type CSSVariablesResolver, type MantineColorsTuple } from '@mantine/core';
 
 const terracotta: MantineColorsTuple = [
   '#FDF1EE', '#FBE4DF', '#F5C4B9', '#EE9E8D', '#E67A63',
@@ -61,4 +61,12 @@ export const theme = createTheme({
     Modal: { defaultProps: { radius: 'lg', centered: true, closeButtonProps: { 'aria-label': 'Close' } } },
     Drawer: { defaultProps: { position: 'right', closeButtonProps: { 'aria-label': 'Close' } } },
   },
+});
+
+export const cssVariablesResolver: CSSVariablesResolver = () => ({
+  variables: {},
+  light: {
+    '--mantine-color-terracotta-light-color': 'var(--mantine-color-terracotta-7)',
+  },
+  dark: {},
 });
