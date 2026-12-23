@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
 from app.services import image_store, social_extractor
-
-logger = logging.getLogger(__name__)
 
 
 async def run_image_acquire(acquire: Callable[[], Awaitable[str]]) -> str:
@@ -25,8 +22,5 @@ async def run_image_acquire(acquire: Callable[[], Awaitable[str]]) -> str:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except social_extractor.DependencyUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except image_store.StorageError as exc:
+    except (social_extractor.CookiesReadError, image_store.StorageError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    except OSError as exc:
-        logger.exception("Image acquisition failed with OSError")
-        raise HTTPException(status_code=500, detail="Could not save recipe image.") from exc

@@ -4,12 +4,13 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlunparse
 
 import httpx
 
 from app.services import scraper, social_extractor
 from app.services.context_builder import strip_chat_action_tags
+from app.services.safe_http import parse_http_url
 
 logger = logging.getLogger(__name__)
 MAX_CHAT_URLS = 2
@@ -55,24 +56,15 @@ def _strip_trailing_url_punct(raw: str) -> str:
     return url
 
 
-def _has_control_chars(value: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-
-
 def _normalize_url_candidate(raw: str) -> tuple[str, str] | None:
     cleaned = _strip_trailing_url_punct(raw.strip())
-    if not cleaned or len(cleaned) > MAX_URL_LENGTH or _has_control_chars(cleaned):
+    if not cleaned or len(cleaned) > MAX_URL_LENGTH:
         return None
     try:
-        parsed = urlparse(cleaned)
-        port = parsed.port
+        _, parsed, _ = parse_http_url(cleaned)
     except ValueError:
         return None
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https") or not parsed.hostname or (port is not None and not (1 <= port <= 65535)):
-        return None
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return None
+    scheme = parsed.scheme
     # Strip #fragment (never sent over HTTP; avoids fragment-borne prompt text)
     canonical = urlunparse((scheme, parsed.netloc, parsed.path, parsed.params, parsed.query, ""))
     norm_path = parsed.path or "/"

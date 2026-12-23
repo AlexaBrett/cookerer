@@ -223,7 +223,6 @@ async def chat_stream(
         error_cls=AnthropicError,
         transport=transport,
     ):
-        assert evt is not None
         tok, stopped = _parse_anthropic_sse_event(evt)
         if tok:
             yielded_any = True

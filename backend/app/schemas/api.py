@@ -77,8 +77,8 @@ class VersionDetailOut(_VersionBase):
 
 class VersionCreate(BaseModel):
     parent_version_id: str | None = None
-    label: str = ""
-    change_summary: str = ""
+    label: str = Field(default="", max_length=120)
+    change_summary: str = Field(default="", max_length=2000)
     data: RecipeData
     set_as_current: bool = True
 
@@ -93,7 +93,7 @@ class RecipeCreate(BaseModel):
     source_type: Literal["paste", "url", "manual"] = "paste"
     source_raw: str = Field(default="", max_length=100000)
     image_filename: OptTrimmedStr = None
-    label: str = ""
+    label: str = Field(default="", max_length=120)
     data: RecipeData
 
 
@@ -108,7 +108,7 @@ class ImageUploadOut(BaseModel):
 
 class RecipeUpdate(BaseModel):
     title: OptStrippedText = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=4000)
     source_url: OptHttpUrl = None
 
 
@@ -162,6 +162,8 @@ class IngestParseResponse(BaseModel):
     image_filename: str | None = None
     image_url: str | None = None
     data: RecipeData
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
 
 
 class ChatTurn(BaseModel):
@@ -186,6 +188,8 @@ class DraftVersionResponse(BaseModel):
     change_summary: str
     diff: RecipeDiff
     incremental_diff: RecipeDiff | None = None
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
 
 
 class DiffPreviewRequest(BaseModel):
@@ -314,7 +318,9 @@ class LivenessOut(BaseModel):
     status: str = "ok"
 
 
-class _HealthTargetBase(BaseModel):
+class LLMHealthInfo(BaseModel):
+    provider: LLMProvider
+    target: str
     model: str
     reachable: bool
     models_count: int
@@ -322,19 +328,9 @@ class _HealthTargetBase(BaseModel):
     error: str | None = None
 
 
-class LLMHealthInfo(_HealthTargetBase):
-    provider: LLMProvider
-    target: str
-
-
-class OllamaHealthInfo(_HealthTargetBase):
-    base_url: str
-
-
 class HealthOut(BaseModel):
     status: str = "ok"
     llm: LLMHealthInfo
-    ollama: OllamaHealthInfo
 
 
 _ModelT = TypeVar("_ModelT")

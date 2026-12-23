@@ -97,6 +97,65 @@ def _unit_dim(raw_unit: str) -> str:
     return "mass" if normalize_unit(raw_unit) in MASS_TO_GRAMS else "volume"
 
 
+_SINGULAR_TO_PLURAL: dict[str, str] = {
+    "milligram": "milligrams",
+    "gram": "grams",
+    "kilogram": "kilograms",
+    "kilo": "kilos",
+    "ounce": "ounces",
+    "pound": "pounds",
+    "fluid ounce": "fluid ounces",
+    "millilitre": "millilitres",
+    "milliliter": "milliliters",
+    "litre": "litres",
+    "liter": "liters",
+    "teaspoon": "teaspoons",
+    "tablespoon": "tablespoons",
+    "cup": "cups",
+    "pint": "pints",
+    "quart": "quarts",
+    "clove": "cloves",
+    "can": "cans",
+    "tin": "tins",
+    "sprig": "sprigs",
+    "stalk": "stalks",
+    "slice": "slices",
+    "sheet": "sheets",
+    "head": "heads",
+    "piece": "pieces",
+    "bunch": "bunches",
+    "leaf": "leaves",
+    "serving": "servings",
+    "portion": "portions",
+}
+_PLURAL_TO_SINGULAR: dict[str, str] = {p: s for s, p in _SINGULAR_TO_PLURAL.items()}
+_RANGE_UPPER_RE = re.compile(rf"^({_INLINE_NOTE_NUM})(?:\s*[-–—]\s*|\s+to\s+)({_INLINE_NOTE_NUM})$", re.IGNORECASE)
+
+
+def _parse_upper_bound(raw_amount: str) -> float | None:
+    norm = _normalize_scale_amount(raw_amount)
+    if re.fullmatch(r"\d+-\d+/\d+", norm):
+        return parse_kitchen_number(norm)
+    if m := _RANGE_UPPER_RE.fullmatch(norm):
+        lo, hi = parse_kitchen_number(m.group(1)), parse_kitchen_number(m.group(2))
+        return hi if lo is not None and hi is not None and lo >= 0 and hi >= lo else None
+    val = parse_kitchen_number(norm)
+    return val if val is not None and val >= 0 else None
+
+
+def _inflect_unit_for_amount(raw_unit: str, scaled_display_amount: str) -> str:
+    upper = _parse_upper_bound(scaled_display_amount)
+    if upper is None or not raw_unit:
+        return raw_unit
+    lower = re.sub(r"\s+", " ", raw_unit.strip().lower())
+    want_plural = upper == 0 or upper > 1.0 + 1e-6
+    if want_plural and lower in _SINGULAR_TO_PLURAL:
+        return _match_word_case(raw_unit, _SINGULAR_TO_PLURAL[lower])
+    if not want_plural and lower in _PLURAL_TO_SINGULAR:
+        return _match_word_case(raw_unit, _PLURAL_TO_SINGULAR[lower])
+    return raw_unit
+
+
 def _format_note_seg(
     left_amt: str, sep: str, right_amt: str | None, sp: str, raw_u: str, dot: str, factor: float
 ) -> str:
@@ -106,7 +165,8 @@ def _format_note_seg(
         if right_amt
         else a_scaled
     )
-    return f"{amt_str}{sp}{raw_u}{dot}"
+    inflected_u = _inflect_unit_for_amount(raw_u, amt_str)
+    return f"{amt_str}{sp}{inflected_u}{dot}"
 
 
 def _match_note_slash_chain(
@@ -217,14 +277,6 @@ def _match_word_case(source: str, target: str) -> str:
     return target
 
 
-def _inflect_yield_word(word: str, displayed_upper: str) -> str:
-    upper = _parse_num_clean(displayed_upper)
-    plural = upper is None or upper == 0 or upper > 1.0 + 1e-6
-    w_low = word.lower()
-    base = ("servings" if plural else "serving") if w_low in ("serving", "servings") else ("portions" if plural else "portion")
-    return _match_word_case(word, base)
-
-
 def _is_inside_parens(text: str, index: int) -> bool:
     depth = 0
     for ch in text[:index]:
@@ -300,15 +352,19 @@ def scale_servings_label(servings: str, factor: float) -> str:
     else:
         hi_str = format_kitchen_number(chosen.num_a * factor, allow_fractions=False)
         scaled_amt = hi_str
-    rep = f"{scaled_amt}{chosen.word_sp or ' '}{_inflect_yield_word(chosen.word, hi_str)}" if chosen.word else scaled_amt
+    rep = f"{scaled_amt}{chosen.word_sp or ' '}{_inflect_unit_for_amount(chosen.word, hi_str)}" if chosen.word else scaled_amt
     return clean[: chosen.start] + rep + clean[chosen.end :]
 
 
 def format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_notes: bool = False) -> list[str]:
     lines: list[str] = []
     for ing in recipe_data.ingredients:
-        scaled_amt = clean_inline(_scale_clean_amount(ing.amount, factor, ing.unit)) if ing.amount.strip() else ""
-        qty = " ".join(p for p in (scaled_amt, clean_inline(ing.unit)) if p).strip()
+        raw_amt = clean_inline(ing.amount)
+        scaled_amt = clean_inline(_scale_clean_amount(ing.amount, factor, ing.unit)) if raw_amt else ""
+        unit = clean_inline(ing.unit)
+        if scaled_amt and unit and scaled_amt != raw_amt:
+            unit = _inflect_unit_for_amount(unit, scaled_amt)
+        qty = " ".join(p for p in (scaled_amt, unit) if p).strip()
         item = clean_inline(ing.item)
         raw_notes = clean_inline(ing.notes)
         notes = scale_inline_note_measurements(raw_notes, factor) if (scale_notes and raw_notes) else raw_notes

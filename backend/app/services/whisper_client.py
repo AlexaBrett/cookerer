@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
 from functools import partial
 from pathlib import Path
@@ -49,7 +50,7 @@ def _auth_headers(api_key: str) -> dict[str, str]:
 def _extract_models(resp: httpx.Response) -> list[str]:
     try:
         data = resp.json()
-    except ValueError:
+    except json.JSONDecodeError:
         return []
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         return []
@@ -97,7 +98,7 @@ async def check_connection(
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
             return False, [], f"Transcription server returned HTTP {resp.status_code}."
-    except (httpx.HTTPError, OSError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
         return False, [], f"Could not reach transcription server at {safe_url} ({err_detail(exc)})."
 
 
@@ -107,7 +108,7 @@ def _parse_whisper_response(resp: httpx.Response) -> str:
     else:
         try:
             payload = resp.json()
-        except ValueError as exc:
+        except json.JSONDecodeError as exc:
             raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
         if not isinstance(payload, dict):
             raise WhisperError("Whisper returned a non-object JSON payload.")
@@ -162,7 +163,7 @@ async def transcribe_audio(
                 raise WhisperError(
                     f"Whisper returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}"
                 )
-    except (httpx.HTTPError, OSError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
     return _parse_whisper_response(resp)

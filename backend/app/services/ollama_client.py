@@ -139,7 +139,7 @@ async def chat_stream(
                     if chunk.get("done"):
                         saw_done = True
                         break
-    except (httpx.HTTPError, OSError, json.JSONDecodeError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, json.JSONDecodeError) as exc:
         raise OllamaError(f"Streaming error from Ollama at {safe_url}: {err_detail(exc)}") from exc
 
     if not saw_done:

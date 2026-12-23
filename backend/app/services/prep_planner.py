@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -19,6 +20,15 @@ _MUST_BE_UPFRONT_RE = re.compile(
     re.IGNORECASE,
 )
 DEFAULT_PREP_TASK_MINUTES = 3
+ADVANCE_PREP_MIN_MINUTES = 30
+
+
+def is_advance_prep_task(prep: PrepTaskItem) -> bool:
+    """Match frontend prepSchedule.ts: advance prep is keyword-flagged or >= 30 minutes."""
+    return bool(
+        _MUST_BE_UPFRONT_RE.search(f"{prep.bowl} {prep.text}")
+        or (prep.estimated_minutes is not None and prep.estimated_minutes >= ADVANCE_PREP_MIN_MINUTES)
+    )
 
 
 def bowl_index_to_letter(index: int) -> str:
@@ -85,9 +95,16 @@ def _assign_unique_id(item: Any, used: set[str], prefix: str) -> str:
     return item.id
 
 
-def _index_steps(
-    steps: list[StepItem], used_step: set[str]
-) -> tuple[dict[str, StepItem], dict[int, StepItem], dict[str, int], dict[str, int]]:
+@dataclass(frozen=True)
+class _StepIndex:
+    by_id: dict[str, StepItem]
+    by_num: dict[int, StepItem]
+    idx_by_id: dict[str, int]
+    first_idx_by_letter: dict[str, int]
+    total_steps: int
+
+
+def _index_steps(steps: list[StepItem], used_step: set[str]) -> _StepIndex:
     step_by_id: dict[str, StepItem] = {}
     step_by_num: dict[int, StepItem] = {}
     step_idx_by_id: dict[str, int] = {}
@@ -97,7 +114,7 @@ def _index_steps(
         step_by_id[step.id], step_by_num[idx0 + 1], step_idx_by_id[step.id] = step, step, idx0
         for m in _STEP_BOWL_REF_RE.finditer(step.text):
             first_step_idx_by_letter.setdefault(m.group(1).upper(), idx0)
-    return step_by_id, step_by_num, step_idx_by_id, first_step_idx_by_letter
+    return _StepIndex(step_by_id, step_by_num, step_idx_by_id, first_step_idx_by_letter, len(steps))
 
 
 def _resolve_prep_ingredient_ids(raw_refs: list[str], used_ing: set[str], ing_by_num: dict[int, str]) -> list[str]:
@@ -111,46 +128,36 @@ def _resolve_prep_ingredient_ids(raw_refs: list[str], used_ing: set[str], ing_by
     return list(dict.fromkeys(resolved))
 
 
-def _resolve_target_step(
-    jit_step_id: str,
-    step_by_id: dict[str, StepItem],
-    step_by_num: dict[int, StepItem],
-) -> StepItem | None:
-    if target := step_by_id.get(jit_step_id):
+def _resolve_target_step(jit_step_id: str, steps: _StepIndex) -> StepItem | None:
+    if target := steps.by_id.get(jit_step_id):
         return target
     if m := _STEP_NUM_REF_RE.fullmatch(jit_step_id):
-        return step_by_num.get(int(m.group(1)))
+        return steps.by_num.get(int(m.group(1)))
     return None
 
 
 def _normalize_prep_jit(
     prep: PrepTaskItem,
     *,
+    steps: _StepIndex,
     upfront_bowls: set[str],
     bowl_letters: dict[str, str],
-    step_by_id: dict[str, StepItem],
-    step_by_num: dict[int, StepItem],
-    step_idx_by_id: dict[str, int],
-    first_step_idx_by_letter: dict[str, int],
-    total_steps: int,
     used_minutes_by_step: dict[str, int],
 ) -> None:
     if prep.jit_placement != "during_step":
         prep.jit_step_id = ""
         return
 
-    bowl_key = prep.bowl.lower() if prep.bowl else ""
-    must_be_upfront = bool(
-        (bowl_key and bowl_key in upfront_bowls) or _MUST_BE_UPFRONT_RE.search(f"{prep.bowl} {prep.text}")
-    )
-    target_step = None if must_be_upfront else _resolve_target_step(prep.jit_step_id, step_by_id, step_by_num)
+    bowl_key = prep.bowl.strip().lower()
+    must_be_upfront = bool((bowl_key and bowl_key in upfront_bowls) or is_advance_prep_task(prep))
+    target_step = None if must_be_upfront else _resolve_target_step(prep.jit_step_id, steps)
     if target_step is None:
         prep.jit_placement, prep.jit_step_id = "upfront", ""
         return
 
-    target_idx = step_idx_by_id[target_step.id]
-    first_used_idx = first_step_idx_by_letter.get(bowl_letters.get(bowl_key, "")) if bowl_key else None
-    order_ok = (target_idx < first_used_idx) if first_used_idx is not None else (target_idx < total_steps - 1)
+    target_idx = steps.idx_by_id[target_step.id]
+    first_used_idx = steps.first_idx_by_letter.get(bowl_letters.get(bowl_key, "")) if bowl_key else None
+    order_ok = (target_idx < first_used_idx) if first_used_idx is not None else (target_idx < steps.total_steps - 1)
     budget = safe_during_step_budget_minutes(target_step.timer_minutes)
     task_mins = prep.estimated_minutes if prep.estimated_minutes is not None else DEFAULT_PREP_TASK_MINUTES
     used_mins = used_minutes_by_step.get(target_step.id, 0)
@@ -169,12 +176,10 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     ing_by_num = {idx0 + 1: _assign_unique_id(ing, used_ing, "ing") for idx0, ing in enumerate(cloned.ingredients)}
 
     used_step: set[str] = set()
-    step_by_id, step_by_num, step_idx_by_id, first_step_idx_by_letter = _index_steps(cloned.steps, used_step)
+    step_index = _index_steps(cloned.steps, used_step)
 
     bowl_letters = get_bowl_letter_map(cloned.prep_tasks)
-    upfront_bowls = {
-        p.bowl.lower() for p in cloned.prep_tasks if p.bowl and _MUST_BE_UPFRONT_RE.search(f"{p.bowl} {p.text}")
-    }
+    upfront_bowls = {k for p in cloned.prep_tasks if (k := p.bowl.strip().lower()) and is_advance_prep_task(p)}
 
     used_prep: set[str] = set()
     bowl_colors: dict[str, PrepBowlColor] = {}
@@ -182,24 +187,21 @@ def ensure_item_ids(data: RecipeData) -> RecipeData:
     for prep in cloned.prep_tasks:
         _assign_unique_id(prep, used_prep, "prep")
         prep.ingredient_ids = _resolve_prep_ingredient_ids(prep.ingredient_ids, used_ing, ing_by_num)
-        if not prep.bowl:
+        bowl_key = prep.bowl.strip().lower()
+        if not bowl_key:
             prep.bowl_color = ""
         elif prep.bowl_color:
-            bowl_colors.setdefault(prep.bowl.lower(), prep.bowl_color)
+            bowl_colors.setdefault(bowl_key, prep.bowl_color)
         _normalize_prep_jit(
             prep,
+            steps=step_index,
             upfront_bowls=upfront_bowls,
             bowl_letters=bowl_letters,
-            step_by_id=step_by_id,
-            step_by_num=step_by_num,
-            step_idx_by_id=step_idx_by_id,
-            first_step_idx_by_letter=first_step_idx_by_letter,
-            total_steps=len(cloned.steps),
             used_minutes_by_step=used_minutes_by_step,
         )
 
     for prep in cloned.prep_tasks:
-        if prep.bowl and (shared := bowl_colors.get(prep.bowl.lower())):
+        if (bowl_key := prep.bowl.strip().lower()) and (shared := bowl_colors.get(bowl_key)):
             prep.bowl_color = shared
 
     used_cstep: set[str] = set(used_step)

@@ -211,7 +211,6 @@ async def chat_stream(
         error_cls=GeminiError,
         transport=transport,
     ):
-        assert chunk is not None
         token_text, finish_reason = _extract_candidate_text(chunk)
         if token_text:
             yielded_any = True

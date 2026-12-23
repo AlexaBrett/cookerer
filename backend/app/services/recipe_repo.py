@@ -282,10 +282,13 @@ def delete_version_and_relink(db: Session, recipe_id: str, version_id: str) -> V
     locked = db.query(Recipe).filter(Recipe.id == recipe_id).update({Recipe.updated_at: utcnow()}, synchronize_session=False)
     if not locked:
         raise HTTPException(status_code=404, detail="Recipe not found.")
-    recipe, versions, target = load_recipe_and_version(db, recipe_id, version_id)
-    if len(versions) <= 1:
+    try:
+        recipe, versions, target = load_recipe_and_version(db, recipe_id, version_id)
+        if len(versions) <= 1:
+            raise HTTPException(status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead.")
+    except HTTPException:
         db.rollback()
-        raise HTTPException(status_code=400, detail="Cannot delete the only version of a recipe. Delete the recipe instead.")
+        raise
 
     by_id = {v.id: v for v in versions}
     remaining = [v for v in versions if v.id != target.id]

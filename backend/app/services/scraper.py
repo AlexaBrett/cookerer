@@ -6,7 +6,7 @@ import json
 import math
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 from app.schemas import IngredientItem, RecipeData, StepItem
 from app.services import safe_http
 from app.services.prep_planner import ensure_item_ids
+from app.services.safe_http import parse_http_url
 
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024  # 3 MB cap to prevent memory DoS
 MAX_EXTRACTED_CHARS = 16000
@@ -136,10 +137,18 @@ def _normalize_candidate_image_url(raw_url: Any, base_url: str = "") -> str | No
         return None
     try:
         resolved = urljoin(base_url, cleaned) if base_url else cleaned
-        parsed = urlparse(resolved)
+        normalized, _, _ = parse_http_url(resolved)
+        return normalized
     except ValueError:
         return None
-    return resolved if parsed.scheme in ("http", "https") and parsed.hostname else None
+
+
+def _parse_width(raw: Any) -> int:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
+        return int(raw)
+    if isinstance(raw, str) and (digits := raw.strip()).isascii() and digits.isdigit():
+        return int(digits)
+    return 0
 
 
 def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | None:
@@ -155,12 +164,7 @@ def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | No
                 candidates.append((0, url))
         elif isinstance(val, dict):
             if url := _normalize_candidate_image_url(val.get("url") or val.get("contentUrl"), base_url):
-                w = val.get("width")
-                width = (
-                    int(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w)
-                    else (int(w.strip()) if isinstance(w, str) and w.strip().isdigit() else 0)
-                )
-                candidates.append((width, url))
+                candidates.append((_parse_width(val.get("width")), url))
         elif isinstance(val, list):
             for entry in val:
                 _collect(entry, depth - 1)
@@ -215,6 +219,13 @@ def _parse_html_content_with_image(
     return text[:MAX_EXTRACTED_CHARS], None, meta_image
 
 
+def decode_html_bytes(raw_bytes: bytes, encoding: str) -> str:
+    try:
+        return raw_bytes.decode(encoding, errors="replace")
+    except LookupError:
+        return raw_bytes.decode("utf-8", errors="replace")
+
+
 async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, str]:
     """Fetch raw HTML and final resolved URL safely (IP-pinned, non-pooled across redirects, size-capped)."""
     headers = {
@@ -242,10 +253,7 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             "copy and paste the caption into the Paste Text tab instead."
         ) from exc
 
-    try:
-        return raw_bytes.decode(encoding, errors="replace"), final_url
-    except LookupError:
-        return raw_bytes.decode("utf-8", errors="replace"), final_url
+    return decode_html_bytes(raw_bytes, encoding), final_url
 
 
 async def fetch_url_with_image(
@@ -258,9 +266,3 @@ async def fetch_url_with_image(
 async def fetch_url_content(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, dict | None]:
     text, node, _ = await fetch_url_with_image(url, transport=transport)
     return text, node
-
-
-async def fetch_image_url_from_page(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> str | None:
-    html_doc, final_url = await _fetch_raw_html(url, transport=transport)
-    _, _, image_url = await asyncio.to_thread(_parse_html_content_with_image, html_doc, final_url, require_text=False)
-    return image_url

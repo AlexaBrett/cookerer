@@ -5,7 +5,7 @@ import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -84,7 +84,7 @@ class _PreparedTurn:
     summary: dict
     user_text: str
     user_msg_id: str = ""
-    user_created_at: datetime | None = None
+    user_created_at: datetime = field(default_factory=utcnow)
 
 
 def _clean_history_turns(turns) -> list[dict[str, str]]:
@@ -196,6 +196,7 @@ def _stream_chat_response(
     finalize_reply: Callable[[str], Awaitable[dict]],
     *,
     user_text: str = "",
+    finalize_error: str = "Failed to save chat reply.",
 ) -> StreamingResponse:
     async def event_stream():
         yield _sse({"type": "start", "user_message": user_msg_out, "context_summary": summary_dict})
@@ -223,9 +224,9 @@ def _stream_chat_response(
         except llm_client.LLMError as exc:
             yield _sse({"type": "error", "error": str(exc)})
             return
-        except Exception as exc:
+        except Exception:
             logger.exception("Unexpected error during chat stream")
-            yield _sse({"type": "error", "error": f"Unexpected stream error: {type(exc).__name__}"})
+            yield _sse({"type": "error", "error": "Unexpected error while streaming reply."})
             return
 
         if not (full_reply := "".join(collected).strip()):
@@ -233,9 +234,9 @@ def _stream_chat_response(
             return
         try:
             assistant_out = await finalize_reply(full_reply)
-        except Exception as exc:
-            logger.exception("Failed to persist chat reply")
-            yield _sse({"type": "error", "error": f"Failed to save reply: {type(exc).__name__}"})
+        except Exception:
+            logger.exception("Failed to finalize chat reply")
+            yield _sse({"type": "error", "error": finalize_error})
             return
         yield _sse({"type": "done", "assistant_message": assistant_out})
 
@@ -266,7 +267,6 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 @router.post("")
 async def send_chat_message(recipe_id: str, payload: ChatRequest):
     turn = await asyncio.to_thread(_prepare_turn, recipe_id, payload, isolated=False)
-    assert turn.user_created_at is not None
     return _stream_chat_response(
         turn.llm_cfg, turn.messages, turn.user_out, turn.summary,
         lambda reply: asyncio.to_thread(
@@ -286,5 +286,7 @@ async def send_update_chat_message(recipe_id: str, payload: UpdateChatRequest):
         return _ephemeral_chat_out(turn.recipe_id, turn.version_id, "assistant", reply, turn.model)
 
     return _stream_chat_response(
-        turn.llm_cfg, turn.messages, turn.user_out, turn.summary, _ephemeral_reply, user_text=turn.user_text
+        turn.llm_cfg, turn.messages, turn.user_out, turn.summary, _ephemeral_reply,
+        user_text=turn.user_text,
+        finalize_error="Failed to finalize chat reply.",
     )

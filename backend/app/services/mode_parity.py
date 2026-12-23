@@ -146,7 +146,7 @@ def _first_unused_prep(
     return None
 
 
-def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
+def preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
     """Restore stable prep_* IDs and metadata in two passes so ID-less items cannot steal explicit IDs."""
     if not existing:
         return updated
@@ -179,24 +179,40 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
     return out
 
 
+def _can_apply_prep_correction(
+    normalized: RecipeData,
+    corrected_prep: list[PrepTaskItem],
+    corrected_steps: list[StepItem] | None,
+    authoritative: AuthoritativeMode,
+) -> bool:
+    if corrected_prep or not normalized.prep_tasks:
+        return True
+    if authoritative != "cookbook" or not corrected_steps:
+        return False
+    return not any(sanitize_step_bowl_refs(s.text, set()) != s.text for s in corrected_steps)
+
+
 def _collect_audit_updates(
     normalized: RecipeData, audit: _ParityAuditEnvelope, authoritative: AuthoritativeMode
-) -> dict[str, object]:
+) -> tuple[dict[str, object], bool]:
     updates: dict[str, object] = {}
+    rejected_correction = False
     if authoritative in ("both", "cookbook"):
-        target_steps = audit.corrected_steps or normalized.steps
-        steps_still_use_bowls = any(sanitize_step_bowl_refs(s.text, set()) != s.text for s in target_steps)
-        allow_empty_prep = bool(audit.corrected_prep_tasks) or (
-            not steps_still_use_bowls
-            and (bool(audit.corrected_steps) or (authoritative == "cookbook" and not normalized.prep_tasks))
-        )
-        if audit.corrected_prep_tasks is not None and allow_empty_prep:
-            updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
+        if audit.corrected_prep_tasks is not None and _can_apply_prep_correction(
+            normalized, audit.corrected_prep_tasks, audit.corrected_steps, authoritative
+        ):
+            updates["prep_tasks"] = preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
         if audit.corrected_steps:
             updates["steps"] = preserve_step_ids(normalized.steps, audit.corrected_steps)
-    if authoritative in ("both", "mise_en_place") and audit.corrected_cookbook_steps:
-        updates["cookbook_steps"] = preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
-    return updates
+    elif audit.corrected_prep_tasks or audit.corrected_steps:
+        rejected_correction = True
+
+    if authoritative in ("both", "mise_en_place"):
+        if audit.corrected_cookbook_steps:
+            updates["cookbook_steps"] = preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
+    elif audit.corrected_cookbook_steps:
+        rejected_correction = True
+    return updates, rejected_correction
 
 
 async def verify_and_reconcile_modes(
@@ -231,9 +247,11 @@ async def verify_and_reconcile_modes(
     if audit.matches:
         return normalized, True, []
 
-    if not (updates := _collect_audit_updates(normalized, audit, authoritative)):
+    updates, rejected_correction = _collect_audit_updates(normalized, audit, authoritative)
+    if not updates:
         return normalized, False, audit.discrepancies
-    return ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates))), True, audit.discrepancies
+    reconciled = ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates)))
+    return reconciled, not rejected_correction, audit.discrepancies
 
 
 async def sync_recipe_modes(
@@ -269,7 +287,7 @@ async def sync_recipe_modes(
         candidate = sanitize_recipe_step_bowls(
             base.model_copy(
                 update={
-                    "prep_tasks": _preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
+                    "prep_tasks": preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
                     "steps": preserve_step_ids(base.steps, env.steps),
                     "mode_sync_stale": "",
                 }

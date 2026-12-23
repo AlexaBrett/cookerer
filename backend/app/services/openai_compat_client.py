@@ -10,11 +10,13 @@ import httpx
 from pydantic import BaseModel
 
 from app.services.llm_http import (
+    _HTTP_IO_ERRORS,
     LLMError,
     check_connection_from_lister,
     check_stream_completed,
     extract_api_error_message,
     parse_structured_json,
+    request_json,
     stream_sse_json,
     validate_printable_api_key,
 )
@@ -77,21 +79,17 @@ async def list_models(
     base_url: str, api_key: str = "", *, transport: httpx.AsyncBaseTransport | None = None
 ) -> list[dict[str, Any]]:
     safe_url, pinned_bases, clean_key, host_headers, extensions = await _prepare(base_url, api_key, transport)
-    try:
-        async with httpx.AsyncClient(**make_client_kwargs(httpx.Timeout(12.0), transport)) as client:
-            resp = await request_pinned(
-                client,
-                "GET",
-                pinned_bases,
-                "/models",
-                headers={**host_headers, **_headers(safe_url, clean_key, json_body=False)},
-                extensions=extensions,
-            )
-            if resp.status_code >= 300:
-                raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
-            payload = resp.json()
-    except (httpx.HTTPError, OSError, ValueError) as exc:
-        raise OpenAICompatError(f"Could not reach {safe_url} ({err_detail(exc)}).") from exc
+    payload = await request_json(
+        "GET",
+        pinned_bases,
+        path="/models",
+        headers={**host_headers, **_headers(safe_url, clean_key, json_body=False)},
+        extensions=extensions,
+        timeout=httpx.Timeout(12.0),
+        label=safe_url,
+        error_cls=OpenAICompatError,
+        transport=transport,
+    )
 
     raw_models = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(raw_models, list):
@@ -196,8 +194,11 @@ async def chat_structured(
                 )
             if resp.status_code >= 300:
                 raise OpenAICompatError(f"Endpoint returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}")
-            data = resp.json()
-    except (httpx.HTTPError, OSError, ValueError) as exc:
+            try:
+                data = resp.json()
+            except json.JSONDecodeError as exc:
+                raise OpenAICompatError(f"Endpoint returned invalid JSON ({err_detail(exc)}).") from exc
+    except _HTTP_IO_ERRORS as exc:
         raise OpenAICompatError(f"Failed calling {safe_url} ({err_detail(exc)}).") from exc
 
     if not isinstance(data, dict):

@@ -15,11 +15,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
 
 import httpx
 
 from app.services import gemini_client, whisper_client
+from app.services.safe_http import parse_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -76,15 +76,16 @@ def _finite_float(val: object) -> float | None:
     return None
 
 
+def _is_missing_ytdlp(stdout: str, stderr: str) -> bool:
+    return "no module named yt_dlp" in f"{stdout}\n{stderr}".lower()
+
+
 def _valid_http_url(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    cleaned = raw.strip()
     try:
-        parsed = urlparse(cleaned)
+        cleaned, _, _ = parse_http_url(raw)
+        return cleaned
     except ValueError:
         return None
-    return cleaned if parsed.scheme in ("http", "https") and parsed.hostname else None
 
 
 def _pick_thumbnail_url(info: dict) -> str | None:
@@ -111,9 +112,7 @@ def _copy_cookies_if_present(cookies_path: str, dest: Path) -> bool:
     return True
 
 
-async def _build_common_ytdlp_args(
-    tmpdir: Path, cookies_path: str | None, *, strict_cookies: bool
-) -> list[str]:
+async def _build_common_ytdlp_args(tmpdir: Path, cookies_path: str | None) -> list[str]:
     args = ["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "15"]
     if cookies_path:
         temp_cookies = tmpdir / "cookies.txt"
@@ -121,12 +120,10 @@ async def _build_common_ytdlp_args(
             if await asyncio.to_thread(_copy_cookies_if_present, cookies_path, temp_cookies):
                 args.extend(["--cookies", str(temp_cookies)])
         except OSError as exc:
-            if strict_cookies:
-                logger.exception("Failed to read cookies file")
-                raise CookiesReadError(
-                    "Could not read cookies file. Check file permissions on the mounted cookies.txt."
-                ) from exc
-            logger.warning("Could not read cookies file: %s", type(exc).__name__)
+            logger.exception("Failed to read cookies file")
+            raise CookiesReadError(
+                "Could not read cookies file. Check file permissions on the mounted cookies.txt."
+            ) from exc
     return args
 
 
@@ -135,30 +132,22 @@ async def _fetch_ytdlp_metadata(
     tmpdir: Path,
     cookies_path: str | None,
     runner: CommandRunner,
-    *,
-    strict: bool,
-) -> tuple[dict | None, list[str]]:
-    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path, strict_cookies=strict)
+) -> tuple[dict, list[str]]:
+    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path)
     rc, stdout, stderr = await runner(
         [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
         YTDLP_METADATA_TIMEOUT,
     )
     if rc != 0 or not stdout.strip():
-        if "no module named yt_dlp" in f"{stdout}\n{stderr}".lower():
+        if _is_missing_ytdlp(stdout, stderr):
             raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
-        if strict:
-            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
-        return None, common_args
+        raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
     try:
         info = json.loads(stdout)
     except json.JSONDecodeError as exc:
-        if strict:
-            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
-        return None, common_args
+        raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
     if not isinstance(info, dict):
-        if strict:
-            raise ValueError("yt-dlp returned unexpected metadata format.")
-        return None, common_args
+        raise ValueError("yt-dlp returned unexpected metadata format.")
     return info, common_args
 
 
@@ -183,13 +172,9 @@ async def extract_social_thumbnail_url(
         return None
     async with _async_tempdir("cookerer_thumb_") as tmpdir:
         info, _ = await _fetch_ytdlp_metadata(
-            cleaned_url, tmpdir, (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
+            cleaned_url, tmpdir, (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp
         )
-        return _pick_thumbnail_url(info) if info else None
-
-
-def _has_unsafe_url_chars(cleaned: str) -> bool:
-    return any(ch in cleaned for ch in ("\\", ";")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned)
+        return _pick_thumbnail_url(info)
 
 
 def _matches_social_host_path(host: str, path: str) -> bool:
@@ -200,21 +185,13 @@ def _matches_social_host_path(host: str, path: str) -> bool:
 
 def is_social_video_url(raw_url: str) -> bool:
     """Return True for allowlisted short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
-    cleaned = (raw_url or "").strip()
-    if not cleaned or _has_unsafe_url_chars(cleaned):
-        return False
     try:
-        parsed = urlparse(cleaned)
-        port = parsed.port
+        cleaned, parsed, port = parse_http_url(raw_url)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    if "\\" in cleaned or ";" in cleaned or port not in (None, 80, 443):
         return False
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return False
-    if port not in (None, 80, 443):
-        return False
-    return _matches_social_host_path(parsed.hostname.lower().rstrip("."), (parsed.path or "").lower())
+    return _matches_social_host_path((parsed.hostname or "").lower().rstrip("."), (parsed.path or "").lower())
 
 
 def caption_looks_like_recipe(caption: str) -> bool:
@@ -243,7 +220,7 @@ async def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
         pass
     try:
         await asyncio.wait_for(proc.wait(), timeout=5.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
 
 
@@ -262,7 +239,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
 
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         await _kill_process_group(proc)
         raise ValueError("Timed out while fetching social video metadata/audio.") from exc
     except BaseException:
@@ -272,7 +249,7 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
     rc = proc.returncode if proc.returncode is not None else 1
     stdout_s = stdout_b.decode("utf-8", errors="replace")
     stderr_s = stderr_b.decode("utf-8", errors="replace")
-    if rc != 0 and "no module named yt_dlp" in f"{stdout_s}\n{stderr_s}".lower():
+    if rc != 0 and _is_missing_ytdlp(stdout_s, stderr_s):
         raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
     return rc, stdout_s, stderr_s
 
@@ -287,7 +264,7 @@ def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | Non
             "Instagram/TikTok requested authentication or rate-limited this request. "
             f"Mount a cookies.txt file at {target} (see Settings) or paste the caption directly."
         )
-    if "no module named yt_dlp" in lower:
+    if _is_missing_ytdlp(stdout or "", stderr or ""):
         return "yt-dlp is not installed in the backend environment."
     lines = [ln.strip() for ln in (stderr or stdout or "").splitlines() if ln.strip()]
     snippet = lines[-1] if lines else "unknown error"
@@ -447,9 +424,7 @@ async def extract_social_recipe_text(
     cleaned_cookies = (cookies_path or "").strip() or None
 
     async with _async_tempdir("cookerer_reel_") as tmpdir:
-        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
-        if info is None:
-            raise ValueError("yt-dlp returned unexpected metadata format.")
+        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner)
 
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()

@@ -18,7 +18,32 @@ BROWSER_USER_AGENT = (
 )
 
 UrlResolver = Callable[[str], Awaitable[tuple[str, list[str], str, str]]]
-_BAD_ENDPOINT_URL_RE = re.compile(r"[?#;@\\\x00-\x1f\s]")
+_BAD_ENDPOINT_URL_RE = re.compile(r"[?#;@\\\x00-\x1f\x7f\s]")
+
+
+def has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def parse_http_url(raw: object, *, allow_credentials: bool = False) -> tuple[str, ParseResult, int | None]:
+    """Validate a strict http(s) URL string; return (cleaned, parsed, port) or raise ValueError."""
+    if not isinstance(raw, str):
+        raise ValueError("URL must be a string.")
+    cleaned = raw.strip()
+    if not cleaned or has_control_chars(cleaned) or any(ch.isspace() for ch in cleaned):
+        raise ValueError("URL must not contain whitespace or control characters.")
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("URL must use http:// or https:// with a valid host and port.") from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("URL must use http:// or https:// with a valid host.")
+    if not allow_credentials and ("@" in parsed.netloc or parsed.username is not None or parsed.password is not None):
+        raise ValueError("URL must not include embedded credentials.")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("URL port must be between 1 and 65535.")
+    return cleaned, parsed, port
 
 
 def err_detail(exc: Exception) -> str:
@@ -200,22 +225,17 @@ async def resolve_pinned_endpoint(
 
 async def resolve_and_pin_public_url(url: str) -> tuple[str, list[str], str, str]:
     """Validate URL + resolved IPs and return (original_url, pinned_ip_urls, host_header, ascii_sni)."""
-    cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Please enter a valid http:// or https:// URL.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("URLs with embedded credentials are not allowed.")
-    explicit_port = _parse_valid_port(parsed, "URL")
+    cleaned, parsed, explicit_port = parse_http_url(url)
+    hostname = parsed.hostname or ""
     default_port = 443 if parsed.scheme == "https" else 80
     port = explicit_port if explicit_port is not None else default_port
     ascii_sni, ips = await _resolve_allowed_ips(
-        parsed.hostname,
+        hostname,
         port,
         is_allowed=is_public_routable_ip,
         blocked_error="URLs pointing to private, loopback, multicast, or internal network addresses are blocked.",
-        invalid_host_error=f"Invalid hostname '{parsed.hostname}'.",
-        unresolved_error=f"Could not resolve hostname '{parsed.hostname}'.",
+        invalid_host_error=f"Invalid hostname '{hostname}'.",
+        unresolved_error=f"Could not resolve hostname '{hostname}'.",
     )
     port_suffix = f":{explicit_port}" if explicit_port is not None else ""
     host_port = f":{explicit_port}" if (explicit_port is not None and explicit_port != default_port) else ""
@@ -323,6 +343,10 @@ def detect_image_extension(raw_bytes: bytes) -> str | None:
     return None
 
 
+def _allows_image_type(allowed_content_types: tuple[str, ...] | None) -> bool:
+    return allowed_content_types is None or any(ct.startswith("image/") for ct in allowed_content_types)
+
+
 async def _read_capped_response(
     resp: httpx.Response,
     max_bytes: int,
@@ -336,14 +360,14 @@ async def _read_capped_response(
         raise UnsupportedContentTypeError(ctype, expected_label)
     chunks: list[bytes] = []
     total_bytes = 0
-    checked_headerless = False
+    reject_headerless_image = not ctype and not _allows_image_type(allowed_content_types)
     async for chunk in resp.aiter_bytes(chunk_size=65536):
         total_bytes += len(chunk)
         if total_bytes > max_bytes:
             raise oversize_exc_factory() if oversize_exc_factory else ValueError(f"Response exceeds the {max_bytes} byte limit.")
         chunks.append(chunk)
-        if allowed_content_types is not None and not ctype and not checked_headerless and total_bytes >= 12:
-            checked_headerless = True
+        if reject_headerless_image and total_bytes >= 12:
+            reject_headerless_image = False
             if detect_image_extension(b"".join(chunks)[:12]) is not None:
                 raise UnsupportedContentTypeError("application/octet-stream", expected_label)
     return b"".join(chunks), (resp.encoding or "utf-8")
@@ -375,6 +399,8 @@ async def _fetch_single_hop(
                     resp, max_bytes, allowed_content_types, oversize_exc_factory, expected_label
                 )
                 return body, orig_url, encoding
+        except httpx.InvalidURL as exc:
+            raise ValueError("URL must use http:// or https:// with a valid host and path.") from exc
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             last_connect_err = exc
     if last_connect_err is not None:
@@ -407,35 +433,28 @@ async def fetch_public_bytes(
         # Disable keep-alive pooling so redirect hops sharing a CDN IP negotiate fresh TLS/SNI
         client_kwargs["limits"] = httpx.Limits(max_keepalive_connections=0)
 
-    async def _run() -> tuple[bytes, str, str]:
-        nonlocal current_url, active_referer_fn
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            for _ in range(max_redirects + 1):
-                _check_pre_dns_hop(current_url, allowed_ports)
-                orig_url, pinned_urls, host_header, ascii_sni = await active_resolver(current_url)
-                req_headers = {**headers, "Host": host_header}
-                if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
-                    req_headers["Referer"] = safe_ref
+    async with asyncio.timeout(wall_timeout_seconds), httpx.AsyncClient(**client_kwargs) as client:
+        for _ in range(max_redirects + 1):
+            _check_pre_dns_hop(current_url, allowed_ports)
+            orig_url, pinned_urls, host_header, ascii_sni = await active_resolver(current_url)
+            req_headers = {**headers, "Host": host_header}
+            if active_referer_fn is not None and (safe_ref := active_referer_fn(orig_url)):
+                req_headers["Referer"] = safe_ref
 
-                hop_result = await _fetch_single_hop(
-                    client,
-                    orig_url,
-                    pinned_urls,
-                    req_headers,
-                    ascii_sni,
-                    max_bytes=max_bytes,
-                    allowed_content_types=allowed_content_types,
-                    oversize_exc_factory=oversize_exc_factory,
-                    expected_label=expected_label,
-                )
-                if isinstance(hop_result, str):
-                    client.cookies.clear()
-                    active_referer_fn, current_url = None, hop_result
-                    continue
-                return hop_result
-        raise ValueError("Too many redirects while fetching URL.")
-
-    if wall_timeout_seconds is not None:
-        async with asyncio.timeout(wall_timeout_seconds):
-            return await _run()
-    return await _run()
+            hop_result = await _fetch_single_hop(
+                client,
+                orig_url,
+                pinned_urls,
+                req_headers,
+                ascii_sni,
+                max_bytes=max_bytes,
+                allowed_content_types=allowed_content_types,
+                oversize_exc_factory=oversize_exc_factory,
+                expected_label=expected_label,
+            )
+            if isinstance(hop_result, str):
+                client.cookies.clear()
+                active_referer_fn, current_url = None, hop_result
+                continue
+            return hop_result
+    raise ValueError("Too many redirects while fetching URL.")

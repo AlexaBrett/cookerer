@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Any
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -32,7 +30,6 @@ from app.schemas import (
     HealthOut,
     LivenessOut,
     LLMHealthInfo,
-    OllamaHealthInfo,
     OllamaModelsOut,
     SettingsOut,
     SettingsUpdate,
@@ -46,15 +43,9 @@ from app.services import (
     openai_compat_client,
     whisper_client,
 )
+from app.services.safe_http import parse_http_url
 
 router = APIRouter(tags=["settings"])
-
-_PROVIDER_LABELS = {
-    "ollama": "Ollama",
-    "gemini": "Gemini",
-    "openai_compatible": "OpenAI-Compatible",
-    "anthropic": "Anthropic Claude",
-}
 
 
 def _read_effective_whisper_config() -> tuple[str, str, str]:
@@ -83,16 +74,13 @@ def _validate_422(fn: Callable[[str], str], value: str) -> str:
 
 def _same_origin(url_a: str, url_b: str) -> bool:
     try:
-        pa, pb = urlparse(url_a), urlparse(url_b)
-        if pa.scheme not in ("http", "https") or pb.scheme not in ("http", "https"):
-            return False
-        if not pa.hostname or not pb.hostname:
-            return False
-        port_a = pa.port or (443 if pa.scheme == "https" else 80)
-        port_b = pb.port or (443 if pb.scheme == "https" else 80)
+        _, pa, port_a = parse_http_url(url_a)
+        _, pb, port_b = parse_http_url(url_b)
     except ValueError:
         return False
-    return pa.scheme == pb.scheme and pa.hostname.lower() == pb.hostname.lower() and port_a == port_b
+    eff_a = port_a or (443 if pa.scheme == "https" else 80)
+    eff_b = port_b or (443 if pb.scheme == "https" else 80)
+    return pa.scheme == pb.scheme and (pa.hostname or "").lower() == (pb.hostname or "").lower() and eff_a == eff_b
 
 
 @router.get("/health/live", response_model=LivenessOut)
@@ -115,25 +103,6 @@ async def health_check():
         )
         or (cfg.provider == "openai_compatible" and bool(active_model) and len(models) == 0)
     )
-    ollama_payload = (
-        OllamaHealthInfo(
-            base_url=cfg.ollama_base_url,
-            model=cfg.ollama_model,
-            reachable=reachable,
-            models_count=len(models),
-            model_available=model_available,
-            error=error,
-        )
-        if cfg.provider == "ollama"
-        else OllamaHealthInfo(
-            base_url=cfg.ollama_base_url,
-            model=cfg.ollama_model,
-            reachable=False,
-            models_count=0,
-            model_available=False,
-            error=f"Active provider is {_PROVIDER_LABELS.get(cfg.provider, cfg.provider)}.",
-        )
-    )
     return HealthOut(
         llm=LLMHealthInfo(
             provider=cfg.provider,
@@ -144,7 +113,6 @@ async def health_check():
             model_available=model_available,
             error=error,
         ),
-        ollama=ollama_payload,
     )
 
 
@@ -273,39 +241,18 @@ async def list_ollama_models(base_url: str | None = None):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-async def _test_cloud_key_provider(
-    payload: ApiKeyTestRequest | None,
-    *,
-    label: str,
-    config_attr: str,
-    validator: Callable[[str], str],
-    lister: Callable[[str], Any],
-    error_cls: type[Exception],
-    response_cls: type[CloudModelsTestOut[Any]],
-) -> CloudModelsTestOut[Any]:
-    provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or getattr(await asyncio.to_thread(read_effective_llm_config), config_attr)
-    if not target_key:
-        raise HTTPException(status_code=422, detail=f"{label} API key is not configured.")
-    target_key = _validate_422(validator, target_key)
-    try:
-        return response_cls(models=await lister(target_key))
-    except error_cls as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
 @router.post("/settings/gemini/test", response_model=CloudModelsTestOut[GeminiModelInfo])
 async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
-    return await _test_cloud_key_provider(
-        payload,
-        label="Gemini",
-        config_attr="gemini_api_key",
-        validator=gemini_client.validate_api_key_format,
-        lister=gemini_client.list_models,
-        error_cls=gemini_client.GeminiError,
-        response_cls=CloudModelsTestOut[GeminiModelInfo],
-    )
+    provided = payload.api_key.strip() if payload and payload.api_key else ""
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).gemini_api_key
+    if not target_key:
+        raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
+    target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
+    try:
+        return CloudModelsTestOut[GeminiModelInfo](models=await gemini_client.list_models(target_key))
+    except gemini_client.GeminiError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/settings/openai/test", response_model=EndpointModelsTestOut)
@@ -331,15 +278,15 @@ async def test_openai_connection(payload: EndpointTestRequest | None = None):
 @router.post("/settings/anthropic/test", response_model=CloudModelsTestOut[AnthropicModelInfo])
 async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
-    return await _test_cloud_key_provider(
-        payload,
-        label="Anthropic",
-        config_attr="anthropic_api_key",
-        validator=anthropic_client.validate_api_key_format,
-        lister=anthropic_client.list_models,
-        error_cls=anthropic_client.AnthropicError,
-        response_cls=CloudModelsTestOut[AnthropicModelInfo],
-    )
+    provided = payload.api_key.strip() if payload and payload.api_key else ""
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).anthropic_api_key
+    if not target_key:
+        raise HTTPException(status_code=422, detail="Anthropic API key is not configured.")
+    target_key = _validate_422(anthropic_client.validate_api_key_format, target_key)
+    try:
+        return CloudModelsTestOut[AnthropicModelInfo](models=await anthropic_client.list_models(target_key))
+    except anthropic_client.AnthropicError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/settings/whisper/test", response_model=WhisperTestOut)

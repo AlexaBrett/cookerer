@@ -200,7 +200,9 @@ async def draft_version(recipe_id: str, payload: DraftVersionRequest) -> DraftVe
         temperature=0.2,
     )
 
-    proposed, _, _ = await mode_parity.verify_and_reconcile_modes(llm_cfg, envelope.proposed_data, authoritative="both")
+    proposed, parity_verified, parity_notes = await mode_parity.verify_and_reconcile_modes(
+        llm_cfg, envelope.proposed_data, authoritative="both"
+    )
     proposed = proposed.model_copy(update={"mode_sync_stale": ""})
     diff = compute_recipe_diff(base_data, proposed)
 
@@ -212,4 +214,6 @@ async def draft_version(recipe_id: str, payload: DraftVersionRequest) -> DraftVe
         change_summary=envelope.change_summary.strip(),
         diff=diff,
         incremental_diff=compute_recipe_diff(clean_draft, proposed) if clean_draft is not None else None,
+        parity_verified=parity_verified,
+        parity_notes=parity_notes,
     )

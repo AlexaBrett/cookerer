@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import app.db as db_module
 from app.config import settings
 from app.services import safe_http, scraper, social_extractor
-from app.services.safe_http import detect_image_extension
+from app.services.safe_http import detect_image_extension, parse_http_url
 
 logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB cap
@@ -36,13 +36,19 @@ class StorageError(RuntimeError):
     """Raised when writing an image to local server storage fails."""
 
 
-class _UnsupportedImageFormatError(ValueError):
-    """Raised when fetched bytes do not match JPEG/PNG/WebP/GIF magic headers."""
-
-
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp|gif)$")
 _EXT_TO_MEDIA_TYPE = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
 _DIRECT_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+_WEB_OR_IMAGE_CONTENT_TYPES = (
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/octet-stream",
+)
 _MEMORY_FALLBACK_DIR: Path | None = None
 _LAST_PRUNE_MONOTONIC: float = 0.0
 _PRUNE_INTERVAL_SECONDS = 3600.0
@@ -123,13 +129,12 @@ def _safe_referer_origin(referer_url: str | None, target_url: str) -> str | None
     if not referer_url:
         return None
     try:
-        ref = urlparse(referer_url.strip())
-        if ref.scheme not in ("http", "https") or not ref.hostname:
+        _, ref, port = parse_http_url(referer_url, allow_credentials=True)
+        _, target, _ = parse_http_url(target_url, allow_credentials=True)
+        if ref.scheme == "https" and target.scheme == "http":
             return None
-        if ref.scheme == "https" and urlparse(target_url.strip()).scheme == "http":
-            return None
-        ascii_host, port = ref.hostname.encode("idna").decode("ascii"), ref.port
-    except ValueError:
+        ascii_host = (ref.hostname or "").encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
         return None
     host = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
     default_port = 80 if ref.scheme == "http" else 443
@@ -230,29 +235,48 @@ def _looks_like_direct_image_url(url: str) -> bool:
 async def _fetch_thumbnail_from_web_or_image(
     cleaned: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> str:
-    tried_direct = _looks_like_direct_image_url(cleaned)
-    if tried_direct:
-        try:
-            return await download_and_store_image(cleaned, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
-        except _UnsupportedImageFormatError:
-            # URLs like Wikimedia Commons File:Pasta.jpg return an HTML page rather than raw bytes
-            pass
-
+    """Fetch a URL once: store directly if bytes are a valid raster image, else extract page image URL."""
+    headers = {
+        "User-Agent": safe_http.BROWSER_USER_AGENT,
+        "Accept": "image/webp,image/jpeg,image/png,image/gif,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
     try:
-        download_target = await scraper.fetch_image_url_from_page(cleaned, transport=transport)
+        raw_bytes, final_url, encoding = await safe_http.fetch_public_bytes(
+            cleaned,
+            headers=headers,
+            max_bytes=MAX_IMAGE_BYTES,
+            max_redirects=MAX_IMAGE_REDIRECTS,
+            timeout_seconds=12.0,
+            wall_timeout_seconds=IMAGE_DOWNLOAD_WALL_TIMEOUT,
+            allowed_ports=_ALLOWED_IMAGE_PORTS,
+            allowed_content_types=_WEB_OR_IMAGE_CONTENT_TYPES,
+            expected_label="an image or recipe webpage",
+            oversize_exc_factory=lambda: ImageTooLargeError("Recipe image exceeds the 5 MB limit."),
+            transport=transport,
+        )
     except safe_http.UnsupportedContentTypeError as exc:
         if exc.content_type.startswith("image/svg"):
             raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
-        if exc.content_type.startswith("image/") or exc.content_type == "application/octet-stream":
-            if tried_direct:
-                raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).") from exc
-            download_target = cleaned
-        else:
-            raise
+        raise
+    except TimeoutError as exc:
+        raise TimeoutError("Timed out while downloading recipe image.") from exc
+    except (httpx.HTTPError, OSError) as exc:
+        raise ValueError(f"Could not download recipe image ({type(exc).__name__}).") from exc
 
+    if detect_image_extension(raw_bytes) is not None:
+        return await store_image_bytes(raw_bytes)
+    if len(raw_bytes) > scraper.MAX_RESPONSE_BYTES:
+        raise ValueError("Page is too large to scrape (>3 MB).")
+    html_doc = scraper.decode_html_bytes(raw_bytes, encoding)
+    _, _, download_target = await asyncio.to_thread(
+        scraper._parse_html_content_with_image, html_doc, final_url, require_text=False
+    )
     if not download_target:
+        if _looks_like_direct_image_url(cleaned) or not html_doc.lstrip().startswith("<"):
+            raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).")
         raise ValueError("No recipe image was found on that page.")
-    return await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
+    return await download_and_store_image(download_target, referer=final_url, transport=transport)
 
 
 async def fetch_and_store_thumbnail_from_url(
@@ -269,7 +293,7 @@ async def fetch_and_store_thumbnail_from_url(
         download_target = await social_extractor.extract_social_thumbnail_url(cleaned, cookies_path=cookies_path)
         if not download_target:
             raise ValueError("No thumbnail image was found for that video link.")
-        return await download_and_store_image(download_target, referer=cleaned, transport=transport, raise_on_error=True)  # type: ignore[return-value]
+        return await download_and_store_image(download_target, referer=cleaned, transport=transport)
 
     return await _fetch_thumbnail_from_web_or_image(cleaned, transport=transport)
 
@@ -279,16 +303,10 @@ async def download_and_store_image(
     *,
     referer: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-    raise_on_error: bool = False,
-) -> str | None:
+) -> str:
     """Download a public image URL safely (IP-pinned, wall-timed, size-capped, magic-byte checked)."""
-    def _fail(exc: Exception) -> None:
-        if raise_on_error:
-            raise exc
-
     if not (current_url := (image_url or "").strip()):
-        _fail(ValueError("No image URL found on this page."))
-        return None
+        raise ValueError("No image URL found on this page.")
 
     headers = {
         "User-Agent": safe_http.BROWSER_USER_AGENT,
@@ -308,25 +326,17 @@ async def download_and_store_image(
             referer_fn=(lambda target: _safe_referer_origin(referer, target)) if referer else None,
             transport=transport,
         )
-    except TimeoutError:
-        _fail(ValueError("Timed out while downloading recipe image."))
-        return None
-    except ValueError as exc:
-        _fail(exc)
-        return None
+    except TimeoutError as exc:
+        raise TimeoutError("Timed out while downloading recipe image.") from exc
     except (httpx.HTTPError, OSError) as exc:
-        _fail(ValueError(f"Could not download recipe image ({type(exc).__name__})."))
-        return None
+        raise ValueError(f"Could not download recipe image ({type(exc).__name__}).") from exc
 
     if not raw_bytes:
-        _fail(ValueError("Downloaded image was empty."))
-        return None
+        raise ValueError("Downloaded image was empty.")
     if (ext := detect_image_extension(raw_bytes)) is None:
-        _fail(_UnsupportedImageFormatError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF)."))
-        return None
+        raise ValueError("URL did not return a supported image format (JPEG, PNG, WebP, or GIF).")
     try:
         return await asyncio.to_thread(_write_image_atomic, raw_bytes, ext)
-    except OSError:
+    except OSError as exc:
         logger.exception("Failed to write downloaded recipe image")
-        _fail(StorageError("Could not save recipe image."))
-        return None
+        raise StorageError("Could not save recipe image.") from exc

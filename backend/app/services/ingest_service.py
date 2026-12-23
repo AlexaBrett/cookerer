@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from urllib.parse import urlparse
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -37,6 +36,7 @@ from app.services import (
 )
 from app.services.context_builder import format_recipe_markdown
 from app.services.prep_planner import ensure_item_ids, get_bowl_letter_map, sanitize_step_bowl_refs
+from app.services.safe_http import parse_http_url
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
@@ -116,13 +116,10 @@ def _merge_bowl_annotated_steps(
 def _match_auto_audio_model(base_url: str) -> str:
     """Return auto-transcription model only for strict HTTPS standard-port OpenAI/Groq origins."""
     try:
-        parsed = urlparse((base_url or "").strip())
-        port = parsed.port
+        _, parsed, port = parse_http_url(base_url)
     except ValueError:
         return ""
     if parsed.scheme != "https" or port not in (None, 443):
-        return ""
-    if parsed.username is not None or parsed.password is not None:
         return ""
     host = (parsed.hostname or "").lower().rstrip(".")
     return _AUTO_AUDIO_MODEL_BY_HOST.get(host, "")
@@ -187,30 +184,28 @@ async def _extract_url_source(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except social_extractor.CookiesReadError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    except OSError as exc:
-        logger.exception("URL extraction failed with OSError")
-        raise HTTPException(status_code=500, detail="Could not read server files while extracting recipe.") from exc
 
 
 async def _fetch_thumbnail_best_effort(
     candidate_image_url: str | None, source_url: str | None, source_type: str
 ) -> str | None:
     await asyncio.to_thread(image_store.prune_orphaned_images_from_db)
-    if candidate_image_url:
-        return await image_store.download_and_store_image(candidate_image_url, referer=source_url)
-    if source_url and source_type == "paste":
-        try:
+    try:
+        if candidate_image_url:
+            return await image_store.download_and_store_image(candidate_image_url, referer=source_url)
+        if source_url and source_type == "paste":
             return await image_store.fetch_and_store_thumbnail_from_url(
                 source_url, cookies_path=settings.ytdlp_cookies_path
             )
-        except (
-            ValueError,
-            OSError,
-            image_store.StorageError,
-            social_extractor.DependencyUnavailableError,
-        ) as exc:
-            logger.warning("Optional thumbnail fetch failed for %s: %s", source_url, exc)
-            return None
+    except (
+        ValueError,
+        TimeoutError,
+        OSError,
+        image_store.StorageError,
+        social_extractor.DependencyUnavailableError,
+        social_extractor.CookiesReadError,
+    ) as exc:
+        logger.warning("Optional thumbnail fetch failed for %s: %s", candidate_image_url or source_url, exc)
     return None
 
 
@@ -249,7 +244,9 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
     )
     returned_image = False
 
-    async def _build_response(method: str, data: RecipeData) -> IngestParseResponse:
+    async def _build_response(
+        method: str, data: RecipeData, *, parity_verified: bool = True, parity_notes: list[str] | None = None
+    ) -> IngestParseResponse:
         nonlocal returned_image
         fname = await thumb_task if thumb_task is not None else None
         returned_image = True
@@ -261,6 +258,8 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
             image_filename=fname,
             image_url=image_store.image_url_for(fname),
             data=data,
+            parity_verified=parity_verified,
+            parity_notes=parity_notes or [],
         )
 
     try:
@@ -272,10 +271,15 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
         )
         prefix = social_method or ("jsonld" if jsonld_node else "")
         method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
-        reconciled, _, _ = await mode_parity.verify_and_reconcile_modes(
+        reconciled, parity_verified, parity_notes = await mode_parity.verify_and_reconcile_modes(
             llm_cfg, parsed, original_source=raw_text, authoritative="both"
         )
-        return await _build_response(method, reconciled.model_copy(update={"mode_sync_stale": ""}))
+        return await _build_response(
+            method,
+            reconciled.model_copy(update={"mode_sync_stale": ""}),
+            parity_verified=parity_verified,
+            parity_notes=parity_notes,
+        )
     except llm_client.LLMError as exc:
         if jsonld_node is not None:
             try:
@@ -284,7 +288,7 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
                 raise HTTPException(
                     status_code=422, detail=f"AI provider unavailable and JSON-LD fallback failed: {fb_exc}"
                 ) from fb_exc
-            return await _build_response("jsonld_fallback", fallback_data)
+            return await _build_response("jsonld_fallback", fallback_data, parity_verified=False)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
         await _cleanup_thumbnail_task(thumb_task, returned_image)
@@ -305,21 +309,23 @@ async def generate_mise_en_place_for_recipe(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     base = ensure_item_ids(data)
-    effective_prep = envelope.prep_tasks or base.prep_tasks
+    effective_prep = (
+        mode_parity.preserve_prep_task_metadata(base.prep_tasks, envelope.prep_tasks)
+        if envelope.prep_tasks
+        else base.prep_tasks
+    )
     merged_steps = _merge_bowl_annotated_steps(base.steps, envelope.steps, set(get_bowl_letter_map(effective_prep).values()))
-    candidate = ensure_item_ids(
-        base.model_copy(
-            update={
-                "prep_tasks": effective_prep,
-                "steps": merged_steps if merged_steps is not None else base.steps,
-                "cookbook_steps": (
-                    mode_parity.preserve_step_ids(base.cookbook_steps, envelope.cookbook_steps)
-                    if envelope.cookbook_steps
-                    else base.cookbook_steps
-                ),
-                "mode_sync_stale": "",
-            }
-        )
+    candidate = base.model_copy(
+        update={
+            "prep_tasks": effective_prep,
+            "steps": merged_steps if merged_steps is not None else base.steps,
+            "cookbook_steps": (
+                mode_parity.preserve_step_ids(base.cookbook_steps, envelope.cookbook_steps)
+                if envelope.cookbook_steps
+                else base.cookbook_steps
+            ),
+            "mode_sync_stale": "",
+        }
     )
     reconciled, parity_verified, parity_notes = await mode_parity.verify_and_reconcile_modes(
         llm_cfg, candidate, original_source=recipe_md, authoritative="both"
