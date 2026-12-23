@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -9,15 +10,30 @@ import shutil
 import signal
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
 
 import httpx
 
 from app.services import gemini_client, whisper_client
+from app.services.safe_http import parse_http_url
+
+logger = logging.getLogger(__name__)
+
+
+class DependencyUnavailableError(RuntimeError):
+    """Raised when a required server dependency (e.g. yt-dlp) is missing."""
+
+
+class CookiesReadError(RuntimeError):
+    """Raised when a mounted cookies.txt file cannot be read on the server."""
+
+
+class SocialTimeoutError(ValueError):
+    """Raised when yt-dlp metadata/audio extraction times out."""
 
 MAX_VIDEO_DURATION_SECONDS = 600  # 10 minutes max for recipe reels/shorts
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB cap
@@ -59,17 +75,25 @@ class SocialExtractionResult:
 
 
 def _finite_float(val: object) -> float | None:
-    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
-        return float(val)
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        try:
+            f = float(val)
+        except OverflowError:
+            return None
+        return f if math.isfinite(f) else None
     return None
 
 
+def _is_missing_ytdlp(stdout: str, stderr: str) -> bool:
+    return "no module named yt_dlp" in f"{stdout}\n{stderr}".lower()
+
+
 def _valid_http_url(raw: object) -> str | None:
-    if not isinstance(raw, str):
+    try:
+        cleaned, _, _ = parse_http_url(raw)
+        return cleaned
+    except ValueError:
         return None
-    cleaned = raw.strip()
-    parsed = urlparse(cleaned)
-    return cleaned if parsed.scheme in ("http", "https") and parsed.netloc else None
 
 
 def _pick_thumbnail_url(info: dict) -> str | None:
@@ -89,21 +113,25 @@ def _pick_thumbnail_url(info: dict) -> str | None:
     return best_url if best_w > 0 else candidates[-1][1]
 
 
-async def _build_common_ytdlp_args(
-    tmpdir: Path, cookies_path: str | None, *, strict_cookies: bool
-) -> list[str]:
+def _copy_cookies_if_present(cookies_path: str, dest: Path) -> bool:
+    if not Path(cookies_path).is_file():
+        return False
+    shutil.copyfile(cookies_path, dest)
+    return True
+
+
+async def _build_common_ytdlp_args(tmpdir: Path, cookies_path: str | None) -> list[str]:
     args = ["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "15"]
-    if cookies_path and Path(cookies_path).is_file():
+    if cookies_path:
         temp_cookies = tmpdir / "cookies.txt"
         try:
-            await asyncio.to_thread(shutil.copyfile, cookies_path, temp_cookies)
-            args.extend(["--cookies", str(temp_cookies)])
+            if await asyncio.to_thread(_copy_cookies_if_present, cookies_path, temp_cookies):
+                args.extend(["--cookies", str(temp_cookies)])
         except OSError as exc:
-            if strict_cookies:
-                raise ValueError(
-                    f"Could not read cookies file at {cookies_path} ({type(exc).__name__}). "
-                    "Check file permissions on the mounted cookies.txt."
-                ) from exc
+            logger.exception("Failed to read cookies file")
+            raise CookiesReadError(
+                "Could not read cookies file. Check file permissions on the mounted cookies.txt."
+            ) from exc
     return args
 
 
@@ -112,29 +140,32 @@ async def _fetch_ytdlp_metadata(
     tmpdir: Path,
     cookies_path: str | None,
     runner: CommandRunner,
-    *,
-    strict: bool,
-) -> tuple[dict | None, list[str]]:
-    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path, strict_cookies=strict)
+) -> tuple[dict, list[str]]:
+    common_args = await _build_common_ytdlp_args(tmpdir, cookies_path)
     rc, stdout, stderr = await runner(
         [*common_args, "--dump-single-json", "--skip-download", "--", cleaned_url],
         YTDLP_METADATA_TIMEOUT,
     )
     if rc != 0 or not stdout.strip():
-        if strict:
-            raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
-        return None, common_args
+        if _is_missing_ytdlp(stdout, stderr):
+            raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
+        raise ValueError(_friendly_ytdlp_error(stderr, stdout, cookies_path=cookies_path))
     try:
         info = json.loads(stdout)
     except json.JSONDecodeError as exc:
-        if strict:
-            raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
-        return None, common_args
+        raise ValueError("yt-dlp returned malformed metadata JSON for this link.") from exc
     if not isinstance(info, dict):
-        if strict:
-            raise ValueError("yt-dlp returned unexpected metadata format.")
-        return None, common_args
+        raise ValueError("yt-dlp returned unexpected metadata format.")
     return info, common_args
+
+
+@asynccontextmanager
+async def _async_tempdir(prefix: str) -> AsyncIterator[Path]:
+    tmp_str = await asyncio.to_thread(tempfile.mkdtemp, prefix=prefix)
+    try:
+        yield Path(tmp_str)
+    finally:
+        await asyncio.to_thread(shutil.rmtree, tmp_str, ignore_errors=True)
 
 
 async def extract_social_thumbnail_url(
@@ -147,15 +178,11 @@ async def extract_social_thumbnail_url(
     cleaned_url = (url or "").strip()
     if not is_social_video_url(cleaned_url):
         return None
-    with tempfile.TemporaryDirectory(prefix="cookerer_thumb_") as tmp_str:
+    async with _async_tempdir("cookerer_thumb_") as tmpdir:
         info, _ = await _fetch_ytdlp_metadata(
-            cleaned_url, Path(tmp_str), (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp, strict=False
+            cleaned_url, tmpdir, (cookies_path or "").strip() or None, run_cmd or _default_run_ytdlp
         )
-        return _pick_thumbnail_url(info) if info else None
-
-
-def _has_unsafe_url_chars(cleaned: str) -> bool:
-    return any(ch in cleaned for ch in ("\\", ";")) or any(ch.isspace() or ord(ch) < 32 for ch in cleaned)
+        return _pick_thumbnail_url(info)
 
 
 def _matches_social_host_path(host: str, path: str) -> bool:
@@ -166,20 +193,13 @@ def _matches_social_host_path(host: str, path: str) -> bool:
 
 def is_social_video_url(raw_url: str) -> bool:
     """Return True for allowlisted short-form social video URLs (Instagram Reels/Posts, TikTok, YT Shorts)."""
-    cleaned = (raw_url or "").strip()
-    if not cleaned or _has_unsafe_url_chars(cleaned):
-        return False
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return False
     try:
-        if parsed.port not in (None, 80, 443):
-            return False
+        cleaned, parsed, port = parse_http_url(raw_url)
     except ValueError:
         return False
-    return _matches_social_host_path(parsed.hostname.lower().rstrip("."), (parsed.path or "").lower())
+    if "\\" in cleaned or ";" in cleaned or port not in (None, 80, 443):
+        return False
+    return _matches_social_host_path((parsed.hostname or "").lower().rstrip("."), (parsed.path or "").lower())
 
 
 def caption_looks_like_recipe(caption: str) -> bool:
@@ -208,7 +228,7 @@ async def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
         pass
     try:
         await asyncio.wait_for(proc.wait(), timeout=5.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
 
 
@@ -221,24 +241,25 @@ async def _default_run_ytdlp(args: list[str], timeout: float) -> tuple[int, str,
             start_new_session=(os.name == "posix"),
         )
     except FileNotFoundError as exc:
-        raise ValueError(
+        raise DependencyUnavailableError(
             "yt-dlp is not installed on the server. Rebuild the container or install yt-dlp."
         ) from exc
 
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         await _kill_process_group(proc)
-        raise ValueError("Timed out while fetching social video metadata/audio.") from exc
+        raise SocialTimeoutError("Timed out while fetching social video metadata/audio.") from exc
     except BaseException:
         await _kill_process_group(proc)
         raise
 
-    return (
-        proc.returncode if proc.returncode is not None else 1,
-        stdout_b.decode("utf-8", errors="replace"),
-        stderr_b.decode("utf-8", errors="replace"),
-    )
+    rc = proc.returncode if proc.returncode is not None else 1
+    stdout_s = stdout_b.decode("utf-8", errors="replace")
+    stderr_s = stderr_b.decode("utf-8", errors="replace")
+    if rc != 0 and _is_missing_ytdlp(stdout_s, stderr_s):
+        raise DependencyUnavailableError("yt-dlp is not installed in the backend environment.")
+    return rc, stdout_s, stderr_s
 
 
 def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | None = None) -> str:
@@ -251,41 +272,45 @@ def _friendly_ytdlp_error(stderr: str, stdout: str = "", cookies_path: str | Non
             "Instagram/TikTok requested authentication or rate-limited this request. "
             f"Mount a cookies.txt file at {target} (see Settings) or paste the caption directly."
         )
-    if "no module named yt_dlp" in lower:
+    if _is_missing_ytdlp(stdout or "", stderr or ""):
         return "yt-dlp is not installed in the backend environment."
     lines = [ln.strip() for ln in (stderr or stdout or "").splitlines() if ln.strip()]
     snippet = lines[-1] if lines else "unknown error"
     return f"Could not extract social video ({snippet[:200]}). Paste the caption into the Paste Text tab instead."
 
 
-def _pick_downloaded_audio(tmpdir: Path) -> Path | None:
+@dataclass(frozen=True)
+class _TranscriptionConfig:
+    backend: str
+    cookies_path: str | None = None
+    whisper_base_url: str = ""
+    whisper_model: str = "Systran/faster-whisper-small"
+    whisper_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    whisper_transport: httpx.AsyncBaseTransport | None = None
+    gemini_transport: httpx.AsyncBaseTransport | None = None
+
+
+def _pick_downloaded_audio_with_size(tmpdir: Path) -> tuple[Path, int] | None:
     files = sorted(
         (
-            p for p in tmpdir.iterdir()
+            (p, p.stat().st_size) for p in tmpdir.iterdir()
             if p.is_file() and p.name.startswith("audio.") and not p.name.endswith((".part", ".ytdl", ".temp"))
         ),
-        key=lambda p: p.stat().st_size,
+        key=lambda item: item[1],
         reverse=True,
     )
     return files[0] if files else None
 
 
 async def _download_and_transcribe(
-    *,
     cleaned_url: str,
     tmpdir: Path,
     common_args: list[str],
     runner: CommandRunner,
-    audio_backend: str,
-    cookies_path: str | None,
     duration: float | None,
-    whisper_base_url: str,
-    whisper_model: str,
-    whisper_api_key: str,
-    gemini_api_key: str,
-    gemini_model: str,
-    whisper_transport: httpx.AsyncBaseTransport | None,
-    gemini_transport: httpx.AsyncBaseTransport | None,
+    cfg: _TranscriptionConfig,
 ) -> str:
     if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
         raise ValueError(
@@ -298,28 +323,28 @@ async def _download_and_transcribe(
     )
     dl_args = [*common_args, *format_args, "--max-filesize", str(MAX_AUDIO_BYTES), "-o", str(tmpdir / "audio.%(ext)s"), "--", cleaned_url]
     dl_rc, dl_stdout, dl_stderr = await runner(dl_args, YTDLP_DOWNLOAD_TIMEOUT)
-    audio_file = _pick_downloaded_audio(tmpdir) if dl_rc == 0 else None
-    if audio_file is None:
-        raise ValueError(_friendly_ytdlp_error(dl_stderr, dl_stdout, cookies_path=cookies_path))
+    picked = await asyncio.to_thread(_pick_downloaded_audio_with_size, tmpdir) if dl_rc == 0 else None
+    if picked is None:
+        raise ValueError(_friendly_ytdlp_error(dl_stderr, dl_stdout, cookies_path=cfg.cookies_path))
 
-    size = audio_file.stat().st_size
+    audio_file, size = picked
     if size > MAX_AUDIO_BYTES:
         raise ValueError("Downloaded audio exceeds the 25 MB limit.")
-    if audio_backend == "gemini" and size > gemini_client.MAX_INLINE_AUDIO_BYTES:
+    if cfg.backend == "gemini" and size > gemini_client.MAX_INLINE_AUDIO_BYTES:
         raise ValueError(
             "Downloaded audio exceeds Gemini's 14 MB inline transcription limit. "
             "Paste the recipe text instead or configure Whisper."
         )
-    if audio_backend == "whisper":
+    if cfg.backend == "whisper":
         return await whisper_client.transcribe_audio(
-            base_url=whisper_base_url,
-            model=whisper_model,
+            base_url=cfg.whisper_base_url,
+            model=cfg.whisper_model,
             audio_path=audio_file,
-            api_key=whisper_api_key,
-            transport=whisper_transport,
+            api_key=cfg.whisper_api_key,
+            transport=cfg.whisper_transport,
         )
     return await gemini_client.transcribe_audio(
-        api_key=gemini_api_key, model=gemini_model, audio_path=audio_file, transport=gemini_transport
+        api_key=cfg.gemini_api_key, model=cfg.gemini_model, audio_path=audio_file, transport=cfg.gemini_transport
     )
 
 
@@ -406,11 +431,8 @@ async def extract_social_recipe_text(
     runner = run_cmd or _default_run_ytdlp
     cleaned_cookies = (cookies_path or "").strip() or None
 
-    with tempfile.TemporaryDirectory(prefix="cookerer_reel_") as tmp_str:
-        tmpdir = Path(tmp_str)
-        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner, strict=True)
-        if info is None:
-            raise ValueError("yt-dlp returned unexpected metadata format.")
+    async with _async_tempdir("cookerer_reel_") as tmpdir:
+        info, common_args = await _fetch_ytdlp_metadata(cleaned_url, tmpdir, cleaned_cookies, runner)
 
         title = str(info.get("title") or "").strip()
         uploader = str(info.get("uploader") or info.get("channel") or "").strip()
@@ -419,20 +441,22 @@ async def extract_social_recipe_text(
         transcript = ""
         if _should_transcribe_social(transcribe_mode, audio_backend, caption):
             transcript = await _download_and_transcribe(
-                cleaned_url=cleaned_url,
-                tmpdir=tmpdir,
-                common_args=common_args,
-                runner=runner,
-                audio_backend=audio_backend,
-                cookies_path=cleaned_cookies,
-                duration=_finite_float(info.get("duration")),
-                whisper_base_url=whisper_base_url,
-                whisper_model=whisper_model,
-                whisper_api_key=whisper_api_key,
-                gemini_api_key=gemini_api_key,
-                gemini_model=gemini_model,
-                whisper_transport=whisper_transport,
-                gemini_transport=gemini_transport,
+                cleaned_url,
+                tmpdir,
+                common_args,
+                runner,
+                _finite_float(info.get("duration")),
+                _TranscriptionConfig(
+                    backend=audio_backend,
+                    cookies_path=cleaned_cookies,
+                    whisper_base_url=whisper_base_url,
+                    whisper_model=whisper_model,
+                    whisper_api_key=whisper_api_key,
+                    gemini_api_key=gemini_api_key,
+                    gemini_model=gemini_model,
+                    whisper_transport=whisper_transport,
+                    gemini_transport=gemini_transport,
+                ),
             )
 
     return _build_social_extraction_result(

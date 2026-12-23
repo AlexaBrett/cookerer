@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import ParseResult, urlparse, urlunparse
+from urllib.parse import urlunparse
 
 import httpx
 
 from app.services import scraper, social_extractor
 from app.services.context_builder import strip_chat_action_tags
+from app.services.safe_http import parse_http_url
 
+logger = logging.getLogger(__name__)
 MAX_CHAT_URLS = 2
 MAX_URL_LENGTH = 2048
 MAX_PROMPT_URL_CHARS = 300
@@ -53,31 +56,15 @@ def _strip_trailing_url_punct(raw: str) -> str:
     return url
 
 
-def _has_control_chars(value: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-
-
-def _has_valid_port(parsed: ParseResult) -> bool:
-    try:
-        port = parsed.port
-    except ValueError:
-        return False
-    return port is None or (1 <= port <= 65535)
-
-
 def _normalize_url_candidate(raw: str) -> tuple[str, str] | None:
     cleaned = _strip_trailing_url_punct(raw.strip())
-    if not cleaned or len(cleaned) > MAX_URL_LENGTH or _has_control_chars(cleaned):
+    if not cleaned or len(cleaned) > MAX_URL_LENGTH:
         return None
     try:
-        parsed = urlparse(cleaned)
+        _, parsed, _ = parse_http_url(cleaned)
     except ValueError:
         return None
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https") or not parsed.hostname or not _has_valid_port(parsed):
-        return None
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return None
+    scheme = parsed.scheme
     # Strip #fragment (never sent over HTTP; avoids fragment-borne prompt text)
     canonical = urlunparse((scheme, parsed.netloc, parsed.path, parsed.params, parsed.query, ""))
     norm_path = parsed.path or "/"
@@ -104,12 +91,6 @@ def extract_urls_with_total(text: str, *, max_urls: int = MAX_CHAT_URLS) -> tupl
         if len(found) < max_urls:
             found.append(cleaned)
     return found, total
-
-
-def extract_http_urls(text: str, *, max_urls: int = MAX_CHAT_URLS) -> list[str]:
-    """Extract up to max_urls unique public-style http(s) URLs from a user chat message."""
-    urls, _ = extract_urls_with_total(text, max_urls=max_urls)
-    return urls
 
 
 def _neutralize_delimiters(text: str) -> str:
@@ -145,8 +126,12 @@ def _sanitize_url_for_prompt(url: str, *, max_chars: int = MAX_PROMPT_URL_CHARS)
 
 
 def _safe_fetch_error_reason(exc: Exception, *, is_social: bool) -> str:
-    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+    if isinstance(exc, TimeoutError):
         return "timed out while loading the page"
+    if isinstance(exc, social_extractor.DependencyUnavailableError):
+        return "social video extractor (yt-dlp) is unavailable on the server"
+    if isinstance(exc, social_extractor.CookiesReadError):
+        return "server cookies.txt file could not be read for this social link"
     if isinstance(exc, ValueError):
         lower = str(exc).lower()
         if "timed out" in lower:
@@ -195,7 +180,13 @@ async def _fetch_single_url_reference(
         )
         kind = "Structured Recipe JSON-LD" if jsonld_node is not None else "Web Page Text"
         return FetchedUrlReference(url=url, source_kind=kind, content=extracted_text)
-    except Exception as exc:
+    except (
+        ValueError,
+        OSError,
+        social_extractor.DependencyUnavailableError,
+        social_extractor.CookiesReadError,
+    ) as exc:
+        logger.warning("Chat URL context fetch failed for %s: %s", url, exc)
         return FetchedUrlReference(url=url, error=_safe_fetch_error_reason(exc, is_social=is_social))
 
 
@@ -276,26 +267,3 @@ async def fetch_referenced_urls_context(
     )
     total = total_urls_found if total_urls_found is not None else len(urls)
     return format_referenced_urls_block(list(refs), total_urls_found=total)
-
-
-async def build_referenced_urls_context(
-    user_text: str,
-    *,
-    cookies_path: str | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-    social_run_cmd: social_extractor.CommandRunner | None = None,
-    max_urls: int = MAX_CHAT_URLS,
-    timeout: float = CHAT_URL_FETCH_TIMEOUT,
-) -> str:
-    """Detect http(s) URLs in user_text, fetch them safely in parallel, and return a system-prompt context block."""
-    urls, total_found = extract_urls_with_total(user_text, max_urls=max_urls)
-    if not urls:
-        return ""
-    return await fetch_referenced_urls_context(
-        urls,
-        total_urls_found=total_found,
-        cookies_path=cookies_path,
-        transport=transport,
-        social_run_cmd=social_run_cmd,
-        timeout=timeout,
-    )

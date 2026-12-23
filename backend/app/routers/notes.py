@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Note, Recipe, RecipeVersion, utcnow
-from app.routers.recipes import build_note_out
+from app.services.recipe_repo import build_note_out
 from app.schemas import NoteCreate, NoteOut, NoteUpdate, RecipeData
 
 router = APIRouter(tags=["notes"])

@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_validator
+
+from app.config import LLMProvider
 
 from .common import (
     OptHttpUrl,
     OptStrippedText,
     OptTrimmedStr,
     StrippedText,
-    validate_http_url,
     validate_http_url_or_empty,
 )
 from .diff import RecipeDiff
@@ -76,8 +77,8 @@ class VersionDetailOut(_VersionBase):
 
 class VersionCreate(BaseModel):
     parent_version_id: str | None = None
-    label: str = ""
-    change_summary: str = ""
+    label: str = Field(default="", max_length=120)
+    change_summary: str = Field(default="", max_length=2000)
     data: RecipeData
     set_as_current: bool = True
 
@@ -92,7 +93,7 @@ class RecipeCreate(BaseModel):
     source_type: Literal["paste", "url", "manual"] = "paste"
     source_raw: str = Field(default="", max_length=100000)
     image_filename: OptTrimmedStr = None
-    label: str = ""
+    label: str = Field(default="", max_length=120)
     data: RecipeData
 
 
@@ -107,7 +108,7 @@ class ImageUploadOut(BaseModel):
 
 class RecipeUpdate(BaseModel):
     title: OptStrippedText = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=4000)
     source_url: OptHttpUrl = None
 
 
@@ -161,6 +162,8 @@ class IngestParseResponse(BaseModel):
     image_filename: str | None = None
     image_url: str | None = None
     data: RecipeData
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
 
 
 class ChatTurn(BaseModel):
@@ -185,6 +188,8 @@ class DraftVersionResponse(BaseModel):
     change_summary: str
     diff: RecipeDiff
     incremental_diff: RecipeDiff | None = None
+    parity_verified: bool = True
+    parity_notes: list[str] = Field(default_factory=list)
 
 
 class DiffPreviewRequest(BaseModel):
@@ -309,11 +314,90 @@ class UpdateChatRequest(ChatRequest):
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
-LLMProviderLiteral = Literal["ollama", "gemini", "openai_compatible", "anthropic"]
+class LivenessOut(BaseModel):
+    status: str = "ok"
+
+
+class LLMHealthInfo(BaseModel):
+    provider: LLMProvider
+    target: str
+    model: str
+    reachable: bool
+    models_count: int
+    model_available: bool
+    error: str | None = None
+
+
+class HealthOut(BaseModel):
+    status: str = "ok"
+    llm: LLMHealthInfo
+
+
+_ModelT = TypeVar("_ModelT")
+
+
+class OllamaModelInfo(BaseModel):
+    name: str
+    size: int | None = None
+    modified_at: str | None = None
+    parameter_size: str | None = None
+    quantization_level: str | None = None
+
+
+class GeminiModelInfo(BaseModel):
+    name: str
+    display_name: str = ""
+    description: str = ""
+    input_token_limit: int | None = None
+    output_token_limit: int | None = None
+
+
+class AnthropicModelInfo(BaseModel):
+    name: str
+    display_name: str = ""
+
+
+class OpenAIModelInfo(BaseModel):
+    name: str
+    owned_by: str = ""
+
+
+class EnvDefaultsOut(BaseModel):
+    llm_provider: LLMProvider
+    ollama_base_url: str
+    ollama_model: str
+    gemini_model: str
+    openai_base_url: str
+    openai_model: str
+    anthropic_model: str
+    whisper_base_url: str
+    whisper_model: str
+
+
+class OllamaModelsOut(BaseModel):
+    base_url: str
+    models: list[OllamaModelInfo] = Field(default_factory=list)
+
+
+class CloudModelsTestOut(BaseModel, Generic[_ModelT]):
+    reachable: bool = True
+    models: list[_ModelT] = Field(default_factory=list)
+
+
+class EndpointModelsTestOut(BaseModel):
+    base_url: str
+    reachable: bool = True
+    models: list[OpenAIModelInfo] = Field(default_factory=list)
+
+
+class WhisperTestOut(BaseModel):
+    base_url: str
+    reachable: bool = True
+    models: list[str] = Field(default_factory=list)
 
 
 class SettingsOut(BaseModel):
-    llm_provider: LLMProviderLiteral = "ollama"
+    llm_provider: LLMProvider = "ollama"
     ollama_base_url: str
     ollama_model: str
     gemini_model: str = "gemini-2.5-flash"
@@ -329,11 +413,11 @@ class SettingsOut(BaseModel):
     cookies_file_present: bool = False
     ytdlp_cookies_path: str = ""
     database_path: str
-    env_defaults: dict[str, str]
+    env_defaults: EnvDefaultsOut
 
 
 class SettingsUpdate(BaseModel):
-    llm_provider: LLMProviderLiteral | None = None
+    llm_provider: LLMProvider | None = None
     ollama_base_url: str | None = None
     ollama_model: str | None = None
     gemini_api_key: str | None = None
@@ -347,27 +431,11 @@ class SettingsUpdate(BaseModel):
     whisper_api_key: str | None = None
     whisper_model: str | None = None
 
-    @field_validator("whisper_base_url", mode="before")
-    @classmethod
-    def _check_whisper_url(cls, v: Any) -> str | None:
-        if v is None:
-            return None
-        return validate_http_url(cleaned) if (cleaned := str(v).strip()) else ""
 
-
-class GeminiTestRequest(BaseModel):
+class ApiKeyTestRequest(BaseModel):
     api_key: str | None = None
 
 
-class OpenAITestRequest(BaseModel):
-    base_url: str | None = None
-    api_key: str | None = None
-
-
-class AnthropicTestRequest(BaseModel):
-    api_key: str | None = None
-
-
-class WhisperTestRequest(BaseModel):
+class EndpointTestRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None

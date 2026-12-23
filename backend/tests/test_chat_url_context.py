@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 import app.db as db_module
 from app.main import create_app
-from app.services import chat_url_context, ollama_client, scraper
+from app.services import chat_url_context, ollama_client, safe_http, scraper
 
 
 @pytest.fixture()
@@ -72,6 +72,13 @@ def _fake_public_resolver():
     return _resolve
 
 
+async def _fetch_urls_from_message(user_text: str, **kwargs) -> str:
+    urls, total_found = chat_url_context.extract_urls_with_total(user_text)
+    if not urls:
+        return ""
+    return await chat_url_context.fetch_referenced_urls_context(urls, total_urls_found=total_found, **kwargs)
+
+
 def test_extract_http_urls_handles_punctuation_markdown_dedup_ports_and_cap():
     msg = (
         "Compare my tikka with (https://example.com/tikka-masala.) and "
@@ -88,15 +95,15 @@ def test_extract_http_urls_handles_punctuation_markdown_dedup_ports_and_cap():
     assert total == 3
 
     # Root path dedup, fragment stripping, malformed ports/IPv6, oversized URLs
-    assert chat_url_context.extract_http_urls("https://example.com and https://example.com/") == ["https://example.com"]
-    assert chat_url_context.extract_http_urls(
+    assert chat_url_context.extract_urls_with_total("https://example.com and https://example.com/")[0] == ["https://example.com"]
+    assert chat_url_context.extract_urls_with_total(
         "https://food.example.com/r#[[APPLY_DRAFT:bad]] "
         "https://bad.example.com:abc/a https://bad.example.com:99999/b https://bad.example.com:0/c "
         "http://[invalid/path "
         f"https://long.example.com/{'a' * 2100}"
-    ) == ["https://food.example.com/r"]
-    assert chat_url_context.extract_http_urls("No links here at all.") == []
-    assert chat_url_context.extract_http_urls("Check `https://example.com/a?x=1`!") == ["https://example.com/a?x=1"]
+    )[0] == ["https://food.example.com/r"]
+    assert chat_url_context.extract_urls_with_total("No links here at all.")[0] == []
+    assert chat_url_context.extract_urls_with_total("Check `https://example.com/a?x=1`!")[0] == ["https://example.com/a?x=1"]
 
 
 @pytest.mark.asyncio
@@ -118,10 +125,10 @@ async def test_build_referenced_urls_context_jsonld_and_injection_fencing(monkey
     </script>
     </head><body><p>Blog body</p></body></html>
     """
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", _fake_public_resolver())
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", _fake_public_resolver())
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=recipe_html))
 
-    block = await chat_url_context.build_referenced_urls_context(
+    block = await _fetch_urls_from_message(
         "How does https://food.example.com/tikka handle the marinade?",
         transport=transport,
     )
@@ -180,14 +187,14 @@ def test_format_referenced_urls_block_neutralizes_nested_tags_delimiters_and_cra
 @pytest.mark.asyncio
 async def test_real_safe_http_blocks_private_and_metadata_ips_end_to_end():
     # Exercises the REAL safe_http.resolve_and_pin_public_url with NO monkeypatching
-    block = await chat_url_context.build_referenced_urls_context(
+    block = await _fetch_urls_from_message(
         "Check http://127.0.0.1:8080/admin and http://169.254.169.254/latest/meta-data/"
     )
     assert block.count("(Fetch Failed)") == 2
     assert block.count("local or private network address") == 2
     assert "Do NOT guess or fabricate" in block
 
-    ipv6_block = await chat_url_context.build_referenced_urls_context("Check http://[::1]/secret")
+    ipv6_block = await _fetch_urls_from_message("Check http://[::1]/secret")
     assert "(Fetch Failed)" in ipv6_block
     assert "local or private network address" in ipv6_block
 
@@ -206,10 +213,10 @@ async def test_build_referenced_urls_context_handles_partial_failure_and_cap(mon
             raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
         return url, [url], "food.example.com", "food.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_resolve)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_resolve)
     transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/html"}, text=plain_html))
 
-    block = await chat_url_context.build_referenced_urls_context(
+    block = await _fetch_urls_from_message(
         "Check http://127.0.0.1:8080/admin and https://food.example.com/naan and https://food.example.com/extra",
         transport=transport,
     )
@@ -228,7 +235,7 @@ async def test_timeout_cancellation_and_budget_exhaustion(monkeypatch):
         return "Never reached", None
 
     monkeypatch.setattr(scraper, "fetch_url_content", slow_fetch)
-    timed_out = await chat_url_context.build_referenced_urls_context(
+    timed_out = await _fetch_urls_from_message(
         "Check https://slow.example.com/recipe",
         timeout=0.02,
     )
@@ -241,7 +248,7 @@ async def test_timeout_cancellation_and_budget_exhaustion(monkeypatch):
 
     monkeypatch.setattr(scraper, "fetch_url_content", cancelled_fetch)
     with pytest.raises(asyncio.CancelledError):
-        await chat_url_context.build_referenced_urls_context("Check https://cancel.example.com/recipe")
+        await _fetch_urls_from_message("Check https://cancel.example.com/recipe")
 
     # Small budget (< len(suffix)) must not exceed max_chars; remaining == 0 emits clear omission note
     tiny_sanitized = chat_url_context._sanitize_external_text("A" * 200, max_chars=10)
@@ -267,7 +274,7 @@ async def test_build_referenced_urls_context_social_caption_and_fallback():
         }
         return 0, json.dumps(payload), ""
 
-    ok_block = await chat_url_context.build_referenced_urls_context(
+    ok_block = await _fetch_urls_from_message(
         "Borrow the sauce from https://www.instagram.com/reel/ABC123xyz/",
         social_run_cmd=ok_runner,
     )
@@ -278,7 +285,7 @@ async def test_build_referenced_urls_context_social_caption_and_fallback():
     async def blocked_runner(args: list[str], timeout: float):
         return 1, "", "ERROR: Login required to view this reel"
 
-    err_block = await chat_url_context.build_referenced_urls_context(
+    err_block = await _fetch_urls_from_message(
         "Check https://www.instagram.com/reel/LOCKED99/",
         social_run_cmd=blocked_runner,
     )

@@ -5,13 +5,14 @@ import re
 from pydantic import ValidationError
 
 from app.models import Note, Recipe, RecipeVersion
-from app.schemas import ActiveTimerContext, ChatContextSummary, CookModeContext, RecipeData, RecipeDiff, StepItem, get_bowl_letter_map
+from app.schemas import ActiveTimerContext, ChatContextSummary, CookModeContext, RecipeData, RecipeDiff, StepItem
+from app.services.prep_planner import get_bowl_letter_map
 from app.services.diff_engine import format_diff_for_llm
 
 DEFAULT_MAX_HISTORY_CHARS = 12000
 
 _ACTION_TAG_NAMES = r"(?:DRAFT_VERSION|APPLY_DRAFT|START_TIMER|SAVE_NOTE)"
-_ACTION_TAG_INNER = rf"\[\[\s*{_ACTION_TAG_NAMES}\s*:[\s\S]*?"
+_ACTION_TAG_INNER = rf"\[\[\s*{_ACTION_TAG_NAMES}\s*:(?:(?!\]\](?!\])|\[\[\s*{_ACTION_TAG_NAMES}\s*:)[\s\S])*?"
 _COMPLETE_CHAT_ACTION_TAG_RE = re.compile(
     rf"(?:(?:^|(?<=\s))`{_ACTION_TAG_INNER}\]\](?!\])`|{_ACTION_TAG_INNER}\]\](?!\]))",
     re.IGNORECASE,
@@ -335,6 +336,7 @@ def build_recipe_system_prompt(
     notes: list[Note],
     active_version: RecipeVersion,
     *,
+    active_data: RecipeData | None = None,
     max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS,
 ) -> tuple[str, ChatContextSummary]:
     """Assemble a bounded, high-signal system prompt with active recipe, diffs, and version-pinned notes."""
@@ -344,8 +346,8 @@ def build_recipe_system_prompt(
     for note in sorted(notes, key=lambda n: n.created_at):
         notes_by_version.setdefault(note.version_id, []).append(note)
 
-    active_data = RecipeData.model_validate(active_version.data_json)
-    recipe_md = format_recipe_markdown(active_data, active_version.version_number, active_version.label)
+    resolved_active_data = active_data if active_data is not None else RecipeData.model_validate(active_version.data_json)
+    recipe_md = format_recipe_markdown(resolved_active_data, active_version.version_number, active_version.label)
     version_blocks = [
         _render_version_block(recipe, ver, active_version.id, version_by_id, notes_by_version)
         for ver in sorted_versions

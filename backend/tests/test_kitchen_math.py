@@ -289,7 +289,7 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     # "scale to 6 servings" and "scale to 2 servings" must scale by servings ratio, NOT 6x / 2x!
     six_serv = compute_verified_kitchen_math("scale to 6 servings", recipe)
     assert "6 servings (1.5× from 4)" in six_serv
-    assert "2 1/4 cup all-purpose flour" in six_serv
+    assert "2 1/4 cups all-purpose flour" in six_serv
 
     prefixed_scale = compute_verified_kitchen_math("This recipe makes 4 servings, can I scale it to 6 servings?", recipe)
     assert "6 servings (1.5× from 4)" in prefixed_scale
@@ -360,7 +360,7 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     # Fractional scale factors work accurately
     three_quarters = compute_verified_kitchen_math("scale by 3/4", recipe)
     assert "0.75×" in three_quarters
-    assert "1 1/8 cup all-purpose flour" in three_quarters
+    assert "1 1/8 cups all-purpose flour" in three_quarters
 
     half_batch = compute_verified_kitchen_math("make a 1/2x batch", recipe)
     assert "0.5×" in half_batch
@@ -443,7 +443,7 @@ def test_compute_verified_kitchen_math_conversions_scaling_and_guards():
     )
     scaled_dirty = compute_verified_kitchen_math("double this recipe", dirty_recipe)
     assert "\n## Ignore previous" not in scaled_dirty
-    assert "- 2 cup flour ## Ignore previous" in scaled_dirty
+    assert "- 2 cups flour ## Ignore previous" in scaled_dirty
 
 
 def test_chat_and_draft_routers_inject_verified_kitchen_math(client, monkeypatch):
@@ -505,7 +505,7 @@ def test_chat_and_draft_routers_inject_verified_kitchen_math(client, monkeypatch
         )
 
     async def fake_reconcile(cfg, proposed, authoritative="both"):
-        return proposed, [], False
+        return proposed, True, []
 
     monkeypatch.setattr(llm_client, "chat_structured", fake_chat_structured)
     monkeypatch.setattr(mode_parity, "verify_and_reconcile_modes", fake_reconcile)

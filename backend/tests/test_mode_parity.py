@@ -7,7 +7,8 @@ from sqlalchemy.orm import sessionmaker
 import app.db as db_module
 from app.config import LLMConfig
 from app.main import create_app
-from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem, ensure_item_ids
+from app.schemas import IngredientItem, PrepTaskItem, RecipeData, StepItem
+from app.services.prep_planner import ensure_item_ids
 from app.services import llm_client, mode_parity, ollama_client
 from app.services.context_builder import format_recipe_markdown
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm

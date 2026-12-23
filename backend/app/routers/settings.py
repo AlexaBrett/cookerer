@@ -3,30 +3,37 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 import app.db as db_module
 from app.config import (
-    LLMConfig,
     cookies_file_exists,
     get_effective_llm_config,
     get_effective_whisper_api_key,
     get_effective_whisper_config,
     normalize_provider,
+    read_effective_llm_config,
     settings,
 )
 from app.db import get_db
 from app.models import AppSetting
 from app.schemas import (
-    AnthropicTestRequest,
-    GeminiTestRequest,
-    OpenAITestRequest,
+    AnthropicModelInfo,
+    ApiKeyTestRequest,
+    CloudModelsTestOut,
+    EndpointModelsTestOut,
+    EndpointTestRequest,
+    EnvDefaultsOut,
+    GeminiModelInfo,
+    HealthOut,
+    LivenessOut,
+    LLMHealthInfo,
+    OllamaModelsOut,
     SettingsOut,
     SettingsUpdate,
-    WhisperTestRequest,
+    WhisperTestOut,
 )
 from app.services import (
     anthropic_client,
@@ -36,26 +43,26 @@ from app.services import (
     openai_compat_client,
     whisper_client,
 )
+from app.services.safe_http import parse_http_url
 
 router = APIRouter(tags=["settings"])
-
-_PROVIDER_LABELS = {
-    "ollama": "Ollama",
-    "gemini": "Gemini",
-    "openai_compatible": "OpenAI-Compatible",
-    "anthropic": "Anthropic Claude",
-}
-
-
-def _read_effective_llm_config() -> LLMConfig:
-    with db_module.db_session() as db:
-        return get_effective_llm_config(db)
 
 
 def _read_effective_whisper_config() -> tuple[str, str, str]:
     with db_module.db_session() as db:
         url, model = get_effective_whisper_config(db)
         return url, model, get_effective_whisper_api_key(db)
+
+
+def _resolve_origin_scoped_key(
+    provided: str | None, saved_key: str, target_url: str, saved_url: str, validator: Callable[[str], str]
+) -> str:
+    cleaned = (provided or "").strip()
+    if cleaned:
+        return _validate_422(validator, cleaned)
+    if saved_key and _same_origin(target_url, saved_url):
+        return _validate_422(validator, saved_key)
+    return ""
 
 
 def _validate_422(fn: Callable[[str], str], value: str) -> str:
@@ -67,27 +74,24 @@ def _validate_422(fn: Callable[[str], str], value: str) -> str:
 
 def _same_origin(url_a: str, url_b: str) -> bool:
     try:
-        pa, pb = urlparse(url_a), urlparse(url_b)
-        if pa.scheme not in ("http", "https") or pb.scheme not in ("http", "https"):
-            return False
-        if not pa.hostname or not pb.hostname:
-            return False
-        port_a = pa.port or (443 if pa.scheme == "https" else 80)
-        port_b = pb.port or (443 if pb.scheme == "https" else 80)
+        _, pa, port_a = parse_http_url(url_a)
+        _, pb, port_b = parse_http_url(url_b)
     except ValueError:
         return False
-    return pa.scheme == pb.scheme and pa.hostname.lower() == pb.hostname.lower() and port_a == port_b
+    eff_a = port_a or (443 if pa.scheme == "https" else 80)
+    eff_b = port_b or (443 if pb.scheme == "https" else 80)
+    return pa.scheme == pb.scheme and (pa.hostname or "").lower() == (pb.hostname or "").lower() and eff_a == eff_b
 
 
-@router.get("/health/live")
+@router.get("/health/live", response_model=LivenessOut)
 def liveness_check():
     """Fast local liveness check for Docker/Unraid HEALTHCHECK (never blocks on remote LLMs)."""
-    return {"status": "ok"}
+    return LivenessOut()
 
 
-@router.get("/health")
+@router.get("/health", response_model=HealthOut)
 async def health_check():
-    cfg = await asyncio.to_thread(_read_effective_llm_config)
+    cfg = await asyncio.to_thread(read_effective_llm_config)
     reachable, models, error = await llm_client.check_connection(cfg)
     active_model = cfg.active_model
     model_available = reachable and (
@@ -99,38 +103,17 @@ async def health_check():
         )
         or (cfg.provider == "openai_compatible" and bool(active_model) and len(models) == 0)
     )
-    ollama_payload = (
-        {
-            "base_url": cfg.ollama_base_url,
-            "model": cfg.ollama_model,
-            "reachable": reachable,
-            "models_count": len(models),
-            "model_available": model_available,
-            "error": error,
-        }
-        if cfg.provider == "ollama"
-        else {
-            "base_url": cfg.ollama_base_url,
-            "model": cfg.ollama_model,
-            "reachable": False,
-            "models_count": 0,
-            "model_available": False,
-            "error": f"Active provider is {_PROVIDER_LABELS.get(cfg.provider, cfg.provider)}.",
-        }
+    return HealthOut(
+        llm=LLMHealthInfo(
+            provider=cfg.provider,
+            target=cfg.active_target,
+            model=active_model,
+            reachable=reachable,
+            models_count=len(models),
+            model_available=model_available,
+            error=error,
+        ),
     )
-    return {
-        "status": "ok",
-        "llm": {
-            "provider": cfg.provider,
-            "target": cfg.active_target,
-            "model": active_model,
-            "reachable": reachable,
-            "models_count": len(models),
-            "model_available": model_available,
-            "error": error,
-        },
-        "ollama": ollama_payload,
-    }
 
 
 @router.get("/settings", response_model=SettingsOut)
@@ -155,17 +138,17 @@ def get_settings(db: Session = Depends(get_db)):
         cookies_file_present=cookies_file_exists(),
         ytdlp_cookies_path=settings.ytdlp_cookies_path,
         database_path=settings.database_path,
-        env_defaults={
-            "llm_provider": normalize_provider(settings.llm_provider),
-            "ollama_base_url": settings.ollama_base_url,
-            "ollama_model": settings.ollama_model,
-            "gemini_model": settings.gemini_model,
-            "openai_base_url": settings.openai_base_url,
-            "openai_model": settings.openai_model,
-            "anthropic_model": settings.anthropic_model,
-            "whisper_base_url": settings.whisper_base_url,
-            "whisper_model": settings.whisper_model,
-        },
+        env_defaults=EnvDefaultsOut(
+            llm_provider=normalize_provider(settings.llm_provider),
+            ollama_base_url=settings.ollama_base_url,
+            ollama_model=settings.ollama_model,
+            gemini_model=settings.gemini_model,
+            openai_base_url=settings.openai_base_url,
+            openai_model=settings.openai_model,
+            anthropic_model=settings.anthropic_model,
+            whisper_base_url=settings.whisper_base_url,
+            whisper_model=settings.whisper_model,
+        ),
     )
 
 
@@ -248,91 +231,81 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
     return get_settings(db)
 
 
-@router.get("/settings/models")
+@router.get("/settings/models", response_model=OllamaModelsOut)
 async def list_ollama_models(base_url: str | None = None):
-    raw_target = base_url if base_url is not None else (await asyncio.to_thread(_read_effective_llm_config)).ollama_base_url
+    raw_target = base_url if base_url is not None else (await asyncio.to_thread(read_effective_llm_config)).ollama_base_url
     target_url = _validate_422(ollama_client.validate_ollama_base_url, raw_target)
     try:
-        return {"base_url": target_url, "models": await ollama_client.list_models(target_url)}
+        return OllamaModelsOut(base_url=target_url, models=await ollama_client.list_models(target_url))
     except ollama_client.OllamaError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/gemini/test")
-async def test_gemini_connection(payload: GeminiTestRequest | None = None):
+@router.post("/settings/gemini/test", response_model=CloudModelsTestOut[GeminiModelInfo])
+async def test_gemini_connection(payload: ApiKeyTestRequest | None = None):
     """Test Gemini API connectivity and return available models (POST keeps key out of URLs/logs)."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).gemini_api_key
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).gemini_api_key
     if not target_key:
         raise HTTPException(status_code=422, detail="Gemini API key is not configured.")
     target_key = _validate_422(gemini_client.validate_api_key_format, target_key)
     try:
-        return {"reachable": True, "models": await gemini_client.list_models(target_key)}
+        return CloudModelsTestOut[GeminiModelInfo](models=await gemini_client.list_models(target_key))
     except gemini_client.GeminiError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/openai/test")
-async def test_openai_connection(payload: OpenAITestRequest | None = None):
+@router.post("/settings/openai/test", response_model=EndpointModelsTestOut)
+async def test_openai_connection(payload: EndpointTestRequest | None = None):
     """Test an OpenAI-compatible endpoint (POST keeps key out of URLs/logs; never forwards saved key to a different origin)."""
-    cfg = await asyncio.to_thread(_read_effective_llm_config)
-    raw_url = payload.base_url.strip() if payload and payload.base_url else cfg.openai_base_url
+    cfg = await asyncio.to_thread(read_effective_llm_config)
+    provided_url = payload.base_url.strip() if payload and payload.base_url else ""
+    raw_url = provided_url or cfg.openai_base_url
     target_url = _validate_422(openai_compat_client.validate_openai_base_url, raw_url)
-    provided_key = payload.api_key.strip() if payload and payload.api_key else ""
-    if provided_key:
-        target_key = _validate_422(openai_compat_client.validate_api_key_format, provided_key)
-    elif cfg.openai_api_key and _same_origin(target_url, cfg.openai_base_url):
-        target_key = _validate_422(openai_compat_client.validate_api_key_format, cfg.openai_api_key)
-    else:
-        target_key = ""
+    target_key = _resolve_origin_scoped_key(
+        payload.api_key if payload else None,
+        cfg.openai_api_key,
+        target_url,
+        cfg.openai_base_url,
+        openai_compat_client.validate_api_key_format,
+    )
     try:
-        return {"base_url": target_url, "reachable": True, "models": await openai_compat_client.list_models(target_url, target_key)}
+        return EndpointModelsTestOut(base_url=target_url, models=await openai_compat_client.list_models(target_url, target_key))
     except openai_compat_client.OpenAICompatError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/settings/anthropic/test")
-async def test_anthropic_connection(payload: AnthropicTestRequest | None = None):
+@router.post("/settings/anthropic/test", response_model=CloudModelsTestOut[AnthropicModelInfo])
+async def test_anthropic_connection(payload: ApiKeyTestRequest | None = None):
     """Test Anthropic Claude API connectivity and return available models."""
     provided = payload.api_key.strip() if payload and payload.api_key else ""
-    target_key = provided or (await asyncio.to_thread(_read_effective_llm_config)).anthropic_api_key
+    target_key = provided or (await asyncio.to_thread(read_effective_llm_config)).anthropic_api_key
     if not target_key:
         raise HTTPException(status_code=422, detail="Anthropic API key is not configured.")
     target_key = _validate_422(anthropic_client.validate_api_key_format, target_key)
     try:
-        return {"reachable": True, "models": await anthropic_client.list_models(target_key)}
+        return CloudModelsTestOut[AnthropicModelInfo](models=await anthropic_client.list_models(target_key))
     except anthropic_client.AnthropicError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-async def _run_whisper_test(raw_base_url: str | None, provided_api_key: str | None) -> dict:
+@router.post("/settings/whisper/test", response_model=WhisperTestOut)
+async def test_whisper_connection(payload: EndpointTestRequest | None = None):
+    """Test an OpenAI-compatible Whisper/transcription endpoint (POST keeps API key out of URLs/logs)."""
     saved_url, _, saved_key = await asyncio.to_thread(_read_effective_whisper_config)
+    raw_base_url = payload.base_url if payload else None
     raw_target = raw_base_url.strip() if raw_base_url is not None and raw_base_url.strip() else saved_url
     if not raw_target:
         raise HTTPException(status_code=422, detail="Transcription base URL is not configured.")
     target_url = _validate_422(whisper_client.validate_whisper_base_url, raw_target)
-    cleaned_key = (provided_api_key or "").strip()
-    if cleaned_key:
-        target_key = _validate_422(whisper_client.validate_api_key_format, cleaned_key)
-    elif saved_key and _same_origin(target_url, saved_url):
-        target_key = _validate_422(whisper_client.validate_api_key_format, saved_key)
-    else:
-        target_key = ""
-    if target_key:
-        reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
-    else:
-        reachable, models, error = await whisper_client.check_connection(target_url)
+    target_key = _resolve_origin_scoped_key(
+        payload.api_key if payload else None,
+        saved_key,
+        target_url,
+        saved_url,
+        whisper_client.validate_api_key_format,
+    )
+    reachable, models, error = await whisper_client.check_connection(target_url, api_key=target_key)
     if not reachable:
         raise HTTPException(status_code=502, detail=error or "Could not reach transcription server.")
-    return {"base_url": target_url, "reachable": True, "models": models}
-
-
-@router.get("/settings/whisper/test")
-async def test_whisper_connection(base_url: str | None = None):
-    return await _run_whisper_test(base_url, None)
-
-
-@router.post("/settings/whisper/test")
-async def test_whisper_connection_post(payload: WhisperTestRequest | None = None):
-    """Test an OpenAI-compatible Whisper/transcription endpoint (POST keeps API key out of URLs/logs)."""
-    return await _run_whisper_test(payload.base_url if payload else None, payload.api_key if payload else None)
+    return WhisperTestOut(base_url=target_url, models=models)

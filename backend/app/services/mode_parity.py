@@ -5,15 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas import PrepTaskItem, RecipeData, StepItem, ensure_item_ids, sanitize_step_bowl_refs
+from app.schemas import PrepTaskItem, RecipeData, StepItem
 from app.services import llm_client
+from app.services.prep_planner import ensure_item_ids, sanitize_recipe_step_bowls, sanitize_step_bowl_refs
 from app.services.context_builder import format_recipe_markdown
 from app.services.prompts import (
     BOWL_STEP_REF_RULE,
     COOKBOOK_PROSE_RULES,
     JIT_PREP_RULES,
     PREP_BOWL_RULES,
-    sanitize_recipe_step_bowls,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ def _assign_text_matched_ids(
             used_ids.add(matched)
 
 
-def _preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
+def preserve_step_ids(existing: list[StepItem], updated: list[StepItem]) -> list[StepItem]:
     """Preserve existing step IDs in 3 passes: explicit IDs, text matches, then same-length positional fallback."""
     if not existing:
         return updated
@@ -133,21 +133,44 @@ def _merge_prep_metadata(cand: PrepTaskItem, matched: PrepTaskItem, used_ids: se
     return cand.model_copy(update=patch) if patch else cand
 
 
-def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
-    """Restore stable prep_* IDs and metadata if an audit rewrite omits them."""
+def _prep_match_key(item: PrepTaskItem) -> tuple[str, str]:
+    return (item.text.strip().lower(), item.bowl.strip().lower())
+
+
+def _first_unused_prep(
+    by_key: dict[tuple[str, str], list[PrepTaskItem]], cand: PrepTaskItem, used_ids: set[str]
+) -> PrepTaskItem | None:
+    for item in by_key.get(_prep_match_key(cand), ()):
+        if not item.id or item.id not in used_ids:
+            return item
+    return None
+
+
+def preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[PrepTaskItem]) -> list[PrepTaskItem]:
+    """Restore stable prep_* IDs and metadata in two passes so ID-less items cannot steal explicit IDs."""
     if not existing:
         return updated
     by_id = {p.id: p for p in existing if p.id}
-    by_key: dict[tuple[str, str], PrepTaskItem] = {}
+    by_key: dict[tuple[str, str], list[PrepTaskItem]] = {}
     for p in existing:
-        by_key.setdefault((p.text.strip().lower(), p.bowl.strip().lower()), p)
+        by_key.setdefault(_prep_match_key(p), []).append(p)
 
+    # Pass 1: reserve explicit IDs present in existing before text/bowl fallback matching
+    explicit_matches: dict[int, PrepTaskItem] = {}
     used_ids: set[str] = set()
+    for idx, cand in enumerate(updated):
+        cid = cand.id.strip()
+        if cid in by_id and cid not in used_ids:
+            explicit_matches[idx] = by_id[cid]
+            used_ids.add(cid)
+
     out: list[PrepTaskItem] = []
-    for cand in updated:
-        matched = (by_id.get(cand.id.strip()) if cand.id.strip() else None) or by_key.get(
-            (cand.text.strip().lower(), cand.bowl.strip().lower())
-        )
+    for idx, cand in enumerate(updated):
+        matched = explicit_matches.get(idx)
+        if matched is None:
+            if cand.id.strip() in used_ids:
+                cand = cand.model_copy(update={"id": ""})
+            matched = _first_unused_prep(by_key, cand, used_ids)
         if matched is not None:
             cand = _merge_prep_metadata(cand, matched, used_ids)
         if cand.id:
@@ -156,19 +179,42 @@ def _preserve_prep_task_metadata(existing: list[PrepTaskItem], updated: list[Pre
     return out
 
 
+def _apply_non_empty_steps(
+    existing: list[StepItem], corrected: list[StepItem] | None
+) -> tuple[list[StepItem] | None, bool]:
+    if corrected is None:
+        return None, False
+    if corrected:
+        return preserve_step_ids(existing, corrected), False
+    return None, bool(existing)
+
+
 def _collect_audit_updates(
     normalized: RecipeData, audit: _ParityAuditEnvelope, authoritative: AuthoritativeMode
-) -> dict[str, object]:
+) -> tuple[dict[str, object], bool]:
     updates: dict[str, object] = {}
+    rejected_correction = False
     if authoritative in ("both", "cookbook"):
-        allow_empty_prep = bool(audit.corrected_prep_tasks) or bool(audit.corrected_steps) or authoritative == "cookbook"
-        if audit.corrected_prep_tasks is not None and allow_empty_prep:
-            updates["prep_tasks"] = _preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
-        if audit.corrected_steps:
-            updates["steps"] = _preserve_step_ids(normalized.steps, audit.corrected_steps)
-    if authoritative in ("both", "mise_en_place") and audit.corrected_cookbook_steps:
-        updates["cookbook_steps"] = _preserve_step_ids(normalized.cookbook_steps, audit.corrected_cookbook_steps)
-    return updates
+        if audit.corrected_prep_tasks is not None:
+            if audit.corrected_prep_tasks:
+                updates["prep_tasks"] = preserve_prep_task_metadata(normalized.prep_tasks, audit.corrected_prep_tasks)
+            elif normalized.prep_tasks:
+                rejected_correction = True
+        steps, step_rejected = _apply_non_empty_steps(normalized.steps, audit.corrected_steps)
+        if steps is not None:
+            updates["steps"] = steps
+        rejected_correction = rejected_correction or step_rejected
+    elif audit.corrected_prep_tasks or audit.corrected_steps:
+        rejected_correction = True
+
+    if authoritative in ("both", "mise_en_place"):
+        cookbook_steps, cb_rejected = _apply_non_empty_steps(normalized.cookbook_steps, audit.corrected_cookbook_steps)
+        if cookbook_steps is not None:
+            updates["cookbook_steps"] = cookbook_steps
+        rejected_correction = rejected_correction or cb_rejected
+    elif audit.corrected_cookbook_steps:
+        rejected_correction = True
+    return updates, rejected_correction
 
 
 async def verify_and_reconcile_modes(
@@ -203,9 +249,11 @@ async def verify_and_reconcile_modes(
     if audit.matches:
         return normalized, True, []
 
-    if not (updates := _collect_audit_updates(normalized, audit, authoritative)):
+    updates, rejected_correction = _collect_audit_updates(normalized, audit, authoritative)
+    if not updates:
         return normalized, False, audit.discrepancies
-    return ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates))), True, audit.discrepancies
+    reconciled = ensure_item_ids(sanitize_recipe_step_bowls(normalized.model_copy(update=updates)))
+    return reconciled, not rejected_correction, audit.discrepancies
 
 
 async def sync_recipe_modes(
@@ -226,7 +274,7 @@ async def sync_recipe_modes(
         if not env.cookbook_steps:
             raise llm_client.LLMError("AI did not return any Cookbook Prose steps to sync.")
         candidate = base.model_copy(
-            update={"cookbook_steps": _preserve_step_ids(base.cookbook_steps, env.cookbook_steps), "mode_sync_stale": ""}
+            update={"cookbook_steps": preserve_step_ids(base.cookbook_steps, env.cookbook_steps), "mode_sync_stale": ""}
         )
     else:
         source_md = format_recipe_markdown(base.model_copy(update={"prep_tasks": [], "steps": []}), 1, "Edited")
@@ -241,8 +289,8 @@ async def sync_recipe_modes(
         candidate = sanitize_recipe_step_bowls(
             base.model_copy(
                 update={
-                    "prep_tasks": _preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
-                    "steps": _preserve_step_ids(base.steps, env.steps),
+                    "prep_tasks": preserve_prep_task_metadata(base.prep_tasks, env.prep_tasks),
+                    "steps": preserve_step_ids(base.steps, env.steps),
                     "mode_sync_stale": "",
                 }
             )

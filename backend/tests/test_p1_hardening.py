@@ -24,7 +24,6 @@ from app.services import (
     mode_parity,
     ollama_client,
     safe_http,
-    scraper,
 )
 
 
@@ -85,6 +84,7 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
         steps=[
             StepItem(text="Preheat oven", timer_minutes=0),
             StepItem(text="Bloom yeast", timer_minutes="30 seconds"),  # type: ignore[arg-type]
+            StepItem(text="Pulse briefly", timer_minutes="20 seconds"),  # type: ignore[arg-type]
             StepItem(text="Bake loaf", timer_minutes="1h 15m"),  # type: ignore[arg-type]
             StepItem(text="Rest", timer_minutes="9" * 400),  # type: ignore[arg-type]
         ],
@@ -92,9 +92,10 @@ def test_recipe_schema_coerces_llm_timers_seconds_and_multiday_times():
     assert data.prep_time_minutes == 2880  # >24h NOT truncated
     assert data.cook_time_minutes == 46
     assert data.steps[0].timer_minutes is None
-    assert data.steps[1].timer_minutes is None  # 30s does NOT become 30m
-    assert data.steps[2].timer_minutes == 75
-    assert data.steps[3].timer_minutes is None  # string-parsed inf does not raise OverflowError
+    assert data.steps[1].timer_minutes == 1  # 30s half-up rounds to 1m (never 30m)
+    assert data.steps[2].timer_minutes is None  # 20s stays sub-minute None
+    assert data.steps[3].timer_minutes == 75
+    assert data.steps[4].timer_minutes is None  # string-parsed inf does not raise OverflowError
 
 
 @pytest.mark.asyncio
@@ -166,7 +167,7 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
     # gaierror must reject instead of silently bypassing
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(socket.gaierror("NXDOMAIN")))
     with pytest.raises(ollama_client.OllamaError, match="Could not resolve"):
-        await ollama_client._ensure_ollama_host_safe("http://nonexistent.invalid:11434")
+        await ollama_client._prepare_request("http://nonexistent.invalid:11434")
 
     # Multi-IP pinning: returns IPv4 + IPv6, strips default :443 from Host, sets SNI for hostname (omits for IP literal)
     fake_infos = [
@@ -175,16 +176,14 @@ async def test_safe_http_wall_timeout_port_pre_dns_and_pinned_failover(monkeypat
     ]
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: fake_infos)
     bases, hdrs, ext = await safe_http.resolve_pinned_endpoint(
-        "https://api.example.com:443/v1", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Endpoint"
+        "https://api.example.com:443/v1", service_label="Endpoint"
     )
     assert bases == ["https://127.0.0.1:443/v1", "https://[::1]:443/v1"]
     assert hdrs == {"Host": "api.example.com"}
     assert ext == {"sni_hostname": "api.example.com"}
 
     # IP literal omits sni_hostname
-    _, _, ip_ext = await safe_http.resolve_pinned_endpoint(
-        "http://127.0.0.1:11434", is_blocked_ip=ollama_client._is_blocked_ollama_ip, service_label="Ollama"
-    )
+    _, _, ip_ext = await safe_http.resolve_pinned_endpoint("http://127.0.0.1:11434", service_label="Ollama")
     assert ip_ext == {}
 
     # Failover tries second pinned IP on ConnectError
@@ -208,7 +207,7 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
     # 3-pass ID preservation: step 0 moved to step 1 while same length must NOT steal step_1 for new step 0
     existing = [StepItem(id="step_1", text="Boil water."), StepItem(id="step_2", text="Add pasta.")]
     updated = [StepItem(id="", text="Salt the pot."), StepItem(id="", text="Boil water.")]
-    preserved = mode_parity._preserve_step_ids(existing, updated)
+    preserved = mode_parity.preserve_step_ids(existing, updated)
     assert preserved[1].id == "step_1"
     assert preserved[0].id != "step_1"
 
@@ -224,7 +223,7 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
         cookbook_steps=[StepItem(id="cstep_1", text="Boil pasta 8 minutes and serve.")],
     )
 
-    # Under authoritative="both", default empty corrected_prep_tasks=[] with only cookbook_steps changed must NOT wipe prep_tasks
+    # Under authoritative="both", empty corrected_prep_tasks=[] must NOT wipe prep_tasks and must flag unverified
     async def fake_audit_cookbook_only(config, messages, response_model, temperature=0.1):
         return response_model(
             matches=False,
@@ -235,14 +234,14 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
 
     monkeypatch.setattr(llm_client, "chat_structured", fake_audit_cookbook_only)
     reconciled_safe, verified_safe, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="both")
-    assert verified_safe is True
+    assert verified_safe is False
     assert len(reconciled_safe.prep_tasks) == 1
 
-    # Under authoritative="cookbook", intentionally clearing prep_tasks=[] + changing step count preserves matching step IDs
-    async def fake_audit_clear_prep(config, messages, response_model, temperature=0.1):
+    # Under authoritative="cookbook", empty corrected_prep_tasks=[] also must NOT wipe prep_tasks and flags unverified
+    async def fake_audit_empty_prep_cookbook(config, messages, response_model, temperature=0.1):
         return response_model(
             matches=False,
-            discrepancies=["No separate prep needed; add drain step."],
+            discrepancies=["Add drain step."],
             corrected_prep_tasks=[],
             corrected_steps=[
                 StepItem(id="", text="Boil pasta for 8 minutes.", timer_minutes=8),
@@ -251,10 +250,31 @@ async def test_mode_parity_3pass_step_ids_and_empty_prep_safety(monkeypatch: pyt
             ],
         )
 
-    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_clear_prep)
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_empty_prep_cookbook)
+    reconciled_cb, verified_cb, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="cookbook")
+    assert verified_cb is False
+    assert len(reconciled_cb.prep_tasks) == 1
+    assert reconciled_cb.steps[0].id == "step_boil"
+    assert reconciled_cb.steps[2].id == "step_serve"
+    assert reconciled_cb.steps[1].id.startswith("step_")
+
+    # Leaving corrected_prep_tasks=None while changing step count returns verified=True and preserves matching step IDs
+    async def fake_audit_steps_only(config, messages, response_model, temperature=0.1):
+        return response_model(
+            matches=False,
+            discrepancies=["Add drain step."],
+            corrected_prep_tasks=None,
+            corrected_steps=[
+                StepItem(id="", text="Boil pasta for 8 minutes.", timer_minutes=8),
+                StepItem(id="", text="Drain well."),
+                StepItem(id="", text="Serve warm."),
+            ],
+        )
+
+    monkeypatch.setattr(llm_client, "chat_structured", fake_audit_steps_only)
     reconciled, verified, _ = await mode_parity.verify_and_reconcile_modes(cfg, candidate, authoritative="cookbook")
     assert verified is True
-    assert reconciled.prep_tasks == []
+    assert len(reconciled.prep_tasks) == 1
     assert reconciled.steps[0].id == "step_boil"
     assert reconciled.steps[2].id == "step_serve"
     assert reconciled.steps[1].id.startswith("step_")
@@ -360,7 +380,7 @@ async def test_thumbnail_direct_wikimedia_fallback_no_double_fetch_and_prune_thr
     async def fake_resolve(url: str):
         return url, [url], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_resolve)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_resolve)
     png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
     try:

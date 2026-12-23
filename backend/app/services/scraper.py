@@ -6,13 +6,15 @@ import json
 import math
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
 
-from app.schemas import IngredientItem, RecipeData, StepItem, ensure_item_ids
+from app.schemas import IngredientItem, RecipeData, StepItem
 from app.services import safe_http
+from app.services.prep_planner import ensure_item_ids
+from app.services.safe_http import parse_http_url
 
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024  # 3 MB cap to prevent memory DoS
 MAX_EXTRACTED_CHARS = 16000
@@ -22,9 +24,6 @@ _META_IMAGE_SPECS = (
     ("property", "og:image:secure_url"), ("property", "og:image"), ("name", "og:image"),
     ("name", "twitter:image"), ("property", "twitter:image"), ("name", "twitter:image:src"),
 )
-
-# Re-export for backwards compatibility & test monkeypatching
-_resolve_and_pin_public_url = safe_http.resolve_and_pin_public_url
 
 
 def _clean_html_text(raw: Any) -> str:
@@ -39,11 +38,14 @@ def _clean_html_text(raw: Any) -> str:
 def _parse_iso_duration_minutes(raw: Any) -> int | None:
     if not raw or not isinstance(raw, str):
         return None
-    m = re.match(r"^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$", raw.strip().upper())
+    m = re.match(
+        r"^P(?:(\d{1,7})W)?(?:(\d{1,7})D)?(?:T(?:(\d{1,7})H)?(?:(\d{1,7})M)?(?:(\d{1,7})S)?)?$",
+        raw.strip().upper(),
+    )
     if not m or not any(m.groups()):
         return None
     w, d, h, mins, secs = (int(g or 0) for g in m.groups())
-    total = w * 7 * 1440 + d * 1440 + h * 60 + mins + round(secs / 60)
+    total = w * 7 * 1440 + d * 1440 + h * 60 + mins + (secs + 30) // 60
     return total if total > 0 else None
 
 
@@ -56,29 +58,33 @@ def _is_type(node_type: Any, expected: str) -> bool:
     return any(_matches(t) for t in node_type) if isinstance(node_type, list) else _matches(node_type)
 
 
-def _find_recipe_jsonld(data: Any) -> dict | None:
+def _find_recipe_jsonld(data: Any, *, max_depth: int = 32) -> dict | None:
+    if max_depth <= 0:
+        return None
     if isinstance(data, dict):
         if _is_type(data.get("@type"), "Recipe"):
             return data
         for key in ("@graph", "mainEntity", "itemListElement"):
-            if key in data and (found := _find_recipe_jsonld(data[key])):
+            if key in data and (found := _find_recipe_jsonld(data[key], max_depth=max_depth - 1)):
                 return found
     elif isinstance(data, list):
         for item in data:
-            if found := _find_recipe_jsonld(item):
+            if found := _find_recipe_jsonld(item, max_depth=max_depth - 1):
                 return found
     return None
 
 
-def _extract_instructions_list(raw: Any) -> list[str]:
+def _extract_instructions_list(raw: Any, *, max_depth: int = 32) -> list[str]:
+    if max_depth <= 0:
+        return []
     if isinstance(raw, str):
         return [c for line in raw.splitlines() if (c := _clean_html_text(line))]
     if isinstance(raw, dict):
         if _is_type(raw.get("@type"), "HowToSection") and raw.get("itemListElement"):
-            return _extract_instructions_list(raw["itemListElement"])
+            return _extract_instructions_list(raw["itemListElement"], max_depth=max_depth - 1)
         return [t] if (t := _clean_html_text(raw.get("text") or raw.get("name"))) else []
     if isinstance(raw, list):
-        return [step for entry in raw for step in _extract_instructions_list(entry)]
+        return [step for entry in raw for step in _extract_instructions_list(entry, max_depth=max_depth - 1)]
     return []
 
 
@@ -132,9 +138,24 @@ def format_jsonld_for_llm(node: dict) -> str:
 def _normalize_candidate_image_url(raw_url: Any, base_url: str = "") -> str | None:
     if not isinstance(raw_url, str) or not (cleaned := raw_url.strip()) or cleaned.startswith("data:"):
         return None
-    resolved = urljoin(base_url, cleaned) if base_url else cleaned
-    parsed = urlparse(resolved)
-    return resolved if parsed.scheme in ("http", "https") and parsed.netloc else None
+    try:
+        resolved = urljoin(base_url, cleaned) if base_url else cleaned
+        normalized, _, _ = parse_http_url(resolved)
+        return normalized
+    except ValueError:
+        return None
+
+
+def _parse_width(raw: Any) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw if raw > 0 else 0
+    if isinstance(raw, float):
+        return int(raw) if math.isfinite(raw) and raw > 0 else 0
+    if isinstance(raw, str) and (digits := raw.strip()).isascii() and digits.isdigit() and len(digits) <= 9:
+        return int(digits)
+    return 0
 
 
 def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | None:
@@ -142,21 +163,18 @@ def _extract_jsonld_image_url(node: dict | None, base_url: str = "") -> str | No
         return None
     candidates: list[tuple[int, str]] = []
 
-    def _collect(val: Any) -> None:
+    def _collect(val: Any, depth: int = 32) -> None:
+        if depth <= 0:
+            return
         if isinstance(val, str):
             if url := _normalize_candidate_image_url(val, base_url):
                 candidates.append((0, url))
         elif isinstance(val, dict):
             if url := _normalize_candidate_image_url(val.get("url") or val.get("contentUrl"), base_url):
-                w = val.get("width")
-                width = (
-                    int(w) if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(w)
-                    else (int(w.strip()) if isinstance(w, str) and w.strip().isdigit() else 0)
-                )
-                candidates.append((width, url))
+                candidates.append((_parse_width(val.get("width")), url))
         elif isinstance(val, list):
             for entry in val:
-                _collect(entry)
+                _collect(entry, depth - 1)
 
     _collect(node["image"])
     if not candidates:
@@ -176,7 +194,11 @@ def _extract_meta_image_url(soup: BeautifulSoup, base_url: str = "") -> str | No
     return _normalize_candidate_image_url(link_tag.get("href"), base_url) if link_tag else None
 
 
-def _parse_html_content_with_image(
+class ScrapeTimeoutError(ValueError):
+    """Raised when fetching a recipe webpage times out."""
+
+
+def parse_html_content_with_image(
     html_doc: str, base_url: str = "", *, require_text: bool = True
 ) -> tuple[str, dict | None, str | None]:
     soup = BeautifulSoup(html_doc, "html.parser")
@@ -188,10 +210,10 @@ def _parse_html_content_with_image(
         if not (raw_json := (script.string or script.get_text() or "").strip()):
             continue
         try:
-            recipe_node = _find_recipe_jsonld(json.loads(raw_json, strict=False))
-        except (json.JSONDecodeError, RecursionError):
+            parsed = json.loads(raw_json, strict=False)
+        except (ValueError, RecursionError):
             continue
-        if recipe_node:
+        if recipe_node := _find_recipe_jsonld(parsed):
             return format_jsonld_for_llm(recipe_node), recipe_node, _extract_jsonld_image_url(recipe_node, base_url) or meta_image
 
     if not require_text:
@@ -208,9 +230,11 @@ def _parse_html_content_with_image(
     return text[:MAX_EXTRACTED_CHARS], None, meta_image
 
 
-def _parse_html_content(html_doc: str) -> tuple[str, dict | None]:
-    text, node, _ = _parse_html_content_with_image(html_doc)
-    return text, node
+def decode_html_bytes(raw_bytes: bytes, encoding: str) -> str:
+    try:
+        return raw_bytes.decode(encoding, errors="replace")
+    except LookupError:
+        return raw_bytes.decode("utf-8", errors="replace")
 
 
 async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, str]:
@@ -230,37 +254,28 @@ async def _fetch_raw_html(url: str, *, transport: httpx.AsyncBaseTransport | Non
             wall_timeout_seconds=25.0,
             allowed_ports=(80, 443),
             allowed_content_types=_ALLOWED_CONTENT_TYPES,
+            expected_label="an HTML recipe page",
             oversize_exc_factory=lambda: ValueError("Page is too large to scrape (>3 MB). Paste the recipe text instead."),
-            resolver=_resolve_and_pin_public_url,
             transport=transport,
         )
-    except ValueError:
-        raise
-    except Exception as exc:
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise ScrapeTimeoutError("Timed out while fetching recipe URL.") from exc
+    except (httpx.HTTPError, OSError) as exc:
         raise ValueError(
             f"Could not fetch URL ({type(exc).__name__}). If this is Instagram/TikTok or a login-gated site, "
             "copy and paste the caption into the Paste Text tab instead."
         ) from exc
 
-    try:
-        return raw_bytes.decode(encoding, errors="replace"), final_url
-    except LookupError:
-        return raw_bytes.decode("utf-8", errors="replace"), final_url
+    return decode_html_bytes(raw_bytes, encoding), final_url
 
 
 async def fetch_url_with_image(
     url: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[str, dict | None, str | None]:
     html_doc, final_url = await _fetch_raw_html(url, transport=transport)
-    return await asyncio.to_thread(_parse_html_content_with_image, html_doc, final_url)
+    return await asyncio.to_thread(parse_html_content_with_image, html_doc, final_url)
 
 
 async def fetch_url_content(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, dict | None]:
     text, node, _ = await fetch_url_with_image(url, transport=transport)
     return text, node
-
-
-async def fetch_image_url_from_page(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> str | None:
-    html_doc, final_url = await _fetch_raw_html(url, transport=transport)
-    _, _, image_url = await asyncio.to_thread(_parse_html_content_with_image, html_doc, final_url, require_text=False)
-    return image_url

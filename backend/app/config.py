@@ -93,6 +93,10 @@ def _load_overrides(db: Session, keys: list[str]) -> dict[str, str]:
     return {r.key: (r.value or "").strip() for r in rows}
 
 
+def _pick_setting(ov: dict[str, str], key: str, env_val: str, default: str) -> str:
+    return (ov.get(key) or env_val).strip() or default
+
+
 def get_effective_llm_config(db: Session) -> LLMConfig:
     """Return full effective LLM configuration across all providers with DB overrides applied."""
     ov = _load_overrides(
@@ -114,22 +118,24 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
     raw_gemini_model = (ov.get("gemini_model") or settings.gemini_model).strip().removeprefix("models/")
     return LLMConfig(
         provider=provider,
-        ollama_base_url=(ov.get("ollama_base_url") or settings.ollama_base_url).strip().rstrip("/"),
-        ollama_model=(ov.get("ollama_model") or settings.ollama_model).strip(),
+        ollama_base_url=_pick_setting(ov, "ollama_base_url", settings.ollama_base_url, "http://localhost:11434").rstrip("/"),
+        ollama_model=_pick_setting(ov, "ollama_model", settings.ollama_model, "qwen4:32b"),
         gemini_api_key=ov["gemini_api_key"] if "gemini_api_key" in ov else settings.gemini_api_key.strip(),
         gemini_model=raw_gemini_model or "gemini-2.5-flash",
-        openai_base_url=(ov.get("openai_base_url") or settings.openai_base_url).strip().rstrip("/"),
+        openai_base_url=_pick_setting(ov, "openai_base_url", settings.openai_base_url, "https://api.openai.com/v1").rstrip("/"),
         openai_api_key=ov["openai_api_key"] if "openai_api_key" in ov else settings.openai_api_key.strip(),
-        openai_model=(ov.get("openai_model") or settings.openai_model).strip() or "gpt-4o-mini",
+        openai_model=_pick_setting(ov, "openai_model", settings.openai_model, "gpt-4o-mini"),
         anthropic_api_key=ov["anthropic_api_key"] if "anthropic_api_key" in ov else settings.anthropic_api_key.strip(),
-        anthropic_model=(ov.get("anthropic_model") or settings.anthropic_model).strip() or "claude-sonnet-4-5",
+        anthropic_model=_pick_setting(ov, "anthropic_model", settings.anthropic_model, "claude-sonnet-4-5"),
     )
 
 
-def get_effective_ollama_config(db: Session) -> tuple[str, str]:
-    """Return (ollama_base_url, ollama_model), letting non-blank DB overrides win over env defaults."""
-    cfg = get_effective_llm_config(db)
-    return cfg.ollama_base_url, cfg.ollama_model
+def read_effective_llm_config() -> LLMConfig:
+    """Read effective LLM config in a short-lived DB session (for async route handlers)."""
+    import app.db as db_module
+
+    with db_module.db_session() as db:
+        return get_effective_llm_config(db)
 
 
 def get_effective_whisper_config(db: Session) -> tuple[str, str]:

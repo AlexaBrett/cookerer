@@ -14,7 +14,7 @@ import app.db as db_module
 from app.db import init_db, make_engine
 from app.main import create_app
 from app.schemas import IngredientItem, RecipeData, StepItem
-from app.services import image_store, llm_client, mode_parity, scraper, social_extractor
+from app.services import image_store, llm_client, mode_parity, safe_http, scraper, social_extractor
 
 
 @pytest.fixture()
@@ -71,7 +71,7 @@ def test_scraper_extracts_jsonld_and_og_images():
       </script>
     </head><body></body></html>
     """
-    _text, node, img_url = scraper._parse_html_content_with_image(
+    _text, node, img_url = scraper.parse_html_content_with_image(
         html_jsonld, "https://recipes.example.com/posts/tomato-soup"
     )
     assert node is not None
@@ -82,7 +82,7 @@ def test_scraper_extracts_jsonld_and_og_images():
       <meta property="og:image" content="/photos/pasta.webp" />
     </head><body><p>A long recipe paragraph that has plenty of readable text for fallback extraction so it passes the minimum character check cleanly.</p></body></html>
     """
-    _text2, node2, img_url2 = scraper._parse_html_content_with_image(
+    _text2, node2, img_url2 = scraper.parse_html_content_with_image(
         html_og, "https://blog.example.com/pasta"
     )
     assert node2 is None
@@ -124,17 +124,13 @@ def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Pat
 
     # Private / loopback addresses must be blocked
     with pytest.raises(ValueError, match="blocked"):
-        asyncio.run(
-            image_store.download_and_store_image(
-                "http://127.0.0.1/secret.jpg", raise_on_error=True
-            )
-        )
+        asyncio.run(image_store.download_and_store_image("http://127.0.0.1/secret.jpg"))
 
     # Oversize image rejected
     async def fake_pin(url: str):
         return url, ["https://93.184.216.34/big.jpg"], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_pin)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_pin)
     monkeypatch.setattr(image_store, "MAX_IMAGE_BYTES", 64)
 
     transport = httpx.MockTransport(
@@ -142,9 +138,7 @@ def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="5 MB"):
         asyncio.run(
-            image_store.download_and_store_image(
-                "https://cdn.example.com/big.jpg", transport=transport, raise_on_error=True
-            )
+            image_store.download_and_store_image("https://cdn.example.com/big.jpg", transport=transport)
         )
 
     # SVG payload rejected even with image URL extension
@@ -153,18 +147,12 @@ def test_download_and_store_image_blocks_ssrf_and_rejects_oversize(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="supported image format"):
         asyncio.run(
-            image_store.download_and_store_image(
-                "https://cdn.example.com/pic.jpg", transport=svg_transport, raise_on_error=True
-            )
+            image_store.download_and_store_image("https://cdn.example.com/pic.jpg", transport=svg_transport)
         )
 
     # Non-standard port rejected
     with pytest.raises(ValueError, match="80 or 443"):
-        asyncio.run(
-            image_store.download_and_store_image(
-                "https://cdn.example.com:8443/pic.jpg", raise_on_error=True
-            )
-        )
+        asyncio.run(image_store.download_and_store_image("https://cdn.example.com:8443/pic.jpg"))
 
 
 def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkeypatch):
@@ -194,7 +182,7 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
             return url, ["https://93.184.216.35/final.jpg"], "hop2.example.com", "hop2.example.com"
         return url, ["https://93.184.216.34/start.jpg"], "cdn.example.com", "cdn.example.com"
 
-    monkeypatch.setattr(scraper, "_resolve_and_pin_public_url", fake_pin)
+    monkeypatch.setattr(safe_http, "resolve_and_pin_public_url", fake_pin)
 
     def handle_redirect(req: httpx.Request) -> httpx.Response:
         seen_headers.append({k.lower(): v for k, v in req.headers.items()})
@@ -213,7 +201,6 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
             "https://cdn.example.com/start.jpg",
             referer="https://alice:pw@blog.example.com/recipe",
             transport=httpx.MockTransport(handle_redirect),
-            raise_on_error=True,
         )
     )
     assert fname is not None and fname.endswith(".jpg")
@@ -233,7 +220,6 @@ def test_download_image_redirect_ssrf_and_referer_hygiene(tmp_path: Path, monkey
             image_store.download_and_store_image(
                 "https://cdn.example.com/start.jpg",
                 transport=httpx.MockTransport(redirect_to_loopback),
-                raise_on_error=True,
             )
         )
 
@@ -282,12 +268,16 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
             "https://cdn.example.com/lemon-pasta.jpg",
         )
 
-    async def fake_fetch_image_url_from_page(url: str, transport=None):
-        return "https://cdn.example.com/lemon-pasta-v2.png"
+    async def fake_fetch_public_bytes(url: str, **kwargs):
+        return (
+            b'<html><head><meta property="og:image" content="https://cdn.example.com/lemon-pasta-v2.png"></head></html>',
+            url,
+            "utf-8",
+        )
 
     stored_payloads = iter([SAMPLE_JPEG, SAMPLE_PNG])
 
-    async def fake_download_and_store(image_url: str, *, referer=None, transport=None, raise_on_error=False):
+    async def fake_download_and_store(image_url: str, *, referer=None, transport=None):
         raw = next(stored_payloads)
         ext = image_store.detect_image_extension(raw)
         assert ext is not None
@@ -309,7 +299,7 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
         return data, True, []
 
     monkeypatch.setattr(scraper, "fetch_url_with_image", fake_fetch_url_with_image)
-    monkeypatch.setattr(scraper, "fetch_image_url_from_page", fake_fetch_image_url_from_page)
+    monkeypatch.setattr(safe_http, "fetch_public_bytes", fake_fetch_public_bytes)
     monkeypatch.setattr(image_store, "download_and_store_image", fake_download_and_store)
     monkeypatch.setattr(llm_client, "chat_structured", fake_chat_structured)
     monkeypatch.setattr(mode_parity, "verify_and_reconcile_modes", fake_verify)
@@ -389,7 +379,7 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     # 7) Ingest LLM failure cleans up any already-downloaded orphan thumbnail
     orphan_file = f"{'c' * 32}.jpg"
 
-    async def fake_download_orphan(image_url: str, *, referer=None, transport=None, raise_on_error=False):
+    async def fake_download_orphan(image_url: str, *, referer=None, transport=None):
         (img_dir / orphan_file).write_bytes(SAMPLE_JPEG)
         return orphan_file
 
@@ -426,7 +416,7 @@ def test_thumbnail_end_to_end_ingest_serve_refresh_and_cleanup(
     assert r_no_url.status_code == 400
 
     # SSRF / blocked image URL -> 422
-    async def fake_ssrf_download(image_url: str, *, referer=None, transport=None, raise_on_error=False):
+    async def fake_ssrf_download(image_url: str, *, referer=None, transport=None):
         raise ValueError("URLs pointing to private, loopback, multicast, or internal network addresses are blocked.")
 
     monkeypatch.setattr(image_store, "download_and_store_image", fake_ssrf_download)
@@ -524,24 +514,23 @@ def test_photo_upload_and_direct_image_url_endpoints(
     )
     assert set(img_dir.iterdir()) == before_files
 
-    # 3) Direct image URL (non-HTML Content-Type: image/jpeg) works on both /thumbnail/fetch and /images/fetch
-    async def fake_direct_image_page(url: str, transport=None):
-        raise ValueError("Unsupported content type 'image/jpeg'. Expected an HTML recipe page.")
+    # 3) Extensionless direct image URL succeeds in a single fetch on both /thumbnail/fetch and /images/fetch
+    direct_fetch_calls = 0
 
-    async def fake_download_direct(image_url: str, *, referer=None, transport=None, raise_on_error=False):
-        fname = f"{'d' * 32}.jpg"
-        (img_dir / fname).write_bytes(SAMPLE_JPEG)
-        return fname
+    async def fake_direct_image_bytes(url: str, **kwargs):
+        nonlocal direct_fetch_calls
+        direct_fetch_calls += 1
+        return SAMPLE_JPEG, url, "utf-8"
 
-    monkeypatch.setattr(scraper, "fetch_image_url_from_page", fake_direct_image_page)
-    monkeypatch.setattr(image_store, "download_and_store_image", fake_download_direct)
+    monkeypatch.setattr(safe_http, "fetch_public_bytes", fake_direct_image_bytes)
 
     r_direct = client.post(
         f"/api/recipes/{recipe_id}/thumbnail/fetch",
         json={"source_url": "https://images.example.com/focaccia-direct"},
     )
     assert r_direct.status_code == 200
-    assert r_direct.json()["image_url"] == f"/api/images/{'d' * 32}.jpg"
+    assert r_direct.json()["image_url"].endswith(".jpg")
+    assert direct_fetch_calls == 1
     assert not (img_dir / second_fname).exists()
 
     r_standalone_fetch = client.post(
@@ -549,4 +538,5 @@ def test_photo_upload_and_direct_image_url_endpoints(
         json={"source_url": "https://images.example.com/focaccia-direct"},
     )
     assert r_standalone_fetch.status_code == 201
-    assert r_standalone_fetch.json()["image_url"] == f"/api/images/{'d' * 32}.jpg"
+    assert r_standalone_fetch.json()["image_url"].endswith(".jpg")
+    assert direct_fetch_calls == 2

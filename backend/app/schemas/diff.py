@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypedDict, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -18,8 +18,19 @@ class TagDiff(BaseModel):
     removed: list[str] = Field(default_factory=list)
 
 
+_T = TypeVar("_T")
 _ItemT = TypeVar("_ItemT")
 _ModT = TypeVar("_ModT")
+
+
+class ValueChange(TypedDict, Generic[_T]):
+    before: _T
+    after: _T
+
+
+class AddedRemovedDiff(TypedDict):
+    added: list[str]
+    removed: list[str]
 
 
 class ListDiff(BaseModel, Generic[_ItemT, _ModT]):
@@ -33,7 +44,7 @@ class IngredientModification(BaseModel):
     id: str
     before: IngredientItem
     after: IngredientItem
-    changes: dict[str, dict[str, str]]
+    changes: dict[str, ValueChange[str]]
 
 
 class TextDiffToken(BaseModel):
@@ -46,10 +57,10 @@ class PrepTaskModification(BaseModel):
     before: PrepTaskItem
     after: PrepTaskItem
     tokens: list[TextDiffToken] = Field(default_factory=list)
-    ingredient_ids_changed: dict[str, list[str]] | None = None
-    bowl_changed: dict[str, str] | None = None
-    bowl_color_changed: dict[str, str] | None = None
-    schedule_changed: dict[str, str] | None = None
+    ingredient_ids_changed: AddedRemovedDiff | None = None
+    bowl_changed: ValueChange[str] | None = None
+    bowl_color_changed: ValueChange[str] | None = None
+    schedule_changed: ValueChange[str] | None = None
 
 
 class StepModification(BaseModel):
@@ -59,7 +70,7 @@ class StepModification(BaseModel):
     before: StepItem
     after: StepItem
     tokens: list[TextDiffToken] = Field(default_factory=list)
-    timer_changed: dict[str, int | None] | None = None
+    timer_changed: ValueChange[int | None] | None = None
 
 
 class IngredientDiff(ListDiff[IngredientItem, IngredientModification]):

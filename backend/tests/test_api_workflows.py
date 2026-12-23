@@ -539,7 +539,7 @@ async def test_scraper_idn_connect_timeout_fallback_redirect_ssrf_and_ollama_dns
 
     # 4. Ollama DNS guard blocks hostname resolving to link-local metadata IP
     with pytest.raises(ollama_client.OllamaError, match="blocked"):
-        await ollama_client._ensure_ollama_host_safe("http://metadata.example:11434")
+        await ollama_client._prepare_request("http://metadata.example:11434")
 
 
 def test_mise_en_place_generate_endpoint(client: TestClient, monkeypatch):
@@ -1033,11 +1033,11 @@ def test_draft_version_returns_descriptive_suggested_label_and_fallback(
     assert r3.json()["suggested_label"] == "Tweaked Garlic"
 
     # 4) Unit edge cases: punctuation outside quotes, no-change diffs, clamping, dedupe, non-scalar coercion
-    from app.routers.versions import (
+    from app.services.version_drafter import (
         _DraftVersionEnvelope,
         _clamp_label,
         _derive_fallback_label,
-        _normalize_draft_label,
+        normalize_draft_label as _normalize_draft_label,
     )
     from app.schemas import IngredientDiff, IngredientItem, RecipeDiff
 
@@ -1074,3 +1074,34 @@ def test_draft_version_returns_descriptive_suggested_label_and_fallback(
         proposed_data=RecipeData.model_validate(v1_data),
     )
     assert env_list.version_label == ""
+
+
+def test_chat_history_strips_action_tags_and_skips_tag_only_assistant_turns(client: TestClient, monkeypatch):
+    from app.services import llm_client
+
+    created = client.post("/api/recipes", json=_sample_recipe_payload()).json()
+    rid = created["id"]
+    vid = created["active_version"]["id"]
+
+    seen_histories: list[list[dict[str, str]]] = []
+    replies = iter([
+        "Add extra garlic! [[DRAFT_VERSION: Add 2 extra cloves of garlic]]",
+        "[[DRAFT_VERSION: Switch to rigatoni]]",
+        "All set!",
+    ])
+
+    async def fake_stream(config, messages, temperature=0.6):
+        seen_histories.append([m for m in messages if m["role"] != "system"])
+        yield next(replies)
+
+    monkeypatch.setattr(llm_client, "chat_stream", fake_stream)
+
+    assert client.post(f"/api/recipes/{rid}/chat", json={"message": "More garlic?", "version_id": vid}).status_code == 200
+    assert client.post(f"/api/recipes/{rid}/chat", json={"message": "Pasta swap?", "version_id": vid}).status_code == 200
+    assert client.post(f"/api/recipes/{rid}/chat", json={"message": "Ready?", "version_id": vid}).status_code == 200
+
+    # Turn 3 must receive cleaned text from Turn 1 and completely omit Turn 2's tag-only assistant turn
+    turn3_history = seen_histories[2]
+    assert all("[[DRAFT_VERSION:" not in m["content"] for m in turn3_history)
+    assistant_turns = [m["content"] for m in turn3_history if m["role"] == "assistant"]
+    assert assistant_turns == ["Add extra garlic!"]

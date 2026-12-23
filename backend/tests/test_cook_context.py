@@ -230,7 +230,7 @@ def test_live_scale_context_and_chat_endpoint_do_not_create_version(client: Test
     assert "- 2000 g risotto rice" in doubled
     assert "- 1 cup wine" in doubled
     assert "- 1,5 L broth" in doubled
-    assert "- 3 cup stock — about 700ml, plus 4 tbsp extra" in doubled
+    assert "- 3 cups stock — about 700ml, plus 4 tbsp extra" in doubled
     assert "- 4 cans chickpeas — 400g each" in doubled
 
     # Inline note scaling parity: dual-units, ratios, hyphen/to ranges, prose labels, every/container/paren guards

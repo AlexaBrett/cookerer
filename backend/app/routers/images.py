@@ -1,59 +1,42 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from app.config import settings
+from app.routers._images import read_upload_bytes, run_image_acquire
 from app.schemas import ImageUploadOut, ThumbnailFetchRequest
 from app.services import image_store
 
 router = APIRouter(prefix="/images", tags=["images"])
 
 
-async def _maybe_prune_orphans() -> None:
+async def _store_standalone_image(acquire: Callable[[], Awaitable[str]]) -> ImageUploadOut:
     await asyncio.to_thread(image_store.prune_orphaned_images_from_db)
+    filename = await run_image_acquire(acquire)
+    return ImageUploadOut(image_filename=filename, image_url=image_store.image_url_for(filename) or "")
 
 
 @router.post("/upload", response_model=ImageUploadOut, status_code=201)
 async def upload_standalone_image(request: Request):
     """Upload a raw image file for preview/attachment before saving a new recipe."""
-    await _maybe_prune_orphans()
-    try:
-        raw_bytes = await image_store.read_limited_upload_bytes(request)
-        filename = await image_store.store_image_bytes(raw_bytes)
-    except image_store.ImageTooLargeError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    async def _upload() -> str:
+        return await image_store.store_image_bytes(await read_upload_bytes(request))
 
-    url = image_store.image_url_for(filename)
-    if not url:
-        raise HTTPException(status_code=500, detail="Could not generate image URL.")
-    return ImageUploadOut(image_filename=filename, image_url=url)
+    return await _store_standalone_image(_upload)
 
 
 @router.post("/fetch", response_model=ImageUploadOut, status_code=201)
 async def fetch_standalone_image(payload: ThumbnailFetchRequest):
     """Fetch a thumbnail from a webpage, Reel, or direct image URL before saving a new recipe."""
-    target_url = (payload.source_url or "").strip()
-    if not target_url:
+    if not (target_url := (payload.source_url or "").strip()):
         raise HTTPException(status_code=400, detail="Provide a valid http:// or https:// URL.")
-    await _maybe_prune_orphans()
-    try:
-        filename = await image_store.fetch_and_store_thumbnail_from_url(
-            target_url, cookies_path=settings.ytdlp_cookies_path
-        )
-    except image_store.ImageTooLargeError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    url = image_store.image_url_for(filename)
-    if not url:
-        raise HTTPException(status_code=500, detail="Could not generate image URL.")
-    return ImageUploadOut(image_filename=filename, image_url=url)
+    return await _store_standalone_image(
+        lambda: image_store.fetch_and_store_thumbnail_from_url(target_url, cookies_path=settings.ytdlp_cookies_path)
+    )
 
 
 @router.get("/{filename}")

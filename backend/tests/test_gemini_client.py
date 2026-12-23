@@ -392,7 +392,13 @@ def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(tmp_path
             assert "AIzaUserSavedKey" not in r_put.text
 
             async def fake_list_models(api_key: str, **_kwargs):
-                return [{"name": "gemini-2.5-flash", "display_name": f"Checked {api_key[:4]}"}]
+                return [{
+                    "name": "gemini-2.5-flash",
+                    "display_name": f"Checked {api_key[:4]}",
+                    "description": "Fast",
+                    "input_token_limit": 1000000,
+                    "output_token_limit": 65536,
+                }]
 
             async def fake_check_conn(api_key: str, **_kwargs):
                 assert api_key == "AIzaUserSavedKey"

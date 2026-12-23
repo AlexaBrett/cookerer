@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -17,17 +18,19 @@ import app.db as db_module
 from app.config import LLMConfig, get_effective_llm_config, settings
 from app.db import get_db
 from app.models import ChatMessage, Recipe, RecipeVersion, new_id, utcnow
-from app.routers.recipes import load_recipe_and_version
-from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, UpdateChatRequest, ensure_item_ids
+from app.schemas import ChatHistoryOut, ChatMessageOut, ChatRequest, RecipeData, UpdateChatRequest
 from app.services import chat_url_context, llm_client
 from app.services.context_builder import (
     build_chat_draft_action_instructions,
     build_recipe_system_prompt,
     format_cook_context_block,
     format_recipe_markdown,
+    strip_chat_action_tags,
 )
 from app.services.diff_engine import compute_recipe_diff, format_diff_for_llm
 from app.services.kitchen_math import compute_verified_kitchen_math, format_live_scale_context
+from app.services.prep_planner import ensure_item_ids
+from app.services.recipe_repo import load_recipe_and_version
 
 router = APIRouter(prefix="/recipes/{recipe_id}/chat", tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -51,11 +54,12 @@ def _ephemeral_chat_out(
     ).model_dump(mode="json")
 
 
-def _append_draft_context(system_prompt: str, active_ver, draft_data: RecipeData | None) -> str:
-    if draft_data is None:
+def _append_draft_context(
+    system_prompt: str, active_ver, base_data: RecipeData, clean_draft: RecipeData | None
+) -> str:
+    if clean_draft is None:
         return system_prompt
-    clean_draft = ensure_item_ids(draft_data)
-    draft_diff = compute_recipe_diff(RecipeData.model_validate(active_ver.data_json), clean_draft)
+    draft_diff = compute_recipe_diff(base_data, clean_draft)
     if draft_diff.has_changes:
         return (
             f"{system_prompt}\n\n## Unsaved Working Draft (User is updating this recipe right now)\n"
@@ -81,16 +85,29 @@ class _PreparedTurn:
     summary: dict
     user_text: str
     user_msg_id: str = ""
-    user_created_at: datetime | None = None
+    user_created_at: datetime = field(default_factory=utcnow)
+
+
+def _clean_history_turns(turns) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for t in turns:
+        cleaned = strip_chat_action_tags(t.content) if t.role == "assistant" else t.content.strip()
+        if cleaned:
+            out.append({"role": t.role, "content": cleaned})
+    return out
 
 
 def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _PreparedTurn:
     with db_module.db_session() as db:
         recipe, versions, active_ver = load_recipe_and_version(db, recipe_id, payload.version_id, include_notes=True)
-        system_prompt, summary = build_recipe_system_prompt(recipe, versions, recipe.notes, active_ver)
-        system_prompt = _append_draft_context(system_prompt, active_ver, payload.draft_data)
+        base_data = RecipeData.model_validate(active_ver.data_json)
+        clean_draft = ensure_item_ids(payload.draft_data) if payload.draft_data is not None else None
+        system_prompt, summary = build_recipe_system_prompt(
+            recipe, versions, recipe.notes, active_ver, active_data=base_data
+        )
+        system_prompt = _append_draft_context(system_prompt, active_ver, base_data, clean_draft)
         user_text = payload.message.strip()
-        active_recipe_data = payload.draft_data if payload.draft_data is not None else RecipeData.model_validate(active_ver.data_json)
+        active_recipe_data = clean_draft if clean_draft is not None else base_data
         if not isolated:
             system_prompt += format_cook_context_block(payload.cook_context)
             system_prompt += format_live_scale_context(active_recipe_data, payload.scale_factor)
@@ -99,7 +116,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _P
             active_recipe_data,
             active_scale_factor=None if isolated else payload.scale_factor,
         )
-        system_prompt += build_chat_draft_action_instructions(in_update_mode=isolated or (payload.draft_data is not None))
+        system_prompt += build_chat_draft_action_instructions(in_update_mode=isolated or (clean_draft is not None))
         llm_cfg = get_effective_llm_config(db)
         model = llm_cfg.active_model
 
@@ -108,7 +125,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _P
             user_out = _ephemeral_chat_out(recipe.id, active_ver.id, "user", user_text, model)
             messages = [
                 {"role": "system", "content": system_prompt},
-                *({"role": t.role, "content": t.content} for t in history),
+                *_clean_history_turns(history),
                 {"role": "user", "content": user_text},
             ]
             return _PreparedTurn(
@@ -131,7 +148,7 @@ def _prepare_turn(recipe_id: str, payload: ChatRequest, *, isolated: bool) -> _P
         ))
         messages = [
             {"role": "system", "content": system_prompt},
-            *({"role": m.role, "content": m.content} for m in recent),
+            *_clean_history_turns(recent),
             {"role": "user", "content": user_text},
         ]
         return _PreparedTurn(
@@ -180,40 +197,38 @@ def _stream_chat_response(
     finalize_reply: Callable[[str], Awaitable[dict]],
     *,
     user_text: str = "",
+    finalize_error: str = "Failed to save chat reply.",
 ) -> StreamingResponse:
     async def event_stream():
         yield _sse({"type": "start", "user_message": user_msg_out, "context_summary": summary_dict})
-        detected_urls, total_urls = chat_url_context.extract_urls_with_total(user_text)
-        if detected_urls:
-            status_msg = (
-                f"Reading {len(detected_urls)} linked recipes..."
-                if len(detected_urls) > 1
-                else "Reading linked recipe..."
-            )
-            yield _sse({"type": "status", "status": status_msg})
-            try:
+        collected: list[str] = []
+        try:
+            detected_urls, total_urls = chat_url_context.extract_urls_with_total(user_text)
+            if detected_urls:
+                status_msg = (
+                    f"Reading {len(detected_urls)} linked recipes..."
+                    if len(detected_urls) > 1
+                    else "Reading linked recipe..."
+                )
+                yield _sse({"type": "status", "status": status_msg})
                 url_block = await chat_url_context.fetch_referenced_urls_context(
                     detected_urls,
                     total_urls_found=total_urls,
                     cookies_path=settings.ytdlp_cookies_path,
                 )
-            except Exception as exc:
-                logger.warning("Failed to fetch referenced URL context for chat: %s", exc)
-                url_block = ""
-            if url_block and chat_messages and chat_messages[0].get("role") == "system":
-                chat_messages[0]["content"] += url_block
-            yield _sse({"type": "status", "status": ""})
-        collected: list[str] = []
-        try:
-            async for token in llm_client.chat_stream(config=llm_cfg, messages=chat_messages):
-                collected.append(token)
-                yield _sse({"type": "token", "token": token})
+                if url_block and chat_messages and chat_messages[0].get("role") == "system":
+                    chat_messages[0]["content"] += url_block
+                yield _sse({"type": "status", "status": ""})
+            async with contextlib.aclosing(llm_client.chat_stream(config=llm_cfg, messages=chat_messages)) as tokens:
+                async for token in tokens:
+                    collected.append(token)
+                    yield _sse({"type": "token", "token": token})
         except llm_client.LLMError as exc:
             yield _sse({"type": "error", "error": str(exc)})
             return
-        except Exception as exc:
+        except Exception:
             logger.exception("Unexpected error during chat stream")
-            yield _sse({"type": "error", "error": f"Unexpected stream error: {type(exc).__name__}"})
+            yield _sse({"type": "error", "error": "Unexpected error while streaming reply."})
             return
 
         if not (full_reply := "".join(collected).strip()):
@@ -221,9 +236,9 @@ def _stream_chat_response(
             return
         try:
             assistant_out = await finalize_reply(full_reply)
-        except Exception as exc:
-            logger.exception("Failed to persist chat reply")
-            yield _sse({"type": "error", "error": f"Failed to save reply: {type(exc).__name__}"})
+        except Exception:
+            logger.exception("Failed to finalize chat reply")
+            yield _sse({"type": "error", "error": finalize_error})
             return
         yield _sse({"type": "done", "assistant_message": assistant_out})
 
@@ -254,7 +269,6 @@ def clear_chat_history(recipe_id: str, db: Session = Depends(get_db)):
 @router.post("")
 async def send_chat_message(recipe_id: str, payload: ChatRequest):
     turn = await asyncio.to_thread(_prepare_turn, recipe_id, payload, isolated=False)
-    assert turn.user_created_at is not None
     return _stream_chat_response(
         turn.llm_cfg, turn.messages, turn.user_out, turn.summary,
         lambda reply: asyncio.to_thread(
@@ -274,5 +288,7 @@ async def send_update_chat_message(recipe_id: str, payload: UpdateChatRequest):
         return _ephemeral_chat_out(turn.recipe_id, turn.version_id, "assistant", reply, turn.model)
 
     return _stream_chat_response(
-        turn.llm_cfg, turn.messages, turn.user_out, turn.summary, _ephemeral_reply, user_text=turn.user_text
+        turn.llm_cfg, turn.messages, turn.user_out, turn.summary, _ephemeral_reply,
+        user_text=turn.user_text,
+        finalize_error="Failed to finalize chat reply.",
     )

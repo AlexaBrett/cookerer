@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from app.schemas import RecipeData
 
@@ -19,7 +20,7 @@ from .conversions import (
 )
 from .densities import MASS_TO_GRAMS
 
-_LIVE_SCALE_EPS = 1e-4 - 1e-12
+LIVE_SCALE_EPS = 1e-4 - 1e-12
 _THOUSANDS_COMMA_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?=\.\d+|(?![\d,]))")
 _LEADING_DOT_RE = re.compile(r"(^|[\s\-–—]|to)\.(\d+)", re.IGNORECASE)
 _INLINE_NOTE_UNITS = (
@@ -68,9 +69,9 @@ _SERVINGS_NON_YIELD_RE = re.compile(
 )
 
 
-def _format_live_factor(factor: float) -> str:
+def format_live_factor(factor: float) -> str:
     base = format_kitchen_number(factor, allow_fractions=False)
-    if abs(factor - 1.0) >= _LIVE_SCALE_EPS and base == "1":
+    if abs(factor - 1.0) >= LIVE_SCALE_EPS and base == "1":
         exact = format_fixed_decimal(factor, 3)
         return f"{format_fixed_decimal(factor, 4) if exact == '1' else exact}×"
     return f"{base}×"
@@ -96,6 +97,65 @@ def _unit_dim(raw_unit: str) -> str:
     return "mass" if normalize_unit(raw_unit) in MASS_TO_GRAMS else "volume"
 
 
+_SINGULAR_TO_PLURAL: dict[str, str] = {
+    "milligram": "milligrams",
+    "gram": "grams",
+    "kilogram": "kilograms",
+    "kilo": "kilos",
+    "ounce": "ounces",
+    "pound": "pounds",
+    "fluid ounce": "fluid ounces",
+    "millilitre": "millilitres",
+    "milliliter": "milliliters",
+    "litre": "litres",
+    "liter": "liters",
+    "teaspoon": "teaspoons",
+    "tablespoon": "tablespoons",
+    "cup": "cups",
+    "pint": "pints",
+    "quart": "quarts",
+    "clove": "cloves",
+    "can": "cans",
+    "tin": "tins",
+    "sprig": "sprigs",
+    "stalk": "stalks",
+    "slice": "slices",
+    "sheet": "sheets",
+    "head": "heads",
+    "piece": "pieces",
+    "bunch": "bunches",
+    "leaf": "leaves",
+    "serving": "servings",
+    "portion": "portions",
+}
+_PLURAL_TO_SINGULAR: dict[str, str] = {p: s for s, p in _SINGULAR_TO_PLURAL.items()}
+_RANGE_UPPER_RE = re.compile(rf"^({_INLINE_NOTE_NUM})(?:\s*[-–—]\s*|\s+to\s+)({_INLINE_NOTE_NUM})$", re.IGNORECASE)
+
+
+def _parse_upper_bound(raw_amount: str) -> float | None:
+    norm = _normalize_scale_amount(raw_amount)
+    if re.fullmatch(r"\d+-\d+/\d+", norm):
+        return parse_kitchen_number(norm)
+    if m := _RANGE_UPPER_RE.fullmatch(norm):
+        lo, hi = parse_kitchen_number(m.group(1)), parse_kitchen_number(m.group(2))
+        return hi if lo is not None and hi is not None and lo >= 0 and hi >= lo else None
+    val = parse_kitchen_number(norm)
+    return val if val is not None and val >= 0 else None
+
+
+def _inflect_unit_for_amount(raw_unit: str, scaled_display_amount: str) -> str:
+    upper = _parse_upper_bound(scaled_display_amount)
+    if upper is None or not raw_unit:
+        return raw_unit
+    lower = re.sub(r"\s+", " ", raw_unit.strip().lower())
+    want_plural = upper == 0 or upper > 1.0 + 1e-6
+    if want_plural and lower in _SINGULAR_TO_PLURAL:
+        return _match_word_case(raw_unit, _SINGULAR_TO_PLURAL[lower])
+    if not want_plural and lower in _PLURAL_TO_SINGULAR:
+        return _match_word_case(raw_unit, _PLURAL_TO_SINGULAR[lower])
+    return raw_unit
+
+
 def _format_note_seg(
     left_amt: str, sep: str, right_amt: str | None, sp: str, raw_u: str, dot: str, factor: float
 ) -> str:
@@ -105,7 +165,8 @@ def _format_note_seg(
         if right_amt
         else a_scaled
     )
-    return f"{amt_str}{sp}{raw_u}{dot}"
+    inflected_u = _inflect_unit_for_amount(raw_u, amt_str)
+    return f"{amt_str}{sp}{inflected_u}{dot}"
 
 
 def _match_note_slash_chain(
@@ -179,7 +240,7 @@ def _resolve_note_match(text: str, m: re.Match[str]):
 
 
 def scale_inline_note_measurements(text: str, factor: float) -> str:
-    if not text or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if not text or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return text
     out: list[str] = []
     pos = 0
@@ -216,14 +277,6 @@ def _match_word_case(source: str, target: str) -> str:
     return target
 
 
-def _inflect_yield_word(word: str, displayed_upper: str) -> str:
-    upper = _parse_num_clean(displayed_upper)
-    plural = upper is None or upper == 0 or upper > 1.0 + 1e-6
-    w_low = word.lower()
-    base = ("servings" if plural else "serving") if w_low in ("serving", "servings") else ("portions" if plural else "portion")
-    return _match_word_case(word, base)
-
-
 def _is_inside_parens(text: str, index: int) -> bool:
     depth = 0
     for ch in text[:index]:
@@ -234,14 +287,26 @@ def _is_inside_parens(text: str, index: int) -> bool:
     return depth > 0
 
 
-def _fallback_single_servings(clean: str, start: int, raw_a: str, num_a: float):
+@dataclass(frozen=True)
+class _ServingsMatch:
+    in_parens: bool
+    start: int
+    end: int
+    num_a: float
+    num_b: float | None = None
+    sep: str = ""
+    word_sp: str = ""
+    word: str = ""
+
+
+def _fallback_single_servings(clean: str, start: int, raw_a: str, num_a: float) -> _ServingsMatch | None:
     a_end = start + len(raw_a)
     if _SERVINGS_NON_YIELD_RE.search(clean[a_end : a_end + 24]):
         return None
-    return (_is_inside_parens(clean, start), start, a_end, num_a, None, "", "", "")
+    return _ServingsMatch(_is_inside_parens(clean, start), start, a_end, num_a)
 
 
-def _build_servings_candidate(m: re.Match[str], clean: str):
+def _build_servings_candidate(m: re.Match[str], clean: str) -> _ServingsMatch | None:
     start, end = m.span()
     if _SERVINGS_DIM_PREFIX_RE.search(clean[max(0, start - 16) : start]):
         return None
@@ -253,50 +318,53 @@ def _build_servings_candidate(m: re.Match[str], clean: str):
     if raw_b:
         num_b = _parse_num_clean(raw_b)
         if not end_skip and num_b is not None and num_b >= num_a:
-            return (_is_inside_parens(clean, start), start, end, num_a, num_b, sep or "", word_sp or "", word or "")
+            return _ServingsMatch(_is_inside_parens(clean, start), start, end, num_a, num_b, sep or "", word_sp or "", word or "")
         return _fallback_single_servings(clean, start, raw_a, num_a)
     if end_skip:
         return None
-    return (_is_inside_parens(clean, start), start, end, num_a, None, "", word_sp or "", word or "")
+    return _ServingsMatch(_is_inside_parens(clean, start), start, end, num_a, None, "", word_sp or "", word or "")
 
 
-def _find_primary_servings_candidate(servings: str):
+def _find_primary_servings_candidate(servings: str) -> tuple[str, _ServingsMatch | None]:
     clean = clean_inline(servings)
     if not clean or len(clean) > 500:
         return clean, None
     candidates = [c for m in _SERVINGS_YIELD_RE.finditer(clean) if (c := _build_servings_candidate(m, clean))]
     if not candidates:
         return clean, None
-    return clean, next((c for c in candidates if not c[0]), candidates[0])
+    return clean, next((c for c in candidates if not c.in_parens), candidates[0])
 
 
 def extract_primary_servings(servings: str | None) -> float | None:
     if not servings:
         return None
     _, chosen = _find_primary_servings_candidate(servings)
-    return chosen[3] if chosen else None
+    return chosen.num_a if chosen else None
 
 
 def scale_servings_label(servings: str, factor: float) -> str:
     clean, chosen = _find_primary_servings_candidate(servings)
-    if not chosen or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if not chosen or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return clean
-    _, start, end, num_a, num_b, sep, word_sp, word = chosen
-    if num_b is not None:
-        hi_str = format_kitchen_number(num_b * factor, allow_fractions=False)
-        scaled_amt = f"{format_kitchen_number(num_a * factor, allow_fractions=False)}{' to ' if 'to' in sep.lower() else '–'}{hi_str}"
+    if chosen.num_b is not None:
+        hi_str = format_kitchen_number(chosen.num_b * factor, allow_fractions=False)
+        scaled_amt = f"{format_kitchen_number(chosen.num_a * factor, allow_fractions=False)}{' to ' if 'to' in chosen.sep.lower() else '–'}{hi_str}"
     else:
-        hi_str = format_kitchen_number(num_a * factor, allow_fractions=False)
+        hi_str = format_kitchen_number(chosen.num_a * factor, allow_fractions=False)
         scaled_amt = hi_str
-    rep = f"{scaled_amt}{word_sp or ' '}{_inflect_yield_word(word, hi_str)}" if word else scaled_amt
-    return clean[:start] + rep + clean[end:]
+    rep = f"{scaled_amt}{chosen.word_sp or ' '}{_inflect_unit_for_amount(chosen.word, hi_str)}" if chosen.word else scaled_amt
+    return clean[: chosen.start] + rep + clean[chosen.end :]
 
 
 def format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_notes: bool = False) -> list[str]:
     lines: list[str] = []
     for ing in recipe_data.ingredients:
-        scaled_amt = clean_inline(_scale_clean_amount(ing.amount, factor, ing.unit)) if ing.amount.strip() else ""
-        qty = " ".join(p for p in (scaled_amt, clean_inline(ing.unit)) if p).strip()
+        raw_amt = clean_inline(ing.amount)
+        scaled_amt = clean_inline(_scale_clean_amount(ing.amount, factor, ing.unit)) if raw_amt else ""
+        unit = clean_inline(ing.unit)
+        if scaled_amt and unit and scaled_amt != raw_amt:
+            unit = _inflect_unit_for_amount(unit, scaled_amt)
+        qty = " ".join(p for p in (scaled_amt, unit) if p).strip()
         item = clean_inline(ing.item)
         raw_notes = clean_inline(ing.notes)
         notes = scale_inline_note_measurements(raw_notes, factor) if (scale_notes and raw_notes) else raw_notes
@@ -306,9 +374,9 @@ def format_scaled_ingredients(recipe_data: RecipeData, factor: float, *, scale_n
 
 def format_live_scale_context(recipe_data: RecipeData, factor: float | None) -> str:
     """Return a system-prompt block when the user is viewing/cooking a temporary scaled view."""
-    if factor is None or not valid_scale_factor(factor) or abs(factor - 1.0) < _LIVE_SCALE_EPS:
+    if factor is None or not valid_scale_factor(factor) or abs(factor - 1.0) < LIVE_SCALE_EPS:
         return ""
-    factor_label = _format_live_factor(factor)
+    factor_label = format_live_factor(factor)
     servings_note = ""
     if recipe_data.servings and (base_clean := clean_inline(recipe_data.servings)):
         scaled_yield = scale_servings_label(base_clean, factor)

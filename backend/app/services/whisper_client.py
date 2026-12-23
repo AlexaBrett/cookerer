@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
+from functools import partial
 from pathlib import Path
-from typing import Any
 
 import httpx
 
-from app.services import ollama_client, openai_compat_client
-from app.services.safe_http import err_detail, make_client_kwargs, request_pinned, resolve_pinned_endpoint
+from app.services.llm_http import HTTP_IO_ERRORS, extract_api_error_message, validate_printable_api_key
+from app.services.safe_http import (
+    err_detail,
+    make_client_kwargs,
+    request_pinned,
+    resolve_pinned_endpoint,
+    validate_endpoint_base_url,
+)
 
 _AUDIO_MODEL_CUES = ("whisper", "transcribe", "voxtral")
 
@@ -17,35 +24,18 @@ class WhisperError(Exception):
     """Raised when the external Whisper transcription server fails or is unreachable."""
 
 
-def validate_api_key_format(raw_key: str) -> str:
-    return openai_compat_client.validate_api_key_format(raw_key)
+validate_api_key_format = partial(validate_printable_api_key, label="API key", allow_empty=True)
 
 
 def validate_whisper_base_url(raw_url: str) -> str:
     """Validate and canonicalize an OpenAI-compatible Whisper/transcription base URL."""
-    cleaned = (raw_url or "").strip().rstrip("/")
-    for suffix in ("/audio/transcriptions",):
-        if cleaned.lower().endswith(suffix):
-            cleaned = cleaned[: -len(suffix)].rstrip("/")
-            break
-    try:
-        return openai_compat_client.validate_openai_base_url(cleaned)
-    except ValueError as exc:
-        raise ValueError(str(exc).replace("Base URL", "Whisper base URL")) from exc
-
-
-async def _ensure_whisper_host_safe(
-    safe_url: str, transport: httpx.AsyncBaseTransport | None = None
-) -> tuple[list[str], dict[str, str], dict[str, Any]]:
-    try:
-        return await resolve_pinned_endpoint(
-            safe_url,
-            is_blocked_ip=ollama_client._is_blocked_ollama_ip,
-            service_label="Whisper",
-            transport=transport,
-        )
-    except ValueError as exc:
-        raise WhisperError(str(exc)) from exc
+    return validate_endpoint_base_url(
+        raw_url,
+        label="Whisper base URL",
+        allow_path=True,
+        strip_suffixes=("/audio/transcriptions", "/chat/completions", "/models"),
+        example="https://api.openai.com/v1",
+    )
 
 
 def _endpoint_path(safe_url: str, suffix: str) -> str:
@@ -60,7 +50,7 @@ def _auth_headers(api_key: str) -> dict[str, str]:
 def _extract_models(resp: httpx.Response) -> list[str]:
     try:
         data = resp.json()
-    except Exception:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return []
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         return []
@@ -86,8 +76,10 @@ async def check_connection(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
-        pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
-    except (ValueError, WhisperError) as exc:
+        pinned_bases, host_headers, extensions = await resolve_pinned_endpoint(
+            safe_url, service_label="Whisper", transport=transport
+        )
+    except ValueError as exc:
         return False, [], str(exc)
 
     req_headers = {**host_headers, **headers}
@@ -106,24 +98,37 @@ async def check_connection(
                     return True, [], None
                 return False, [], f"Transcription server returned HTTP {health_resp.status_code}."
             return False, [], f"Transcription server returned HTTP {resp.status_code}."
-    except Exception as exc:
+    except HTTP_IO_ERRORS as exc:
         return False, [], f"Could not reach transcription server at {safe_url} ({err_detail(exc)})."
 
 
 def _parse_whisper_response(resp: httpx.Response) -> str:
-    if "application/json" not in (resp.headers.get("content-type") or "").lower():
-        transcript = resp.text.strip()
-    else:
+    ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+    if ctype == "application/json" or ctype.endswith("+json"):
         try:
             payload = resp.json()
-        except Exception as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise WhisperError(f"Whisper returned invalid JSON: {exc}") from exc
         if not isinstance(payload, dict):
             raise WhisperError("Whisper returned a non-object JSON payload.")
         transcript = str(payload.get("text") or "").strip()
+    elif ctype in ("", "text/plain"):
+        transcript = resp.text.strip()
+        if not ctype and transcript.lstrip().lower().startswith(("<!doctype", "<html")):
+            raise WhisperError("Whisper returned an HTML page instead of a transcript.")
+    else:
+        raise WhisperError(f"Whisper returned unexpected content type '{ctype}'.")
     if not transcript:
         raise WhisperError("Whisper returned an empty transcript.")
     return transcript
+
+
+def _read_audio_file(audio_path: Path) -> bytes:
+    if not audio_path.is_file():
+        raise WhisperError("Audio file for transcription was not found.")
+    if not (audio_bytes := audio_path.read_bytes()):
+        raise WhisperError("Downloaded audio file was empty.")
+    return audio_bytes
 
 
 async def transcribe_audio(
@@ -138,13 +143,12 @@ async def transcribe_audio(
     try:
         safe_url = validate_whisper_base_url(base_url)
         headers = _auth_headers(api_key)
+        pinned_bases, host_headers, extensions = await resolve_pinned_endpoint(
+            safe_url, service_label="Whisper", transport=transport
+        )
     except ValueError as exc:
         raise WhisperError(str(exc)) from exc
-    pinned_bases, host_headers, extensions = await _ensure_whisper_host_safe(safe_url, transport)
-    if not audio_path.is_file():
-        raise WhisperError("Audio file for transcription was not found.")
-    if not (audio_bytes := await asyncio.to_thread(audio_path.read_bytes)):
-        raise WhisperError("Downloaded audio file was empty.")
+    audio_bytes = await asyncio.to_thread(_read_audio_file, audio_path)
 
     mime_type = mimetypes.guess_type(audio_path.name)[0] or "application/octet-stream"
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
@@ -161,10 +165,10 @@ async def transcribe_audio(
                 files={"file": (audio_path.name, audio_bytes, mime_type)},
             )
             if resp.status_code >= 300:
-                raise WhisperError(f"Whisper returned HTTP {resp.status_code}: {resp.text[:300]}")
-    except WhisperError:
-        raise
-    except Exception as exc:
+                raise WhisperError(
+                    f"Whisper returned HTTP {resp.status_code}: {extract_api_error_message(resp.text)}"
+                )
+    except HTTP_IO_ERRORS as exc:
         raise WhisperError(f"Failed calling Whisper at {safe_url}: {err_detail(exc)}") from exc
 
     return _parse_whisper_response(resp)
