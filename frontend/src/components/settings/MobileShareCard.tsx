@@ -9,6 +9,7 @@ function copyFromInputElement(input: HTMLInputElement | null): boolean {
   if (!input) return false;
   input.focus();
   input.select();
+  input.setSelectionRange?.(0, input.value.length);
   try {
     return typeof document.execCommand === 'function' && Boolean(document.execCommand('copy'));
   } catch {
@@ -35,6 +36,7 @@ export function MobileShareCard() {
     setCopyFailed(true);
     inputRef.current?.focus();
     inputRef.current?.select();
+    if (inputRef.current) inputRef.current.setSelectionRange?.(0, inputRef.current.value.length);
   };
 
   const handleCopy = async () => {

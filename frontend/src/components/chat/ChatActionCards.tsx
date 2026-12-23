@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button } from '@mantine/core';
+import { Badge, Button } from '@mantine/core';
 import { useTimeout } from '@mantine/hooks';
 import { ArrowRight, Check, Clock, NotebookPen, Sparkles } from 'lucide-react';
 import { formatTimerDurationLabel, type ChatTimerAction } from '../../utils/chatActions';
@@ -67,16 +67,23 @@ function SaveNoteActionCard({
     <div className="mt-2 rounded-xl border border-sage/30 bg-sage-soft/50 p-2.5">
       <p title={noteText} className="line-clamp-3 text-xs leading-snug text-ink-soft">“{noteText}”</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button
-          variant={isSaved ? 'light' : 'filled'}
-          color="sage"
-          size="compact-xs"
-          disabled={disabled || saving || isSaved}
-          onClick={() => void handleSave()}
-          leftSection={isSaved ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
-        >
-          {isSaved ? `Saved to ${verLabel} notes` : saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
-        </Button>
+        {isSaved ? (
+          <Badge variant="light" color="sage" size="sm" leftSection={<Check className="h-3.5 w-3.5" aria-hidden="true" />}>
+            Saved to {verLabel} notes
+          </Badge>
+        ) : (
+          <Button
+            variant="filled"
+            color="sage"
+            size="compact-xs"
+            disabled={disabled || saving}
+            aria-busy={saving || undefined}
+            onClick={() => void handleSave()}
+            leftSection={<NotebookPen className="h-3 w-3 shrink-0" aria-hidden="true" />}
+          >
+            {saving ? 'Saving note...' : `Save cook note to ${verLabel}`}
+          </Button>
+        )}
         {saveErr && <span className="text-2xs text-rose-700">{saveErr}</span>}
       </div>
     </div>
@@ -100,6 +107,7 @@ function DraftSuggestionCard({
         className="mt-2"
         onClick={() => onDraft(suggestion)}
         disabled={drafting || isStreaming}
+        aria-busy={drafting || undefined}
         leftSection={<Sparkles className="h-3 w-3" aria-hidden="true" />}
         rightSection={<ArrowRight className="h-3 w-3" aria-hidden="true" />}
       >

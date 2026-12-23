@@ -104,7 +104,7 @@ export function CookbookPage() {
                 {showCover && recipe.image_url && (
                   <div className="relative h-40 w-full overflow-hidden bg-sand">
                     <img src={recipe.image_url} alt="" loading="lazy" onError={() => setFailedImages((prev) => (recipe.image_url ? { ...prev, [recipe.image_url]: true } : prev))} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
-                    <Badge variant="light" color="terracotta" size="sm" className="absolute right-3 top-3 border border-white/60 bg-cream/90 font-mono shadow-xs backdrop-blur-xs">v{recipe.current_version_number}</Badge>
+                    <Badge variant="light" color="terracotta" size="sm" className="absolute right-3 top-3 border border-border-warm bg-cream font-mono text-terracotta-dark shadow-xs">v{recipe.current_version_number}</Badge>
                   </div>
                 )}
                 <div className="flex flex-1 flex-col justify-between p-5">

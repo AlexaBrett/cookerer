@@ -41,9 +41,9 @@ export function RecipeSidebar({
           value={activeTab}
           onChange={(v) => onTabChange(v as RecipeSidebarTab)}
           data={[
-            { value: 'chat', label: <span className="inline-flex items-center gap-1"><Bot className="h-3.5 w-3.5" />Chef Chat{chatProps.messages.length > 0 && <span className="font-mono text-2xs opacity-70">({chatProps.messages.length})</span>}</span> },
-            { value: 'notes', label: <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" />Notes{detail.notes.length > 0 && <span className="font-mono text-2xs opacity-70">({detail.notes.length})</span>}</span> },
-            { value: 'history', label: <span className="inline-flex items-center gap-1"><History className="h-3.5 w-3.5" />Versions{detail.versions.length > 0 && <span className="font-mono text-2xs opacity-70">({detail.versions.length})</span>}</span> },
+            { value: 'chat', label: <span className="inline-flex items-center gap-1"><Bot className="h-3.5 w-3.5" />Chef Chat{chatProps.messages.length > 0 && <span className="font-mono text-2xs">({chatProps.messages.length})</span>}</span> },
+            { value: 'notes', label: <span className="inline-flex items-center gap-1"><MessageSquareText className="h-3.5 w-3.5" />Notes{detail.notes.length > 0 && <span className="font-mono text-2xs">({detail.notes.length})</span>}</span> },
+            { value: 'history', label: <span className="inline-flex items-center gap-1"><History className="h-3.5 w-3.5" />Versions{detail.versions.length > 0 && <span className="font-mono text-2xs">({detail.versions.length})</span>}</span> },
           ]}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">

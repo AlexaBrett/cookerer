@@ -77,7 +77,7 @@ function ChatHeaderBar({
       {hasMessages && (
         <div className="flex items-center gap-1.5">
           {canDraft && onDraftFromChat && (
-            <Button variant="light" color="terracotta" size="compact-xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} leftSection={<Sparkles className="h-3 w-3" />}>
+            <Button variant="light" color="terracotta" size="compact-xs" onClick={() => onDraftFromChat()} disabled={drafting || isStreaming} aria-busy={drafting || undefined} leftSection={<Sparkles className="h-3 w-3" />}>
               {drafting ? 'Drafting...' : 'Draft next version'}
             </Button>
           )}

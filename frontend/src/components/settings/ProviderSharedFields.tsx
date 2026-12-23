@@ -3,6 +3,7 @@ import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 're
 import { Alert, Badge, Button, NativeSelect, PasswordInput, Popover, TextInput } from '@mantine/core';
 import { AlertCircle, CheckCircle2, Info, KeyRound, Trash2, XCircle } from 'lucide-react';
 import type { StatusMsg } from '../../hooks/useProviderTest';
+import { FIELD_LABEL_CLS } from '../../theme';
 import type { SettingsFormValues } from '../../utils/settingsForm';
 
 export type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key' | 'whisper_api_key';
@@ -54,8 +55,6 @@ export function StatusBanner({ status }: { status: StatusMsg }) {
     </Alert>
   );
 }
-
-import { FIELD_LABEL_CLS } from '../../theme';
 
 function DisconnectedModelIndicator({ connectionFailed, connectHint }: { connectionFailed: boolean; connectHint: string }) {
   return (

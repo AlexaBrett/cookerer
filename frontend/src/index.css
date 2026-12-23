@@ -73,12 +73,15 @@ body {
     --button-height-compact-xs: 24px;
   }
   .mantine-Button-root:disabled[aria-busy='true'] {
-    background: var(--button-bg);
-    color: var(--button-color);
-    opacity: 0.85;
+    background: var(--button-bg, var(--mantine-primary-color-filled));
+    color: var(--button-color, var(--mantine-color-white));
+    border: var(--button-bd, calc(0.0625rem * var(--mantine-scale)) solid transparent);
   }
   [data-mantine-color-scheme='light'] .mantine-Paper-root {
     --paper-border-color: var(--color-border-warm);
+  }
+  .mantine-SegmentedControl-root {
+    --sc-padding-xs: 3px 6px;
   }
   [data-mantine-color-scheme='light'] .mantine-SegmentedControl-root {
     background-color: var(--color-cream);
@@ -89,6 +92,12 @@ body {
   }
   .mantine-Alert-message {
     font-size: inherit;
+  }
+  .mantine-Alert-closeButton {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
   }
   [data-mantine-color-scheme='light'] .mantine-Input-wrapper[data-variant='default']:not([data-error]) {
     --input-bd: var(--color-border-warm);

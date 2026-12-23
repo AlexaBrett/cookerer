@@ -58,7 +58,7 @@ export function CookPrepStage({
             <div className="flex items-center gap-1.5">
               {savePrepButton}
               {canGeneratePrep && (
-                <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+                <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} aria-busy={generatingPrep || undefined} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
                   {generatingPrep ? 'Organizing prep...' : 'Generate with AI'}
                 </Button>
               )}

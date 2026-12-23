@@ -263,11 +263,11 @@ export function useRecipeDetailActions({
   const removeThumbnail = () =>
     id ? runThumbAction('remove', (sig) => api.deleteRecipeThumbnail(id, sig), 'Could not remove recipe photo.') : Promise.resolve();
 
-  const addNote = async (payload: { version_id: string; content: string; rating?: number | null; cooked_at?: string | null }) => {
+  const addNote = useCallback(async (payload: { version_id: string; content: string; rating?: number | null; cooked_at?: string | null }) => {
     if (!id) return;
     await api.createNote(id, payload);
     await invalidateRecipe(id, true);
-  };
+  }, [id, invalidateRecipe]);
 
   const deleteNote = async (noteId: string) => {
     if (!id) return;

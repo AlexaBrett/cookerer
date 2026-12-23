@@ -74,7 +74,7 @@ function UpfrontPrepCard({
         <div className="flex flex-wrap items-center gap-1.5">
           {savePrepButton}
           {canGeneratePrep && !plan.hasSchedule && (
-            <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+            <Button variant="light" color="sage" size="compact-xs" onClick={onGeneratePrep} disabled={generatingPrep || savingPrep} aria-busy={generatingPrep || undefined} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
               {generatingPrep ? 'Planning...' : 'Plan Prep-as-You-Go with AI'}
             </Button>
           )}
@@ -174,7 +174,7 @@ export function CookStepsStage({
             miseEnPlaceEnabled={miseEnPlaceEnabled} bowlByLetter={bowlByLetter}
             inlinePrep={!miseEnPlaceEnabled && !useCookbookProse ? prepAsYouGoPlan.duringStepTasks.get(step.id) : undefined}
             checkedPrep={checkedPrep} bowlBadgeByTaskId={prepAsYouGoPlan.bowlBadgeByTaskId}
-            onToggleStep={() => onToggleStep(step.id)} onTogglePrepTask={onTogglePrepTask}
+            onToggleStep={onToggleStep} onTogglePrepTask={onTogglePrepTask}
             onToggleTimer={onToggleTimer} onResetTimer={onResetTimer} onDismissRingingTimer={onDismissRingingTimer}
           />
         ))}

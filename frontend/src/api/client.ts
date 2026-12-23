@@ -15,7 +15,14 @@ export function extractErrorMessage(rawText: string, status: number): string {
     const parsed = JSON.parse(rawText);
     if (typeof parsed?.detail === 'string' && parsed.detail) return parsed.detail;
     if (Array.isArray(parsed?.detail)) {
-      const joined = parsed.detail.map((d: { msg?: string }) => d?.msg).filter(Boolean).join('; ');
+      const joined = parsed.detail
+        .map((d: { loc?: unknown[]; msg?: string }) => {
+          if (!d?.msg) return '';
+          const field = Array.isArray(d.loc) ? d.loc.filter((part) => part !== 'body').join('.') : '';
+          return field ? `${field}: ${d.msg}` : d.msg;
+        })
+        .filter(Boolean)
+        .join('; ');
       if (joined) return joined;
     }
     if (typeof parsed?.message === 'string' && parsed.message) return parsed.message;

@@ -89,8 +89,8 @@ export function NotesPanel({
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="inline-flex items-center justify-center rounded p-1 text-amber-500 transition hover:scale-110 focus-ring">
-                  <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-border-muted'}`} />
+                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="inline-flex items-center justify-center rounded p-1 transition hover:scale-110 focus-ring">
+                  <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-500 text-amber-700' : 'text-ink-muted'}`} />
                 </button>
               ))}
             </div>
@@ -105,7 +105,7 @@ export function NotesPanel({
               classNames={{ input: 'text-xs' }}
             />
           </div>
-          <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
+          <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()} aria-busy={saving || undefined}>{saving ? 'Saving...' : 'Save Note'}</Button>
         </div>
       </form>
 
@@ -118,7 +118,7 @@ export function NotesPanel({
           data={[{ value: 'all', label: `All versions (${notes.length})` }, { value: 'current', label: `Only v${activeVersionNumber}` }]}
         />
         {notes.length > 0 && (
-          <Button variant="light" color="terracotta" size="compact-xs" onClick={onDraftFromNotes} disabled={drafting} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+          <Button variant="light" color="terracotta" size="compact-xs" onClick={onDraftFromNotes} disabled={drafting} aria-busy={drafting || undefined} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
             {drafting ? 'Drafting...' : `Draft v${nextVersionNumber} from notes`}
           </Button>
         )}

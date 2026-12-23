@@ -96,7 +96,7 @@ function buildStatusNoteForHeader(opts: {
 function renderSavePrepButton(visible: boolean, saving: boolean, generating: boolean, onSave: () => void) {
   if (!visible) return null;
   return (
-    <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving || generating} leftSection={<Save className="h-3.5 w-3.5" />}>
+    <Button color="sage" size="compact-xs" onClick={onSave} disabled={saving || generating} aria-busy={saving || undefined} leftSection={<Save className="h-3.5 w-3.5" />}>
       {saving ? 'Saving...' : 'Save to recipe'}
     </Button>
   );
@@ -195,6 +195,7 @@ export function CookModeView({
   const toggleChatPanel = useCallback(() => setActivePanel((p) => (p === 'chat' ? null : 'chat')), []);
   const toggleToolsPanel = useCallback(() => setActivePanel((p) => (p === 'tools' ? null : 'tools')), []);
   const closePanel = useCallback(() => setActivePanel(null), []);
+  const handleToggleStep = useCallback((stepId: string) => setCheckedSteps((prev) => ({ ...prev, [stepId]: !prev[stepId] })), []);
   const handleRequestClose = useCallback(() => { void requestClose(); }, [requestClose]);
   const handleSendChat = useCallback(
     (message: string) => {
@@ -258,10 +259,11 @@ export function CookModeView({
         trapFocus={modalActive}
         zIndex={150}
         onClose={handleModalClose}
+        classNames={{ content: 'flex flex-col bg-cream', body: 'flex min-h-0 flex-1 flex-col p-0' }}
       >
         <Modal.Overlay />
-        <Modal.Content radius={0} aria-label={`Prepare and Cook mode for ${recipeTitle}`} className="flex flex-col bg-cream">
-          <Modal.Body className="flex min-h-0 flex-1 flex-col p-0">
+        <Modal.Content radius={0} aria-label={`Prepare and Cook mode for ${recipeTitle}`}>
+          <Modal.Body>
             <div className="sr-only" role="status" aria-live="polite">{timerAnnouncement}</div>
 
             <CookModeHeader
@@ -329,7 +331,7 @@ export function CookModeView({
               prepAsYouGoPlan={prepAsYouGoPlan} ingredientBowls={ingredientBowls} bowlByLetter={bowlByLetter}
               checkedPrep={prepChecklist.prep} checkedSteps={checkedSteps} timers={timers}
               onTogglePrepTask={togglePrepTask}
-              onToggleStep={(stepId) => setCheckedSteps((prev) => ({ ...prev, [stepId]: !prev[stepId] }))}
+              onToggleStep={handleToggleStep}
               onToggleTimer={toggleTimer} onResetTimer={resetTimer} onDismissRingingTimer={dismissRingingTimer}
             />
           )}

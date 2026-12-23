@@ -103,7 +103,7 @@ export function PrepTasksEditorSection({
                         <button
                           key={colorId} type="button" disabled={!hasBowl} aria-label={`${swatchTheme.label} bowl color`} aria-pressed={selected}
                           title={hasBowl ? swatchTheme.label : 'Enter a bowl name to pick a color'}
-                          onClick={() => syncBowlColor(idx, (selected ? '' : colorId) as PrepBowlColor)}
+                          onClick={() => syncBowlColor(idx, selected ? '' : colorId)}
                           className={`flex h-6 w-6 items-center justify-center rounded-full transition focus-ring ${selected ? 'ring-2 ring-ink ring-offset-1' : hasBowl ? 'opacity-70 hover:opacity-100' : 'cursor-not-allowed opacity-30'}`}
                         >
                           <span className={`h-3.5 w-3.5 rounded-full ${swatchTheme.swatch}`} />

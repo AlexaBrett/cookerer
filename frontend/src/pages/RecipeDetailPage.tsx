@@ -102,12 +102,13 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
     });
   }, [location.state, location.pathname, location.search, location.hash, navigate]);
 
+  const activeVerId = activeVer?.id;
   const handleConsumeInitialTimer = useCallback(() => setPendingTimer(null), []);
 
-  const openUpdatePage = (draftSource?: 'chat' | 'notes' | 'scale', draftInstruction?: string) => {
+  const openUpdatePage = useCallback((draftSource?: 'chat' | 'notes' | 'scale', draftInstruction?: string) => {
     if (!id) return;
     const params = new URLSearchParams();
-    const targetVersionId = viewedVersionId ?? activeVer?.id;
+    const targetVersionId = viewedVersionId ?? activeVerId;
     if (targetVersionId) params.set('base', targetVersionId);
     if (draftSource) params.set('draft', draftSource);
     const qs = params.toString();
@@ -115,7 +116,17 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
     navigate(`/recipes/${encodeURIComponent(id)}/update${qs ? `?${qs}` : ''}`, {
       state: trimmed ? { draftInstruction: trimmed } : undefined,
     });
-  };
+  }, [id, viewedVersionId, activeVerId, navigate]);
+
+  const handleDraftFromChat = useCallback((instruction?: string) => openUpdatePage('chat', instruction), [openUpdatePage]);
+  const handleSaveNoteFromChat = useCallback(
+    (content: string) => (activeVerId ? actions.addNote({ version_id: activeVerId, content }) : Promise.resolve()),
+    [actions.addNote, activeVerId]
+  );
+  const handleStartTimerFromDetailChat = useCallback((seconds: number, label: string) => {
+    unlockKitchenAudio();
+    if (openCookMode('cook')) setPendingTimer({ id: ++pendingTimerSeqRef.current, seconds, label });
+  }, [openCookMode]);
 
   const handleSelectVersion = (versionId: string) => {
     actions.abortInFlightRecipeTasks();
@@ -180,13 +191,6 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
   const useCookbookProse = !miseEnPlaceEnabled && hasCookbookSteps;
   const scaleStatusNote = isScaled(scaleFactor) ? `Scaled ${formatScaleFactor(scaleFactor)}` : undefined;
 
-  const handleSaveNoteFromChat = (content: string) => actions.addNote({ version_id: activeVer.id, content });
-
-  const handleStartTimerFromDetailChat = (seconds: number, label: string) => {
-    unlockKitchenAudio();
-    if (openCookMode('cook')) setPendingTimer({ id: ++pendingTimerSeqRef.current, seconds, label });
-  };
-
   const sharedChatProps = {
     messages: chat.messages,
     contextSummary: chat.contextSummary,
@@ -198,7 +202,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
     onSend: actions.handleSendChat,
     onStop: chat.abort,
     onClear: actions.handleClearChat,
-    onDraftFromChat: (instruction?: string) => openUpdatePage('chat', instruction),
+    onDraftFromChat: handleDraftFromChat,
     onSaveNote: handleSaveNoteFromChat,
     savedNoteContents,
     activeVersionNumber: activeVer.version_number,

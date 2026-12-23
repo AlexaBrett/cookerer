@@ -197,6 +197,10 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
     () => deriveUpdateContextSummary(chat.contextSummary, detail, activeVer),
     [chat.contextSummary, detail, activeVer]
   );
+  const handleDraftFromUpdateChat = useCallback(
+    (instruction?: string) => { void draft.applyAiUpdate({ source: 'suggestion', customInstruction: instruction }); },
+    [draft.applyAiUpdate]
+  );
 
   const handleBackToRecipe = async () => {
     if (draft.hasUnsavedChanges && !savingVersion) {
@@ -321,7 +325,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
             onSend: draft.sendUpdateChat,
             onStop: chat.abort,
             onClear: () => { draft.clearDraftForChatReset(); chat.reset(); },
-            onDraftFromChat: (instruction) => void draft.applyAiUpdate({ source: 'suggestion', customInstruction: instruction }),
+            onDraftFromChat: handleDraftFromUpdateChat,
             drafting: draftOrSaveBusy,
             inputDisabled: draftOrSaveBusy,
             contextStatusNote: draft.hasUnsavedChanges ? 'Reads unsaved draft · Separate from cooking chat' : 'Separate from cooking chat',

@@ -224,7 +224,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode; resetKey: stri
 
 export default function App() {
   return (
-    <MantineProvider theme={theme}>
+    <MantineProvider theme={theme} forceColorScheme="light">
       <ModalsProvider>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>

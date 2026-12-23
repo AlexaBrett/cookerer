@@ -202,11 +202,11 @@ export const CookModeHeader = memo(function CookModeHeader({
           data={[
             {
               value: 'prep',
-              label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />1. Prepare <span className="font-mono text-2xs opacity-80">{progress.donePrep}/{progress.totalPrep}</span></span>,
+              label: <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />1. Prepare <span className="font-mono text-2xs">{progress.donePrep}/{progress.totalPrep}</span></span>,
             },
             {
               value: 'cook',
-              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs opacity-80">{progress.doneSteps}/{progress.activeSteps}</span></span>,
+              label: <span className="inline-flex items-center gap-1.5"><Flame className="h-4 w-4" aria-hidden="true" />2. Cook <span className="font-mono text-2xs">{progress.doneSteps}/{progress.activeSteps}</span></span>,
             },
           ]}
         />

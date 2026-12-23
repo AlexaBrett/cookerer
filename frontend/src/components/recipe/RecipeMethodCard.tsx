@@ -45,6 +45,7 @@ export function PrepareFirstCard({
             size="compact-xs"
             onClick={onGenerate}
             disabled={generatingPrep || syncingModes}
+            aria-busy={generatingPrep || undefined}
             leftSection={<Sparkles className="h-3.5 w-3.5" />}
           >
             {generatingPrep ? 'Generating...' : data.prep_tasks.length > 0 ? 'Regenerate with AI' : 'Generate with AI'}
@@ -62,6 +63,7 @@ export function PrepareFirstCard({
               size="compact-xs"
               onClick={onSyncFromCookbook}
               disabled={syncingModes || generatingPrep}
+              aria-busy={syncingModes || undefined}
               leftSection={<Sparkles className="h-3.5 w-3.5" />}
             >
               {syncingModes ? 'Syncing...' : 'Sync with AI'}
@@ -172,6 +174,7 @@ export function RecipeMethodCard({
   const activeSteps = useCookbookProse ? (data.cookbook_steps ?? []) : data.steps;
   const generateLabel = generatingPrep ? 'Generating...' : useCookbookProse ? 'Regenerate with AI' : 'Generate Cookbook Mode';
   const scaled = isScaled(scaleFactor);
+  const busy = generatingPrep || syncingModes;
 
   return (
     <Paper component="section" withBorder p="lg" className="space-y-4">
@@ -186,7 +189,7 @@ export function RecipeMethodCard({
           )}
         </div>
         {!miseEnPlaceEnabled && (
-          <Button variant="light" color="sage" size="compact-xs" onClick={onGenerate} disabled={generatingPrep || syncingModes} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+          <Button variant="light" color="sage" size="compact-xs" onClick={onGenerate} disabled={busy} aria-busy={generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
             {generateLabel}
           </Button>
         )}
@@ -196,7 +199,7 @@ export function RecipeMethodCard({
         <Alert color="yellow" role="note" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>Updated in <strong>Prepare</strong> mode — Cookbook prose may be out of sync.</span>
-            <Button color="yellow" size="compact-xs" onClick={onSyncFromPrep} disabled={syncingModes || generatingPrep} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
+            <Button color="yellow" size="compact-xs" onClick={onSyncFromPrep} disabled={busy} aria-busy={syncingModes} leftSection={<Sparkles className="h-3.5 w-3.5" />}>
               {syncingModes ? 'Syncing...' : 'Sync with AI'}
             </Button>
           </div>

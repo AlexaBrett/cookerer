@@ -37,7 +37,7 @@ export function UpdatePageHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant={diffOpen ? 'light' : 'default'} color={diffOpen ? 'terracotta' : undefined} size="sm" aria-expanded={diffOpen} onClick={onToggleDiff} disabled={diffLoading} leftSection={<GitBranch className="h-4 w-4" />}>
+        <Button variant={diffOpen ? 'light' : 'default'} color={diffOpen ? 'terracotta' : undefined} size="sm" aria-expanded={diffOpen} onClick={onToggleDiff} disabled={diffLoading} aria-busy={diffLoading || undefined} leftSection={<GitBranch className="h-4 w-4" />}>
           {diffLoading ? 'Checking...' : diffOpen ? 'Hide Diff' : 'Preview Diff'}
         </Button>
         {hasUnsavedChanges && (
@@ -61,7 +61,7 @@ export function UpdateDiffPreviewCard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-2.5">
         <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Diff Preview vs v{baseVersionNumber}</span>
         <div className="flex items-center gap-2">
-          <Button variant="default" size="compact-xs" onClick={onRefresh} disabled={diffLoading} leftSection={<RefreshCw className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`} />}>
+          <Button variant="default" size="compact-xs" onClick={onRefresh} disabled={diffLoading} aria-busy={diffLoading || undefined} leftSection={<RefreshCw className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`} />}>
             Refresh
           </Button>
           <ActionIcon variant="subtle" color="ink" onClick={onClose} aria-label="Close diff preview">
@@ -97,8 +97,8 @@ export function UpdateSidebar({
           value={rightTab}
           onChange={(v) => onTabChange(v as 'chat' | 'notes')}
           data={[
-            { value: 'chat', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" />Update Chat{chatProps.messages.length > 0 && <span className="font-mono text-2xs opacity-70">({chatProps.messages.length})</span>}</span> },
-            { value: 'notes', label: <span className="inline-flex items-center gap-1.5"><MessageSquareText className="h-3.5 w-3.5" />Notes{notesProps.notes.length > 0 && <span className="font-mono text-2xs opacity-70">({notesProps.notes.length})</span>}</span> },
+            { value: 'chat', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" />Update Chat{chatProps.messages.length > 0 && <span className="font-mono text-2xs">({chatProps.messages.length})</span>}</span> },
+            { value: 'notes', label: <span className="inline-flex items-center gap-1.5"><MessageSquareText className="h-3.5 w-3.5" />Notes{notesProps.notes.length > 0 && <span className="font-mono text-2xs">({notesProps.notes.length})</span>}</span> },
           ]}
         />
         {rightTab === 'chat' ? (
