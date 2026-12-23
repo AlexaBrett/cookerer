@@ -142,9 +142,8 @@ Cookerer ships as a full Progressive Web App (standalone home-screen app, icons,
 
 ```bash
 cd backend
-uv venv .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/uvicorn app.main:app --reload --port 8000
+uv sync --extra dev
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
 ### Frontend (Vite + React 19 + Tailwind CSS v4)
@@ -161,7 +160,7 @@ Open `http://localhost:5173` (Vite proxies `/api` to `http://127.0.0.1:8000`).
 
 ```bash
 # Backend unit & API workflow tests
-backend/.venv/bin/pytest -q backend/tests
+uv run --frozen --extra dev --directory backend pytest -q tests
 
 # Frontend type-check, production build, and unit tests (Node 24+)
 npm --prefix frontend run build

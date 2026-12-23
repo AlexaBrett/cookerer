@@ -34,5 +34,6 @@ services:
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
       # Optional: OpenAI-compatible Whisper container for transcribing spoken Reels/TikToks
       - WHISPER_BASE_URL=${WHISPER_BASE_URL:-}
+      - WHISPER_API_KEY=${WHISPER_API_KEY:-}
       - WHISPER_MODEL=${WHISPER_MODEL:-Systran/faster-whisper-small}
       - YTDLP_COOKIES_PATH=${YTDLP_COOKIES_PATH:-/data/cookies.txt}
