@@ -131,7 +131,6 @@ function UnitConverterTab() {
       {needsDensity && (
         <NativeSelect
           label="Ingredient density"
-          aria-label="Ingredient density"
           value={densityId}
           onChange={(e) => setDensityId(e.currentTarget.value)}
           data={INGREDIENT_DENSITIES.map((d) => ({ value: d.id, label: `${d.label} (${formatKitchenNumber(d.gramsPerCup, false)} g/US cup)` }))}

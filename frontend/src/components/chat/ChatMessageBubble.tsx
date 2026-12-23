@@ -89,7 +89,7 @@ function resolveBubbleContent(
   };
 }
 
-export function ChatMessageBubble({
+export const ChatMessageBubble = memo(function ChatMessageBubble({
   msg, activeVersionId, activeVersionNumber, savedNoteContents, latestVersionCreatedAt, onDraftFromChat, onStartTimer, onSaveNote,
   draftSuggestionTitle, draftSuggestionActionLabel, drafting, isStreaming,
 }: {
@@ -133,7 +133,7 @@ export function ChatMessageBubble({
       {isUserMsg && <ChatAvatar role="user" />}
     </div>
   );
-}
+});
 
 const PENDING_STREAM_LABELS: Record<'apply' | 'timer' | 'note' | 'draft' | 'unknown', string> = {
   apply: 'Preparing draft update...',

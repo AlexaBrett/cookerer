@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal } from '@mantine/core';
 import { useModals } from '@mantine/modals';
 import { Save } from 'lucide-react';
+import type { TaskResult } from '../hooks/useAbortableTask';
 import { useKitchenTimers, useScreenWakeLock } from '../hooks/useKitchenTimer';
+import { useLatestRef } from '../hooks/useLatestRef';
 import type { RecipeData } from '../types/recipe';
-import { buildCookChatStatusNote, buildLiveCookContext } from '../utils/cookContext';
+import { buildCookChatStatusNote, buildLiveCookContext, computeCookStepProgress } from '../utils/cookContext';
 import { buildPrepAsYouGoPlanWithGroups, groupPrepTasksByBowl } from '../utils/prepBowls';
 import { groupIngredients, type GeneratedPrepPayload } from '../utils/recipeHelpers';
 import { formatScaleFactor, isScaled, scaleRecipeData, scaleServingsText } from '../utils/recipeScaler';
@@ -40,7 +42,7 @@ interface CookModeViewProps {
   miseEnPlaceEnabled: boolean;
   onToggleMiseEnPlace: (enabled: boolean) => void;
   generatingPrep?: boolean;
-  onGenerateMiseEnPlace?: () => Promise<GeneratedPrepPayload | null>;
+  onGenerateMiseEnPlace?: () => Promise<TaskResult<GeneratedPrepPayload>>;
   onSaveMiseEnPlace?: (payload: GeneratedPrepPayload) => Promise<void>;
   chat?: CookModeChatProps;
   initialTimer?: PendingKitchenTimer | null;
@@ -50,6 +52,45 @@ interface CookModeViewProps {
 
 function formatFinishedTimerAnnouncement(count: number): string {
   return count > 0 ? `${count} cooking timer${count === 1 ? '' : 's'} finished.` : '';
+}
+
+function buildStatusNoteForHeader(opts: {
+  stage: CookStage;
+  miseEnPlaceEnabled: boolean;
+  useCookbookProse: boolean;
+  donePrepChecklist: number;
+  totalPrepChecklist: number;
+  donePrepTasksCount: number;
+  totalPrepTasksCount: number;
+  currentStepNumber: number | null;
+  totalStepsCount: number;
+  runningTimerCount: number;
+  finishedTimerCount: number;
+  ringingTimerCount: number;
+  scaled: boolean;
+  scaleFactor: number;
+}): string {
+  const effectiveStage: CookStage = opts.miseEnPlaceEnabled ? opts.stage : 'cook';
+  const [donePrep, totalPrep] = opts.miseEnPlaceEnabled
+    ? [opts.donePrepChecklist, opts.totalPrepChecklist]
+    : opts.useCookbookProse
+      ? [0, 0]
+      : [opts.donePrepTasksCount, opts.totalPrepTasksCount];
+  const base = buildCookChatStatusNote(
+    {
+      stage: effectiveStage,
+      done_prep_count: donePrep,
+      total_prep_count: totalPrep,
+      current_step_number: effectiveStage === 'cook' ? opts.currentStepNumber : null,
+      total_steps_count: opts.totalStepsCount,
+    },
+    {
+      runningTimerCount: opts.runningTimerCount,
+      finishedTimerCount: opts.finishedTimerCount,
+      ringingTimerCount: opts.ringingTimerCount,
+    }
+  );
+  return opts.scaled ? `${base} · Scaled ${formatScaleFactor(opts.scaleFactor)}` : base;
 }
 
 function renderSavePrepButton(visible: boolean, saving: boolean, generating: boolean, onSave: () => void) {
@@ -120,21 +161,78 @@ export function CookModeView({
   const scaledCookbookSteps = scaledData.cookbook_steps ?? [];
   const useCookbookProse = !miseEnPlaceEnabled && scaledCookbookSteps.length > 0;
   const activeSteps = useCookbookProse ? scaledCookbookSteps : scaledData.steps;
-  const liveCookContext = buildLiveCookContext({
+  const { doneStepsCount, currentStepNumber } = useMemo(
+    () => computeCookStepProgress(activeSteps, checkedSteps),
+    [activeSteps, checkedSteps]
+  );
+  const cookChatStatusNote = useMemo(
+    () => buildStatusNoteForHeader({
+      stage, miseEnPlaceEnabled, useCookbookProse, donePrepChecklist, totalPrepChecklist,
+      donePrepTasksCount, totalPrepTasksCount: effectivePrepTasks.length,
+      currentStepNumber, totalStepsCount: activeSteps.length,
+      runningTimerCount, finishedTimerCount, ringingTimerCount, scaled, scaleFactor,
+    }),
+    [
+      stage, miseEnPlaceEnabled, useCookbookProse, donePrepChecklist, totalPrepChecklist,
+      donePrepTasksCount, effectivePrepTasks.length, currentStepNumber, activeSteps.length,
+      runningTimerCount, finishedTimerCount, ringingTimerCount, scaled, scaleFactor,
+    ]
+  );
+
+  const liveContextInputsRef = useLatestRef({
     stage, miseEnPlaceEnabled, useCookbookProse,
     donePrepChecklist, totalPrepChecklist,
     donePrepTasks: donePrepTasksCount, totalPrepTasks: effectivePrepTasks.length,
     activeSteps, allTimerSteps, customTimers, checkedSteps, timers,
   });
-  const baseStatusNote = buildCookChatStatusNote(liveCookContext, { runningTimerCount, finishedTimerCount, ringingTimerCount });
-  const cookChatStatusNote = scaled ? `${baseStatusNote} · Scaled ${formatScaleFactor(scaleFactor)}` : baseStatusNote;
+  const chatOnSendRef = useLatestRef(chat?.onSend);
 
   const showChatDrawer = activePanel === 'chat';
   const showKitchenTools = activePanel === 'tools';
   const chatDrawerOpen = Boolean(chat && showChatDrawer);
   const modalActive = !chatDrawerOpen && !hasOpenModal;
   const showPrepStage = miseEnPlaceEnabled && stage === 'prep';
-  const togglePanel = (target: 'chat' | 'tools') => setActivePanel((p) => (p === target ? null : target));
+  const toggleChatPanel = useCallback(() => setActivePanel((p) => (p === 'chat' ? null : 'chat')), []);
+  const toggleToolsPanel = useCallback(() => setActivePanel((p) => (p === 'tools' ? null : 'tools')), []);
+  const closePanel = useCallback(() => setActivePanel(null), []);
+  const handleRequestClose = useCallback(() => { void requestClose(); }, [requestClose]);
+  const handleSendChat = useCallback(
+    (message: string) => {
+      const send = chatOnSendRef.current;
+      return send ? send(message, buildLiveCookContext(liveContextInputsRef.current)) : Promise.resolve();
+    },
+    [chatOnSendRef, liveContextInputsRef]
+  );
+  const handleDraftFromChat = useMemo(() => wrapLeave(chat?.onDraftFromChat), [wrapLeave, chat?.onDraftFromChat]);
+  const handleDraftScaled = useMemo(() => wrapLeave(onDraftScaled), [wrapLeave, onDraftScaled]);
+
+  const headerRecipe = useMemo(
+    () => ({ title: recipeTitle, versionNumber, scaleFactor, scaledServingsLabel }),
+    [recipeTitle, versionNumber, scaleFactor, scaledServingsLabel]
+  );
+  const headerViewMode = useMemo(
+    () => ({ stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive }),
+    [stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive]
+  );
+  const headerTimers = useMemo(
+    () => ({ ringingCount: ringingTimerCount, runningCount: runningTimerCount, finishedCount: finishedTimerCount, onDismissAllRinging: dismissAllRinging }),
+    [ringingTimerCount, runningTimerCount, finishedTimerCount, dismissAllRinging]
+  );
+  const headerProgress = useMemo(
+    () => ({ donePrep: donePrepChecklist, totalPrep: totalPrepChecklist, doneSteps: doneStepsCount, activeSteps: activeSteps.length }),
+    [donePrepChecklist, totalPrepChecklist, doneStepsCount, activeSteps.length]
+  );
+  const chatEnabled = Boolean(chat);
+  const chatIsStreaming = Boolean(chat?.isStreaming);
+  const chatMessageCount = chat?.messages.length ?? 0;
+  const headerChatDrawer = useMemo(
+    () => ({ enabled: chatEnabled, isStreaming: chatIsStreaming, messageCount: chatMessageCount, open: showChatDrawer, onToggle: toggleChatPanel }),
+    [chatEnabled, chatIsStreaming, chatMessageCount, showChatDrawer, toggleChatPanel]
+  );
+  const headerKitchenTools = useMemo(
+    () => ({ open: showKitchenTools, onToggle: toggleToolsPanel }),
+    [showKitchenTools, toggleToolsPanel]
+  );
 
   const savePrepButton = renderSavePrepButton(Boolean(prepUnsaved && onSaveMiseEnPlace), savingPrep, generatingPrep, () => void handleSavePrep());
 
@@ -167,13 +265,13 @@ export function CookModeView({
             <div className="sr-only" role="status" aria-live="polite">{timerAnnouncement}</div>
 
             <CookModeHeader
-              recipe={{ title: recipeTitle, versionNumber, scaleFactor, scaledServingsLabel }}
-              viewMode={{ stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace, useCookbookProse, wakeLockActive }}
-              timers={{ ringingCount: ringingTimerCount, runningCount: runningTimerCount, finishedCount: finishedTimerCount, onDismissAllRinging: dismissAllRinging }}
-              progress={{ donePrep: donePrepChecklist, totalPrep: totalPrepChecklist, doneSteps: liveCookContext.done_steps_count, activeSteps: activeSteps.length }}
-              chatDrawer={{ enabled: Boolean(chat), isStreaming: Boolean(chat?.isStreaming), messageCount: chat?.messages.length ?? 0, open: showChatDrawer, onToggle: () => togglePanel('chat') }}
-              kitchenTools={{ open: showKitchenTools, onToggle: () => togglePanel('tools') }}
-              onRequestClose={() => void requestClose()}
+              recipe={headerRecipe}
+              viewMode={headerViewMode}
+              timers={headerTimers}
+              progress={headerProgress}
+              chatDrawer={headerChatDrawer}
+              kitchenTools={headerKitchenTools}
+              onRequestClose={handleRequestClose}
             />
 
         {showKitchenTools && (
@@ -184,8 +282,8 @@ export function CookModeView({
                 servings={data.servings}
                 scaleFactor={scaleFactor}
                 onScaleChange={onScaleChange}
-                onDraftScaled={wrapLeave(onDraftScaled)}
-                onClose={() => setActivePanel(null)}
+                onDraftScaled={handleDraftScaled}
+                onClose={closePanel}
               />
             </div>
           </div>
@@ -246,10 +344,10 @@ export function CookModeView({
           opened={chatDrawerOpen}
           modalOpen={hasOpenModal}
           contextStatusNote={cookChatStatusNote}
-          onSend={(message) => chat.onSend(message, liveCookContext)}
-          onStartTimer={(seconds, label) => { startCustomTimer(seconds, label); }}
-          onClose={() => setActivePanel(null)}
-          onDraftFromChat={wrapLeave(chat.onDraftFromChat)}
+          onSend={handleSendChat}
+          onStartTimer={startCustomTimer}
+          onClose={closePanel}
+          onDraftFromChat={handleDraftFromChat}
         />
       )}
     </>

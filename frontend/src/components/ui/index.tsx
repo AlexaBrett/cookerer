@@ -29,16 +29,20 @@ export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
       confirmModalOpen = false;
       resolve(ok);
     };
-    modals.openConfirmModal({
-      title: <span className="font-display text-lg font-semibold text-ink">{opts.title}</span>,
-      children: <Text size="sm" c="ink.6">{opts.message}</Text>,
-      labels: { confirm: opts.confirmLabel ?? 'Confirm', cancel: opts.cancelLabel ?? 'Cancel' },
-      confirmProps: { color: opts.tone === 'danger' ? 'red' : 'terracotta' },
-      cancelProps: { variant: 'default' },
-      onCancel: () => finish(false),
-      onClose: () => finish(false),
-      onConfirm: () => finish(true),
-    });
+    try {
+      modals.openConfirmModal({
+        title: <span className="font-display text-lg font-semibold text-ink">{opts.title}</span>,
+        children: <Text size="sm" c="ink.6">{opts.message}</Text>,
+        labels: { confirm: opts.confirmLabel ?? 'Confirm', cancel: opts.cancelLabel ?? 'Cancel' },
+        confirmProps: { color: opts.tone === 'danger' ? 'red' : 'terracotta' },
+        cancelProps: { variant: 'default' },
+        onCancel: () => finish(false),
+        onClose: () => finish(false),
+        onConfirm: () => finish(true),
+      });
+    } catch {
+      finish(false);
+    }
   });
 }
 

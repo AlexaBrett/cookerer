@@ -66,7 +66,7 @@ function HeaderNav({
   return (
     <nav className="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
       {llmStatus && !llmStatus.healthy && (
-        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-ring ${llmStatus.pill}`}>
+        <Link to="/settings" title={llmStatus.title} aria-label={`${llmStatus.label} — ${llmStatus.title}`} className={`inline-flex min-h-6 min-w-6 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition focus-ring ${llmStatus.pill}`}>
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${llmStatus.dot}`} />
           <span className="hidden md:inline">{llmStatus.label}</span>
         </Link>

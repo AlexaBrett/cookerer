@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatestRef } from './useLatestRef';
 import type { StepItem } from '../types/recipe';
 import {
   clampCustomTimerSeconds,
@@ -261,23 +262,29 @@ export function useKitchenTimers(steps: StepItem[]) {
     return () => window.clearInterval(id);
   }, [ringingKey, ringingTimerCount, stopActiveBeep, playBeepPattern, clearAllRinging]);
 
-  const dismissRingingTimer = (stepId: string) => {
+  const timersRef = useLatestRef(timers);
+
+  const dismissRingingTimer = useCallback((stepId: string) => {
     stopActiveBeep();
     setTimers((prev) => (prev[stepId]?.ringing ? { ...prev, [stepId]: { ...prev[stepId], ringing: false } } : prev));
-  };
+  }, [stopActiveBeep]);
 
-  const dismissAllRinging = () => { stopActiveBeep(); clearAllRinging(); };
+  const dismissAllRinging = useCallback(() => {
+    stopActiveBeep();
+    clearAllRinging();
+  }, [stopActiveBeep, clearAllRinging]);
 
-  const toggleTimer = (stepId: string, defaultMinutes: number) => {
+  const toggleTimer = useCallback((stepId: string, defaultMinutes: number) => {
     unlockKitchenAudio();
     setTimers((prev) => {
       const cur = prev[stepId];
       return cur ? { ...prev, [stepId]: toggleTimerState(cur, defaultMinutes, Date.now()) } : prev;
     });
-  };
+  }, []);
 
-  const resetTimer = (stepId: string, minutes: number) =>
+  const resetTimer = useCallback((stepId: string, minutes: number) => {
     setTimers((prev) => ({ ...prev, [stepId]: makeIdleTimer(minutes) }));
+  }, []);
 
   const startCustomTimer = useCallback((seconds: number, label: string): string => {
     unlockKitchenAudio();
@@ -299,8 +306,8 @@ export function useKitchenTimers(steps: StepItem[]) {
     return id;
   }, []);
 
-  const removeCustomTimer = (id: string) => {
-    if (timers[id]?.ringing) stopActiveBeep();
+  const removeCustomTimer = useCallback((id: string) => {
+    if (timersRef.current[id]?.ringing) stopActiveBeep();
     customTimersRef.current = customTimersRef.current.filter((t) => t.id !== id);
     setCustomTimers((prev) => prev.filter((t) => t.id !== id));
     setTimers((prev) => {
@@ -309,7 +316,7 @@ export function useKitchenTimers(steps: StepItem[]) {
       delete next[id];
       return next;
     });
-  };
+  }, [stopActiveBeep, timersRef]);
 
   return {
     timers, customTimers, hasRunningTimer, runningTimerCount, finishedTimerCount, ringingTimerCount,

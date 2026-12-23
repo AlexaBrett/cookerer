@@ -42,12 +42,35 @@ const del = <T = void>(path: string, signal?: AbortSignal) => request<T>(path, {
 const uploadRawImage = <T>(path: string, file: File, signal?: AbortSignal) =>
   request<T>(path, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal });
 
-interface StreamChatCallbacks {
+export interface StreamChatCallbacks {
   onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
   onStatus?: (status: string | null) => void;
   onToken: (token: string) => void;
   onDone?: (assistantMessage: ChatMessageOut) => void;
   onError?: (error: string) => void;
+}
+
+function isChatMessage(v: unknown): v is ChatMessageOut {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.id === 'string' && (o.role === 'user' || o.role === 'assistant') && typeof o.content === 'string';
+}
+
+function isContextSummary(v: unknown): v is ChatContextSummary {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  return typeof (v as Record<string, unknown>).active_version_number === 'number';
+}
+
+function handleStartEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  if (isChatMessage(evt.user_message) && isContextSummary(evt.context_summary)) {
+    callbacks.onStart?.(evt.user_message, evt.context_summary);
+  }
+}
+
+function handleDoneEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): true {
+  if (isChatMessage(evt.assistant_message)) callbacks.onDone?.(evt.assistant_message);
+  else callbacks.onError?.('Chat stream returned an invalid response.');
+  return true;
 }
 
 function parseSseEvent(line: string): Record<string, unknown> | null {
@@ -69,10 +92,10 @@ function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: 
   if (signal?.aborted) return false;
   const evt = parseSseEvent(line);
   if (!evt) return false;
-  if (evt.type === 'start') callbacks.onStart?.(evt.user_message as ChatMessageOut, evt.context_summary as ChatContextSummary);
+  if (evt.type === 'start') handleStartEvent(evt, callbacks);
   else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
   else if (evt.type === 'token') callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
-  else if (evt.type === 'done') { callbacks.onDone?.(evt.assistant_message as ChatMessageOut); return true; }
+  else if (evt.type === 'done') return handleDoneEvent(evt, callbacks);
   else if (evt.type === 'error') { callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.'); return true; }
   return false;
 }

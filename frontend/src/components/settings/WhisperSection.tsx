@@ -3,6 +3,7 @@ import { Alert, Badge, Button, TextInput } from '@mantine/core';
 import { ChevronDown, ChevronUp, Mic, RefreshCw } from 'lucide-react';
 import type { StatusMsg } from '../../hooks/useProviderTest';
 import type { SettingsOut } from '../../types/recipe';
+import { FIELD_LABEL_CLS } from '../../theme';
 import { describeAudioTranscriptionMode } from '../../utils/audioTranscriptionStatus';
 import { toOrigin } from '../../utils/settingsForm';
 import { ApiKeyRow, ModelPickerField, PresetChips, StatusBanner, type ProviderPanelBase } from './ProviderSharedFields';
@@ -44,7 +45,7 @@ function WhisperCustomControls({
       />
 
       <div>
-        <label htmlFor="whisper-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">Custom Transcription Base URL</label>
+        <label htmlFor="whisper-base-url" className={`mb-1 block ${FIELD_LABEL_CLS}`}>Custom Transcription Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <TextInput
             id="whisper-base-url"

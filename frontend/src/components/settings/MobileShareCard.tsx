@@ -1,25 +1,58 @@
-import { useEffect, useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Badge, Button, Paper, Popover, TextInput } from '@mantine/core';
-import { useClipboard } from '@mantine/hooks';
+import { useTimeout } from '@mantine/hooks';
 import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
+import { useMountedRef } from '../../hooks/useMountedRef';
 import type { SettingsOut } from '../../types/recipe';
 
+function copyFromInputElement(input: HTMLInputElement | null): boolean {
+  if (!input) return false;
+  input.focus();
+  input.select();
+  try {
+    return typeof document.execCommand === 'function' && Boolean(document.execCommand('copy'));
+  } catch {
+    return false;
+  }
+}
+
 export function MobileShareCard() {
-  const clipboard = useClipboard({ timeout: 2500 });
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const mountedRef = useMountedRef();
+  const { start: scheduleResetCopied, clear: clearResetCopied } = useTimeout(() => setCopied(false), 2500);
   const inputRef = useRef<HTMLInputElement>(null);
   const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
-  const copyFailed = !clipboard.copied && Boolean(clipboard.error);
 
-  useEffect(() => {
-    if (copyFailed) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+  const markCopied = () => {
+    setCopyFailed(false);
+    setCopied(true);
+    scheduleResetCopied();
+  };
+
+  const markCopyFailed = () => {
+    setCopied(false);
+    setCopyFailed(true);
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  };
+
+  const handleCopy = async () => {
+    clearResetCopied();
+    if (!navigator.clipboard?.writeText) {
+      if (copyFromInputElement(inputRef.current)) markCopied();
+      else markCopyFailed();
+      return;
     }
-  }, [copyFailed]);
-
-  const handleCopy = () => {
-    clipboard.reset();
-    clipboard.copy(shortcutUrlTemplate);
+    try {
+      await navigator.clipboard.writeText(shortcutUrlTemplate);
+      if (mountedRef.current) markCopied();
+      return;
+    } catch {
+      if (!mountedRef.current) return;
+      if (copyFromInputElement(inputRef.current)) markCopied();
+      else markCopyFailed();
+    }
   };
 
   return (
@@ -48,13 +81,13 @@ export function MobileShareCard() {
           <Button
             variant="default"
             size="xs"
-            onClick={handleCopy}
-            leftSection={clipboard.copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            onClick={() => void handleCopy()}
+            leftSection={copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
           >
-            {clipboard.copied ? 'Copied' : 'Copy'}
+            {copied ? 'Copied' : 'Copy'}
           </Button>
           <span className="sr-only" role="status" aria-live="polite">
-            {clipboard.copied
+            {copied
               ? 'Shortcut URL template copied to clipboard.'
               : copyFailed
                 ? 'Could not access clipboard. Template selected — press Copy manually.'
@@ -86,7 +119,7 @@ function CookiesStatusBadge({ present, cookiesPath }: { present: boolean; cookie
           color={present ? 'teal' : 'ink'}
           size="sm"
           rightSection={<Info className="h-3 w-3 opacity-75" aria-hidden="true" />}
-          className="cursor-pointer focus-ring"
+          className="min-h-6 cursor-pointer focus-ring"
         >
           {present ? 'cookies.txt detected' : 'No cookies.txt'}
         </Badge>

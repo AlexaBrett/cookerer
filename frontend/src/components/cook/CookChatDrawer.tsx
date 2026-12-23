@@ -1,28 +1,30 @@
 import { Drawer } from '@mantine/core';
 import { Bot } from 'lucide-react';
-import type { ChatContextSummary, ChatMessageOut, CookModeContext } from '../../types/recipe';
-import { ChatPanel } from '../ChatPanel';
+import type { CookModeContext } from '../../types/recipe';
+import { ChatPanel, type ChatPanelProps } from '../ChatPanel';
 
-export interface CookModeChatProps {
-  messages: ChatMessageOut[];
-  contextSummary: ChatContextSummary | null;
-  streamingText: string;
-  streamingStatus?: string | null;
-  isStreaming: boolean;
-  inputDisabled?: boolean;
-  error: string | null;
+export type CookModeChatProps = Pick<
+  ChatPanelProps,
+  | 'messages'
+  | 'contextSummary'
+  | 'streamingText'
+  | 'streamingStatus'
+  | 'isStreaming'
+  | 'inputDisabled'
+  | 'error'
+  | 'onStop'
+  | 'onClear'
+  | 'onDraftFromChat'
+  | 'onSaveNote'
+  | 'savedNoteContents'
+  | 'activeVersionNumber'
+  | 'draftSuggestionTitle'
+  | 'draftSuggestionActionLabel'
+  | 'activeVersionId'
+  | 'latestVersionCreatedAt'
+> & {
   onSend: (message: string, cookContext?: CookModeContext) => Promise<boolean | void>;
-  onStop?: () => void;
-  onClear: () => void | Promise<void>;
-  onDraftFromChat?: (instruction?: string) => void;
-  onSaveNote?: (content: string) => Promise<void>;
-  savedNoteContents?: ReadonlySet<string>;
-  activeVersionNumber?: number;
-  draftSuggestionTitle?: string;
-  draftSuggestionActionLabel?: string;
-  activeVersionId?: string;
-  latestVersionCreatedAt?: string | null;
-}
+};
 
 export function CookChatDrawer({
   chat, opened, modalOpen, contextStatusNote, onSend, onStartTimer, onClose, onDraftFromChat,

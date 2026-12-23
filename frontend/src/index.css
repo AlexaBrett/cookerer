@@ -8,9 +8,7 @@
 /* Keep Mantine component imports in Mantine's canonical cascade order (not alphabetical)
    so primitives (UnstyledButton, Paper, Overlay, ModalBase) precede composites
    (ActionIcon, CloseButton, Button, Drawer, Modal). */
-@import "@mantine/core/styles/ScrollArea.layer.css";
 @import "@mantine/core/styles/UnstyledButton.layer.css";
-@import "@mantine/core/styles/VisuallyHidden.layer.css";
 @import "@mantine/core/styles/Paper.layer.css";
 @import "@mantine/core/styles/Overlay.layer.css";
 @import "@mantine/core/styles/Popover.layer.css";
@@ -52,8 +50,8 @@
   --color-ink: #1F1B18;
   --color-ink-soft: #4E453E;
   --color-ink-muted: #6B6056;
-  --color-terracotta: #BD4B33;
-  --color-terracotta-dark: #A9422D;
+  --color-terracotta: #B0432B;
+  --color-terracotta-dark: #993924;
   --color-terracotta-deep: #8F3523;
   --color-terracotta-soft: #FDF1EE;
   --color-terracotta-tint: #FBE4DF;
@@ -71,6 +69,14 @@ body {
 }
 
 @layer mantine {
+  .mantine-Button-root {
+    --button-height-compact-xs: 24px;
+  }
+  .mantine-Button-root:disabled[aria-busy='true'] {
+    background: var(--button-bg);
+    color: var(--button-color);
+    opacity: 0.85;
+  }
   [data-mantine-color-scheme='light'] .mantine-Paper-root {
     --paper-border-color: var(--color-border-warm);
   }

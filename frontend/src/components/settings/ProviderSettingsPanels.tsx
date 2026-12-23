@@ -5,6 +5,7 @@ import type { StatusMsg, useProviderTest } from '../../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
 } from '../../types/recipe';
+import { FIELD_LABEL_CLS } from '../../theme';
 import { OPENAI_OFFICIAL_BASE_URL } from '../../utils/audioTranscriptionStatus';
 import { toOrigin, type SettingsFormValues } from '../../utils/settingsForm';
 import {
@@ -137,7 +138,7 @@ function OllamaPanel({
   return (
     <div className="space-y-4">
       <div>
-        <label htmlFor="ollama-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">Ollama Base URL</label>
+        <label htmlFor="ollama-base-url" className={`mb-1 block ${FIELD_LABEL_CLS}`}>Ollama Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <TextInput id="ollama-base-url" type="url" placeholder="http://192.168.1.50:11434" className="min-w-0 flex-1" classNames={{ input: 'font-mono' }} required {...register('baseUrl')} />
           <Button variant="default" size="sm" onClick={onTest} disabled={testing || saving || !values.baseUrl.trim()} leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>
@@ -188,7 +189,7 @@ function OpenAIPanel({
       />
 
       <div>
-        <label htmlFor="openai-base-url" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-muted">OpenAI-Compatible Base URL</label>
+        <label htmlFor="openai-base-url" className={`mb-1 block ${FIELD_LABEL_CLS}`}>OpenAI-Compatible Base URL</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <TextInput id="openai-base-url" type="url" placeholder="https://openrouter.ai/api/v1" className="min-w-0 flex-1" classNames={{ input: 'font-mono' }} required {...register('openaiBaseUrl')} />
           <Button variant="default" size="sm" onClick={onTest} disabled={testing || saving || !values.openaiBaseUrl.trim()} leftSection={<RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} />}>

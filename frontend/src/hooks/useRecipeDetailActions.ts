@@ -12,7 +12,7 @@ import {
   extractParityWarnings,
 } from '../utils/recipeHelpers';
 import { isScaled } from '../utils/recipeScaler';
-import { useAbortableTask } from './useAbortableTask';
+import { useAbortableTask, type TaskResult } from './useAbortableTask';
 import { useLatestRef } from './useLatestRef';
 import { useMountedRef } from './useMountedRef';
 
@@ -178,12 +178,9 @@ export function useRecipeDetailActions({
     }
   };
 
-  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<GeneratedPrepPayload | null> => {
-    if (!id || !detail) return null;
-    const res = await prepTask.run((sig) => api.generateMiseEnPlace(id, detail.active_version.id, sig));
-    if (res.aborted) return null;
-    if (!res.ok) throw res.error;
-    return res.value;
+  const handleGenerateMiseEnPlaceForCookMode = async (): Promise<TaskResult<GeneratedPrepPayload>> => {
+    if (!id || !detail) return { aborted: true };
+    return prepTask.run((sig) => api.generateMiseEnPlace(id, detail.active_version.id, sig));
   };
 
   const handleSaveMiseEnPlaceTasks = async (payload: GeneratedPrepPayload) => {
@@ -257,6 +254,27 @@ export function useRecipeDetailActions({
     }
   };
 
+  const uploadThumbnail = (file: File) =>
+    id ? runThumbAction('upload', (sig) => api.uploadRecipeThumbnail(id, file, sig), 'Could not upload recipe photo.') : Promise.resolve();
+  const fetchSourceThumbnail = () =>
+    id ? runThumbAction('source', (sig) => api.fetchRecipeThumbnail(id, {}, sig), 'Could not fetch recipe photo.') : Promise.resolve();
+  const fetchUrlThumbnail = (url: string) =>
+    id ? runThumbAction('url', (sig) => api.fetchRecipeThumbnail(id, { source_url: url }, sig), 'Could not fetch recipe photo.') : Promise.resolve();
+  const removeThumbnail = () =>
+    id ? runThumbAction('remove', (sig) => api.deleteRecipeThumbnail(id, sig), 'Could not remove recipe photo.') : Promise.resolve();
+
+  const addNote = async (payload: { version_id: string; content: string; rating?: number | null; cooked_at?: string | null }) => {
+    if (!id) return;
+    await api.createNote(id, payload);
+    await invalidateRecipe(id, true);
+  };
+
+  const deleteNote = async (noteId: string) => {
+    if (!id) return;
+    await api.deleteNote(noteId);
+    await invalidateRecipe(id, true);
+  };
+
   const handleSendChat = async (message: string, cookContext?: CookModeContext): Promise<boolean> => {
     if (!id || !detail) return false;
     const completed = await chat.sendTurn(
@@ -315,7 +333,12 @@ export function useRecipeDetailActions({
     handleSaveMiseEnPlaceTasks,
     handleGenerateAndSaveMiseEnPlace,
     handleSyncStaleMode,
-    runThumbAction,
+    uploadThumbnail,
+    fetchSourceThumbnail,
+    fetchUrlThumbnail,
+    removeThumbnail,
+    addNote,
+    deleteNote,
     handleSendChat,
     handleClearChat,
   };

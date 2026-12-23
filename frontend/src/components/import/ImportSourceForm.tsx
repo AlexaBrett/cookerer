@@ -1,5 +1,5 @@
 import { Alert, Button, Paper, SegmentedControl, Textarea, TextInput } from '@mantine/core';
-import { ClipboardPaste, FilePenLine, Globe, Mic, Sparkles } from 'lucide-react';
+import { ClipboardPaste, FilePenLine, Globe, Loader2, Mic, Sparkles } from 'lucide-react';
 import { extractFirstHttpUrl, isSocialVideoUrl } from '../../utils/importUrlHelpers';
 
 export type ImportMode = 'paste' | 'url' | 'manual';
@@ -124,7 +124,13 @@ export function ImportSourceForm({
           <button type="button" onClick={onSwitchManual} className="rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
             Skip AI &amp; enter manually
           </button>
-          <Button type="submit" size="md" loading={parsing} disabled={parsing || !canSubmit} leftSection={<Sparkles className="h-4 w-4" />}>
+          <Button
+            type="submit"
+            size="md"
+            disabled={parsing || !canSubmit}
+            aria-busy={parsing || undefined}
+            leftSection={parsing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
+          >
             {submitLabel}
           </Button>
         </div>

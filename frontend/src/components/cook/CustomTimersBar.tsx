@@ -56,6 +56,7 @@ export function TimerPill({
       <Button
         size={compact ? 'compact-xs' : 'xs'}
         color={vis.color}
+        aria-label={`${vis.label} ${ariaPrefix} timer`}
         className={timer.ringing ? 'animate-pulse' : undefined}
         onClick={() => (timer.ringing ? onDismissRinging(id) : onToggle(id, minutes))}
         leftSection={vis.icon}

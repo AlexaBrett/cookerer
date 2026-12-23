@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TaskResult } from '../../hooks/useAbortableTask';
 import type { TimerState } from '../../hooks/useKitchenTimer';
 import { useLatestRef } from '../../hooks/useLatestRef';
 import { useMountedRef } from '../../hooks/useMountedRef';
@@ -93,8 +94,11 @@ export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boole
   }, [hasRunningTimer, prepUnsaved]);
 
   const requestClose = useCallback(() => confirmLeave(onClose, 'Exit Cook Mode', 'Exit Cook Mode?'), [confirmLeave, onClose]);
-  const wrapLeave = <A extends unknown[]>(fn?: (...args: A) => void) =>
-    fn ? (...args: A) => { void confirmLeave(() => fn(...args), 'Leave & Update'); } : undefined;
+  const wrapLeave = useCallback(
+    <A extends unknown[]>(fn?: (...args: A) => void) =>
+      fn ? (...args: A) => { void confirmLeave(() => fn(...args), 'Leave & Update'); } : undefined,
+    [confirmLeave]
+  );
 
   return { requestClose, wrapLeave };
 }
@@ -102,7 +106,7 @@ export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boole
 export function useCookPrepState(
   data: RecipeData,
   versionKey: string,
-  onGenerateMiseEnPlace?: () => Promise<GeneratedPrepPayload | null>,
+  onGenerateMiseEnPlace?: () => Promise<TaskResult<GeneratedPrepPayload>>,
   onSaveMiseEnPlace?: (payload: GeneratedPrepPayload) => Promise<void>
 ) {
   const [localPrepTasks, setLocalPrepTasks] = useState<PrepTaskItem[]>(data.prep_tasks);
@@ -138,8 +142,13 @@ export function useCookPrepState(
     setPrepError(null);
     setPrepParityWarning(null);
     try {
-      const generated = await onGenerateMiseEnPlace();
-      if (generated === null) return false;
+      const res = await onGenerateMiseEnPlace();
+      if (res.aborted) return false;
+      if (!res.ok) {
+        setPrepError(errMsg(res.error, 'Failed to generate preparation tasks.'));
+        return false;
+      }
+      const generated = res.value;
       if (generated.prep_tasks.length > 0 || generated.cookbook_steps?.length) {
         if (generated.prep_tasks.length > 0) setLocalPrepTasks(generated.prep_tasks);
         setLocalSteps(generated.steps?.length ? generated.steps : data.steps);
@@ -149,8 +158,6 @@ export function useCookPrepState(
         return generated.prep_tasks.length > 0;
       }
       setPrepError('AI did not return any prep tasks for this recipe.');
-    } catch (err) {
-      setPrepError(errMsg(err, 'Failed to generate preparation tasks.'));
     } finally {
       generatingPrepRef.current = false;
     }

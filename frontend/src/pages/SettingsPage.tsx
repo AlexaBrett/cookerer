@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { Alert, Button, Paper, SegmentedControl } from '@mantine/core';
 import { useTimeout } from '@mantine/hooks';
-import { Sparkles } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { ContainerEnvironmentCard, MobileShareCard } from '../components/settings/MobileShareCard';
@@ -320,7 +320,13 @@ function SettingsFormCard({
 
         <div className="flex items-center justify-between pt-2">
           {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
-          <Button type="submit" size="md" loading={saving} disabled={settings === null}>
+          <Button
+            type="submit"
+            size="md"
+            disabled={saving || settings === null}
+            aria-busy={saving || undefined}
+            leftSection={saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : undefined}
+          >
             {saving ? 'Saving...' : 'Save Settings'}
           </Button>
         </div>

@@ -156,7 +156,7 @@ export function buildCleanedParts(
   };
 }
 
-export const EDITOR_FIELD_CLS = 'rounded-lg border border-border-warm focus:border-terracotta focus-ring';
+export const EDITOR_FIELD_CLS = 'rounded-lg border border-border-warm text-ink focus:border-terracotta focus-ring disabled:cursor-not-allowed disabled:bg-[var(--mantine-color-disabled)] disabled:text-[var(--mantine-color-disabled-color)]';
 
 export function resolveAuthoritativeMode(
   cookbookChanged: boolean,

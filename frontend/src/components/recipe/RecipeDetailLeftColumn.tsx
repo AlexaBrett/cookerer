@@ -1,5 +1,4 @@
 import { Paper } from '@mantine/core';
-import { api } from '../../api/client';
 import type { useRecipeDetailActions } from '../../hooks/useRecipeDetailActions';
 import type { RecipeData, RecipeDetailOut, VersionDetailOut, VersionSummaryOut } from '../../types/recipe';
 import type { groupInlinePrepTasks, groupPrepTasksByBowl, PrepAsYouGoPlan } from '../../utils/prepBowls';
@@ -30,7 +29,10 @@ export function RecipeDetailLeftColumn({
     generatingPrep: boolean;
     syncingModes: boolean;
     onSetActionError: (msg: string | null) => void;
-    onRunThumbAction: ReturnType<typeof useRecipeDetailActions>['runThumbAction'];
+    onUploadPhoto: (file: File) => void;
+    onFetchSourcePhoto: () => void;
+    onFetchUrlPhoto: (url: string) => void;
+    onRemovePhoto: () => void;
     onAbortThumbnail: () => void;
     onGeneratePrep: () => void;
     onSyncStaleMode: (source: 'cookbook' | 'mise_en_place') => void;
@@ -48,11 +50,11 @@ export function RecipeDetailLeftColumn({
         busyAction={actions.thumbAction}
         canFetchFromSource={Boolean(safeSourceUrl)}
         onValidationError={(msg) => actions.onSetActionError(msg)}
-        onUploadFile={(file) => void actions.onRunThumbAction('upload', (sig) => api.uploadRecipeThumbnail(detail.id, file, sig), 'Could not upload recipe photo.')}
-        onFetchFromSource={() => void actions.onRunThumbAction('source', (sig) => api.fetchRecipeThumbnail(detail.id, {}, sig), 'Could not fetch recipe photo.')}
-        onFetchFromUrl={(url) => void actions.onRunThumbAction('url', (sig) => api.fetchRecipeThumbnail(detail.id, { source_url: url }, sig), 'Could not fetch recipe photo.')}
+        onUploadFile={actions.onUploadPhoto}
+        onFetchFromSource={actions.onFetchSourcePhoto}
+        onFetchFromUrl={actions.onFetchUrlPhoto}
         onCancelUrlFetch={actions.onAbortThumbnail}
-        onRemove={() => void actions.onRunThumbAction('remove', (sig) => api.deleteRecipeThumbnail(detail.id, sig), 'Could not remove recipe photo.')}
+        onRemove={actions.onRemovePhoto}
       />
 
       <RecipeMetadataBar

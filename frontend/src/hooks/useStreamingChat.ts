@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { StreamChatCallbacks } from '../api/client';
 import type { ChatContextSummary, ChatMessageOut } from '../types/recipe';
 import { useLatestRef } from './useLatestRef';
 
-export interface StreamHandlers {
-  onStart?: (userMessage: ChatMessageOut, summary: ChatContextSummary) => void;
-  onStatus?: (status: string | null) => void;
-  onToken: (token: string) => void;
-  onDone: (assistantMessage: ChatMessageOut) => void;
-  onError: (err: string) => void;
-}
+export type StreamHandlers = StreamChatCallbacks & Required<Pick<StreamChatCallbacks, 'onDone' | 'onError'>>;
 
 export function useStreamingChat() {
   const [messages, setMessages] = useState<ChatMessageOut[]>([]);

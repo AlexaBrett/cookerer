@@ -2,7 +2,7 @@ import { createTheme, type MantineColorsTuple } from '@mantine/core';
 
 const terracotta: MantineColorsTuple = [
   '#FDF1EE', '#FBE4DF', '#F5C4B9', '#EE9E8D', '#E67A63',
-  '#DC644B', '#BD4B33', '#A9422D', '#8F3523', '#732A1C',
+  '#DC644B', '#B0432B', '#993924', '#822F1E', '#662417',
 ];
 
 const sage: MantineColorsTuple = [
@@ -21,8 +21,22 @@ const amber: MantineColorsTuple = [
   '#D97706', '#9A4608', '#7C3706', '#612B05', '#451A03',
 ];
 
+// Accessible rose-red mapped to `red` (shade 6 #BE123C: 6.29:1 vs #FFF, 4.96:1 light/cream)
+const red: MantineColorsTuple = [
+  '#FFF1F2', '#FFE4E6', '#FECDD3', '#FDA4AF', '#FB7185',
+  '#F43F5E', '#BE123C', '#9F1239', '#881337', '#4C0519',
+];
+
+// Accessible emerald-teal mapped to `teal` (shade 6 #046C4E: 6.44:1 vs #FFF, 5.21:1 light/cream)
+const teal: MantineColorsTuple = [
+  '#ECFDF5', '#D1FAE5', '#A7F3D0', '#6EE7B7', '#34D399',
+  '#10B981', '#046C4E', '#03543F', '#014737', '#013529',
+];
+
+export const FIELD_LABEL_CLS = 'text-xs font-semibold uppercase tracking-wider text-ink-muted';
+
 const inputClassNames = {
-  label: 'mb-1 text-xs font-semibold uppercase tracking-wider text-ink-muted',
+  label: `mb-1 ${FIELD_LABEL_CLS}`,
   description: 'text-xs text-ink-muted',
 };
 
@@ -35,7 +49,7 @@ export const theme = createTheme({
     fontFamily: '"Fraunces", Georgia, Cambria, "Times New Roman", serif',
   },
   defaultRadius: 'md',
-  colors: { terracotta, sage, ink, yellow: amber },
+  colors: { terracotta, sage, ink, yellow: amber, red, teal },
   components: {
     Paper: { defaultProps: { radius: 'lg' } },
     Button: { defaultProps: { radius: 'md', fw: 600 } },

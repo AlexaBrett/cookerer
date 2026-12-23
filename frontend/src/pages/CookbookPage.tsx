@@ -64,7 +64,7 @@ export function CookbookPage() {
             <button
               type="button"
               onClick={() => setSelectedTag('')}
-              className="inline-flex items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2.5 py-0.5 font-medium text-terracotta-dark hover:bg-terracotta-tint focus-ring"
+              className="inline-flex min-h-6 items-center gap-1 rounded-full border border-terracotta/30 bg-terracotta-soft px-2.5 py-1 font-medium text-terracotta-dark hover:bg-terracotta-tint focus-ring"
               aria-label={`Remove tag filter ${selectedTag}`}
             >
               #{selectedTag} <X className="h-3 w-3" aria-hidden="true" />
@@ -127,7 +127,7 @@ export function CookbookPage() {
                             aria-pressed={selectedTag === t}
                             aria-label={`Filter by tag ${t}`}
                             onClick={() => setSelectedTag(selectedTag === t ? '' : t)}
-                            className={`rounded-full px-2.5 py-0.5 text-2xs font-medium transition focus-ring ${
+                            className={`inline-flex min-h-6 items-center rounded-full px-2.5 py-1 text-2xs font-medium transition focus-ring ${
                               selectedTag === t
                                 ? 'bg-terracotta text-white'
                                 : 'bg-cream text-ink-muted hover:bg-terracotta-soft hover:text-terracotta-dark'

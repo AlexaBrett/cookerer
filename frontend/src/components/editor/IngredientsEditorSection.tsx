@@ -1,7 +1,6 @@
 import { useFieldArray, type Control, type UseFormRegister } from 'react-hook-form';
 import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
-import type { IngredientItem } from '../../types/recipe';
 import { EDITOR_FIELD_CLS, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 const ING_COLS = [
@@ -13,11 +12,10 @@ const ING_COLS = [
 ] as const;
 
 export function IngredientsEditorSection({
-  control, register, ingredients,
+  control, register,
 }: {
   control: Control<RecipeEditorFormValues>;
   register: UseFormRegister<RecipeEditorFormValues>;
-  ingredients: IngredientItem[];
 }) {
   const { fields, append, remove } = useFieldArray({ control, name: 'ingredients', keyName: '_key' });
   return (
@@ -44,7 +42,7 @@ export function IngredientsEditorSection({
               className="col-span-2 self-center justify-self-center sm:col-span-1"
               onClick={() => remove(idx)}
               title="Remove ingredient"
-              aria-label={`Remove ${ingredients[idx]?.item || 'ingredient'}`}
+              aria-label={`Remove ingredient ${idx + 1}`}
             >
               <Trash2 className="h-4 w-4" />
             </ActionIcon>

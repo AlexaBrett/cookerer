@@ -55,6 +55,8 @@ export function StatusBanner({ status }: { status: StatusMsg }) {
   );
 }
 
+import { FIELD_LABEL_CLS } from '../../theme';
+
 function DisconnectedModelIndicator({ connectionFailed, connectHint }: { connectionFailed: boolean; connectHint: string }) {
   return (
     <Popover width={288} position="top-start">
@@ -62,7 +64,7 @@ function DisconnectedModelIndicator({ connectionFailed, connectHint }: { connect
         <button
           type="button"
           aria-label={connectionFailed ? 'Provider connection failed — view details' : 'Provider not yet tested — view details'}
-          className="inline-flex cursor-pointer items-center rounded-full focus-ring"
+          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full focus-ring"
         >
           {connectionFailed ? <AlertCircle className="h-4 w-4 text-rose-600" aria-hidden="true" /> : <Info className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
         </button>
@@ -90,7 +92,7 @@ export function ModelPickerField({
   return (
     <div>
       <div className="mb-1 flex items-center gap-1.5">
-        <label htmlFor={id} className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</label>
+        <label htmlFor={id} className={`block ${FIELD_LABEL_CLS}`}>{label}</label>
         {showDisconnected && connectHint && <DisconnectedModelIndicator connectionFailed={status?.ok === false} connectHint={connectHint} />}
       </div>
       {options.length > 0 && (
@@ -117,7 +119,7 @@ export function ApiKeyRow({
   return (
     <div>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={id} className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+        <label htmlFor={id} className={`inline-flex items-center gap-1.5 ${FIELD_LABEL_CLS}`}>
           <KeyRound className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" /> {label}
           {optional && <span className="font-normal normal-case tracking-normal">(optional for local servers)</span>}
         </label>

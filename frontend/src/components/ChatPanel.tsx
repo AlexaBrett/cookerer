@@ -7,7 +7,7 @@ import { isChatDraftActionActive, parseChatMessage } from '../utils/chatActions'
 import { ChatMessageBubble, StreamingBubble } from './chat/ChatMessageBubble';
 import { confirmAction } from './ui';
 
-interface ChatPanelProps {
+export interface ChatPanelProps {
   messages: ChatMessageOut[];
   contextSummary: ChatContextSummary | null;
   streamingText: string;

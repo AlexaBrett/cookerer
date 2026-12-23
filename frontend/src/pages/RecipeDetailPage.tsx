@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Skeleton } from '@mantine/core';
-import { api } from '../api/client';
 import { CookModeView, type PendingKitchenTimer } from '../components/CookModeView';
 import { RecipeCompareCard } from '../components/recipe/RecipeCompareCard';
 import { RecipeDetailLeftColumn } from '../components/recipe/RecipeDetailLeftColumn';
@@ -181,11 +180,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
   const useCookbookProse = !miseEnPlaceEnabled && hasCookbookSteps;
   const scaleStatusNote = isScaled(scaleFactor) ? `Scaled ${formatScaleFactor(scaleFactor)}` : undefined;
 
-  const handleSaveNoteFromChat = async (content: string) => {
-    if (!id) return;
-    await api.createNote(id, { version_id: activeVer.id, content });
-    await actions.invalidateRecipe(id, true);
-  };
+  const handleSaveNoteFromChat = (content: string) => actions.addNote({ version_id: activeVer.id, content });
 
   const handleStartTimerFromDetailChat = (seconds: number, label: string) => {
     unlockKitchenAudio();
@@ -283,7 +278,10 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
               generatingPrep: actions.generatingPrep,
               syncingModes: actions.syncingModes,
               onSetActionError: setActionError,
-              onRunThumbAction: actions.runThumbAction,
+              onUploadPhoto: (file) => void actions.uploadThumbnail(file),
+              onFetchSourcePhoto: () => void actions.fetchSourceThumbnail(),
+              onFetchUrlPhoto: (url) => void actions.fetchUrlThumbnail(url),
+              onRemovePhoto: () => void actions.removeThumbnail(),
               onAbortThumbnail: actions.abortThumbnail,
               onGeneratePrep: () => void actions.handleGenerateAndSaveMiseEnPlace(),
               onSyncStaleMode: (src) => void actions.handleSyncStaleMode(src),
@@ -300,8 +298,8 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
             chatProps={{ ...sharedChatProps, contextStatusNote: scaleStatusNote, onStartTimer: handleStartTimerFromDetailChat }}
             deletingVersionId={actions.deleteVersionMutation.isPending ? (actions.deleteVersionMutation.variables?.ver.id ?? null) : null}
             activatingVersion={actions.activateVersionMutation.isPending}
-            onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await actions.invalidateRecipe(id, true); }}
-            onDeleteNote={async (noteId) => { if (!id) return; await api.deleteNote(noteId); await actions.invalidateRecipe(id, true); }}
+            onAddNote={actions.addNote}
+            onDeleteNote={actions.deleteNote}
             onDraftFromNotes={() => openUpdatePage('notes')}
             onSelectVersion={handleSelectVersion}
             onActivateVersion={(versionId) => {

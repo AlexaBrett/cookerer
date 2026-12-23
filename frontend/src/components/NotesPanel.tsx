@@ -89,7 +89,7 @@ export function NotesPanel({
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-0.5" role="group" aria-label="Optional rating">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="rounded p-0.5 text-amber-500 transition hover:scale-110 focus-ring">
+                <button key={star} type="button" aria-label={`Rate ${star} out of 5`} aria-pressed={rating === star} onClick={() => setRating((r) => (r === star ? null : star))} className="inline-flex items-center justify-center rounded p-1 text-amber-500 transition hover:scale-110 focus-ring">
                   <Star className={`h-4 w-4 ${rating && star <= rating ? 'fill-amber-400 text-amber-500' : 'text-border-muted'}`} />
                 </button>
               ))}

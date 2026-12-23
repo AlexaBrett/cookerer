@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react';
-import { useFieldArray, type Control, type UseFormGetValues, type UseFormRegister, type UseFormSetValue } from 'react-hook-form';
+import { useFieldArray, useWatch, type Control, type UseFormGetValues, type UseFormRegister, type UseFormSetValue } from 'react-hook-form';
 import { ActionIcon, Button } from '@mantine/core';
 import { Plus, Trash2 } from 'lucide-react';
 import type { PrepBowlColor, PrepTaskItem } from '../../types/recipe';
@@ -8,16 +8,16 @@ import { EmptyState } from '../ui';
 import { EDITOR_FIELD_CLS, type RecipeEditorFormValues } from './recipeEditorHelpers';
 
 export function PrepTasksEditorSection({
-  control, register, getValues, setValue, prepTasks,
+  control, register, getValues, setValue,
 }: {
   control: Control<RecipeEditorFormValues>;
   register: UseFormRegister<RecipeEditorFormValues>;
   getValues: UseFormGetValues<RecipeEditorFormValues>;
   setValue: UseFormSetValue<RecipeEditorFormValues>;
-  prepTasks: PrepTaskItem[];
 }) {
   const bowlSuggestionsId = useId();
   const { fields, append, remove } = useFieldArray({ control, name: 'prepTasks', keyName: '_key' });
+  const prepTasks = (useWatch({ control, name: 'prepTasks' }) ?? []) as PrepTaskItem[];
 
   const bowlNameSuggestions = useMemo(() => {
     const seen = new Set<string>();
