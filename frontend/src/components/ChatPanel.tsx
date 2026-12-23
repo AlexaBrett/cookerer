@@ -82,7 +82,7 @@ function ChatHeaderBar({
             </Button>
           )}
           <ActionIcon
-            variant="subtle" color="red" size="sm"
+            variant="subtle" color="red"
             onClick={() => void handleClear()}
             disabled={clearDisabled} title="Clear chat history" aria-label="Clear chat history"
           >
@@ -122,9 +122,13 @@ export function ChatPanel({
     if (!last) {
       lastAnnouncedIdRef.current = null;
       setAnnouncement('');
-    } else if (last.role === 'assistant' && last.id !== lastAnnouncedIdRef.current) {
+    } else if (
+      last.role === 'assistant' &&
+      last.id !== lastAnnouncedIdRef.current &&
+      (!isStreaming || last.id.startsWith('update-summary-'))
+    ) {
       lastAnnouncedIdRef.current = last.id;
-      if ((wasStreamingRef.current && !isStreaming) || last.id.startsWith('update-summary-')) {
+      if (wasStreamingRef.current || last.id.startsWith('update-summary-')) {
         setAnnouncement(parseChatMessage(last.content, false).displayText);
       }
     }
@@ -208,7 +212,7 @@ export function ChatPanel({
           rows={2} aria-label="Message to Chef Chat" value={input} onChange={(e) => setInput(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); } }}
           placeholder={placeholder} disabled={effectiveInputDisabled}
-          className="flex-1" classNames={{ input: 'resize-none bg-white' }}
+          className="flex-1" classNames={{ input: 'resize-none' }}
         />
         {isStreaming && onStop ? (
           <ActionIcon

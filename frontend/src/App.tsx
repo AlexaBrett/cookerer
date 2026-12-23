@@ -1,21 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ActionIcon, Button, Indicator, MantineProvider, Paper } from '@mantine/core';
+import { ActionIcon, Button, Indicator, MantineProvider, Paper, Skeleton } from '@mantine/core';
 import { ModalsProvider, modals } from '@mantine/modals';
 import { ChefHat, Flame, Plus, Settings } from 'lucide-react';
 import { api } from './api/client';
 import { queryClient, queryKeys } from './api/queryClient';
 import { MiseEnPlaceToggle } from './components/ui';
 import { CookbookPage } from './pages/CookbookPage';
-import { ImportRecipePage } from './pages/ImportRecipePage';
-import { RecipeDetailPage } from './pages/RecipeDetailPage';
-import { RecipeUpdatePage } from './pages/RecipeUpdatePage';
-import { SettingsPage } from './pages/SettingsPage';
 import { theme } from './theme';
 import type { HealthResponse } from './types/recipe';
 import { useMiseEnPlacePreference } from './utils/prepModePreference';
 import { RecipeHeaderContext, type RecipeHeaderActions } from './utils/recipeHeaderContext';
+
+const ImportRecipePage = lazy(() => import('./pages/ImportRecipePage').then((m) => ({ default: m.ImportRecipePage })));
+const RecipeDetailPage = lazy(() => import('./pages/RecipeDetailPage').then((m) => ({ default: m.RecipeDetailPage })));
+const RecipeUpdatePage = lazy(() => import('./pages/RecipeUpdatePage').then((m) => ({ default: m.RecipeUpdatePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const PROVIDER_NAMES = {
   ollama: 'Ollama',
@@ -26,7 +27,7 @@ const PROVIDER_NAMES = {
 
 function getLlmStatus(health: HealthResponse | null) {
   if (!health) return null;
-  const llm = health.llm ?? { provider: 'ollama' as const, target: health.ollama.base_url, ...health.ollama };
+  const llm = health.llm;
   const name = PROVIDER_NAMES[llm.provider] ?? 'LLM';
   if (!llm.reachable) {
     const missingKey = (llm.provider === 'gemini' || llm.provider === 'anthropic') && Boolean(llm.error?.toLowerCase().includes('not configured'));
@@ -157,7 +158,11 @@ function Layout({ children }: { children: React.ReactNode }) {
             />
           </div>
         </header>
-        <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">{children}</main>
+        <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
+          <RouteErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+            <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+          </RouteErrorBoundary>
+        </main>
       </div>
     </RecipeHeaderContext.Provider>
   );
@@ -171,6 +176,50 @@ function NotFoundPage() {
       <Button component={Link} to="/" className="mt-4">Back to Cookbook</Button>
     </Paper>
   );
+}
+
+function RouteFallback() {
+  return (
+    <div className="space-y-4">
+      <Skeleton height={40} width={224} radius="md" />
+      <Skeleton height={288} radius="lg" />
+    </div>
+  );
+}
+
+class RouteErrorBoundary extends Component<{ children: ReactNode; resetKey: string }, { hasError: boolean }> {
+  override state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Route rendering failed:', error, info.componentStack);
+  }
+
+  override componentDidUpdate(prevProps: { resetKey: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <Paper withBorder p="xl" className="mx-auto max-w-md border-border-warm text-center">
+          <h1 className="font-display text-2xl font-semibold text-ink">Couldn&apos;t load this page</h1>
+          <p className="mt-2 text-sm text-ink-muted">
+            A network glitch or app update interrupted loading. Reload to get the latest version.
+          </p>
+          <Button className="mt-4" onClick={() => window.location.reload()}>
+            Reload Page
+          </Button>
+        </Paper>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export default function App() {

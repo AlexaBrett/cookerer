@@ -19,6 +19,7 @@ interface CookStepsStageProps {
   modeSyncStale?: ModeSyncStale;
   prepUnsaved: boolean;
   prepError: string | null;
+  hasParityWarning?: boolean;
   savePrepButton: ReactNode;
   canGeneratePrep: boolean;
   generatingPrep: boolean;
@@ -96,7 +97,7 @@ function UpfrontPrepCard({
 
 export function CookStepsStage({
   scaleFactor = 1, ingredients, activeSteps, effectivePrepTasks, miseEnPlaceEnabled, useCookbookProse, modeSyncStale,
-  prepUnsaved, prepError, savePrepButton, canGeneratePrep, generatingPrep, savingPrep = false, onGeneratePrep,
+  prepUnsaved, prepError, hasParityWarning = false, savePrepButton, canGeneratePrep, generatingPrep, savingPrep = false, onGeneratePrep,
   prepAsYouGoPlan, ingredientBowls, bowlByLetter, checkedPrep, checkedSteps, timers,
   onTogglePrepTask, onToggleStep, onToggleTimer, onResetTimer, onDismissRingingTimer,
 }: CookStepsStageProps) {
@@ -143,7 +144,11 @@ export function CookStepsStage({
       {useCookbookProse && savePrepButton && (
         <Alert color="sage" role="status" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span>Generated verified Cookbook prose and Prep Bowls.</span>
+            <span>
+              {hasParityWarning
+                ? 'Generated Cookbook prose and Prep Bowls — review parity warnings above before saving.'
+                : 'Generated verified Cookbook prose and Prep Bowls.'}
+            </span>
             {savePrepButton}
           </div>
         </Alert>

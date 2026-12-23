@@ -61,15 +61,7 @@ export function useStreamingChat() {
       const optimisticId = `temp-${Date.now()}-${++optimisticSeqRef.current}`;
       setMessages((prev) => [
         ...prev,
-        {
-          id: optimisticId,
-          recipe_id: recipeId,
-          version_id: versionId,
-          role: 'user',
-          content: message,
-          model_used: '',
-          created_at: new Date().toISOString(),
-        },
+        { id: optimisticId, recipe_id: recipeId, version_id: versionId, role: 'user', content: message, model_used: '', created_at: new Date().toISOString() },
       ]);
       let completed = false;
       let confirmedUserMsg: ChatMessageOut | undefined;
@@ -94,6 +86,13 @@ export function useStreamingChat() {
             onDone: (assistantMsg) => {
               if (controller.signal.aborted) return;
               completed = true;
+              if (abortRef.current === controller) {
+                abortRef.current = null;
+                isStreamingRef.current = false;
+                setIsStreaming(false);
+                setStreamingText('');
+                setStreamingStatus(null);
+              }
               setMessages((prev) => [...prev, assistantMsg]);
               onAssistantDone?.(assistantMsg, confirmedUserMsg, confirmedSummary);
             },

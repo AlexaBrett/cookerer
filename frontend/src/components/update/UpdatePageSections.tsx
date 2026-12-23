@@ -1,11 +1,12 @@
+import type { ComponentProps } from 'react';
 import { ActionIcon, Badge, Button, Paper, SegmentedControl, Skeleton } from '@mantine/core';
-import { ArrowLeft, Bot, GitBranch, Loader2, MessageSquareText, RefreshCw, RotateCcw, X } from 'lucide-react';
-import type { ChatContextSummary, ChatMessageOut, NoteOut, RecipeDiff } from '../../types/recipe';
+import { ArrowLeft, Bot, GitBranch, MessageSquareText, RefreshCw, RotateCcw, X } from 'lucide-react';
+import type { RecipeDiff } from '../../types/recipe';
 import { ChatPanel } from '../ChatPanel';
 import { DiffViewer } from '../DiffViewer';
 import { NotesPanel } from '../NotesPanel';
 
-const UPDATE_STARTER_PROMPTS = [
+export const UPDATE_STARTER_PROMPTS = [
   'Review this recipe — what is one thing worth improving?',
   'Update the recipe to scale servings and adjust timings if needed',
   'Suggest a flavor tweak I could test in this version',
@@ -78,18 +79,12 @@ export function UpdateDiffPreviewCard({
 }
 
 export function UpdateSidebar({
-  rightTab, onTabChange, messages, contextSummary, streamingText, streamingStatus, isStreaming, chatError,
-  notes, activeVersionId, activeVersionNumber, nextVersionNumber, hasUnsavedChanges, draftingAi, savingVersion,
-  onSendChat, onStopChat, onClearChat, onApplySuggestion, onCancelDraft, onAddNote, onDeleteNote, onDraftFromNotes,
+  rightTab, onTabChange, chatProps, notesProps,
 }: {
-  rightTab: 'chat' | 'notes'; onTabChange: (t: 'chat' | 'notes') => void;
-  messages: ChatMessageOut[]; contextSummary: ChatContextSummary | null; streamingText: string; streamingStatus?: string | null; isStreaming: boolean; chatError: string | null;
-  notes: NoteOut[]; activeVersionId: string; activeVersionNumber: number; nextVersionNumber: number;
-  hasUnsavedChanges: boolean; draftingAi: boolean; savingVersion: boolean;
-  onSendChat: (msg: string) => Promise<boolean | void>; onStopChat?: () => void; onClearChat: () => void | Promise<void>;
-  onApplySuggestion: (instruction?: string) => void; onCancelDraft: () => void;
-  onAddNote: (payload: { version_id: string; content: string; rating: number | null; cooked_at: string | null }) => Promise<void>;
-  onDeleteNote: (noteId: string) => Promise<void>; onDraftFromNotes: () => void;
+  rightTab: 'chat' | 'notes';
+  onTabChange: (t: 'chat' | 'notes') => void;
+  chatProps: ComponentProps<typeof ChatPanel>;
+  notesProps: ComponentProps<typeof NotesPanel>;
 }) {
   return (
     <aside className="min-w-0 lg:col-span-5">
@@ -102,57 +97,27 @@ export function UpdateSidebar({
           value={rightTab}
           onChange={(v) => onTabChange(v as 'chat' | 'notes')}
           data={[
-            { value: 'chat', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" />Update Chat{messages.length > 0 && <span className="font-mono text-2xs opacity-70">({messages.length})</span>}</span> },
-            { value: 'notes', label: <span className="inline-flex items-center gap-1.5"><MessageSquareText className="h-3.5 w-3.5" />Notes{notes.length > 0 && <span className="font-mono text-2xs opacity-70">({notes.length})</span>}</span> },
+            { value: 'chat', label: <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" />Update Chat{chatProps.messages.length > 0 && <span className="font-mono text-2xs opacity-70">({chatProps.messages.length})</span>}</span> },
+            { value: 'notes', label: <span className="inline-flex items-center gap-1.5"><MessageSquareText className="h-3.5 w-3.5" />Notes{notesProps.notes.length > 0 && <span className="font-mono text-2xs opacity-70">({notesProps.notes.length})</span>}</span> },
           ]}
         />
         {rightTab === 'chat' ? (
           <div className="flex h-[500px] min-h-0 flex-1 flex-col overflow-hidden lg:h-full">
             <ChatPanel
-              messages={messages}
-              contextSummary={contextSummary}
-              streamingText={streamingText}
-              streamingStatus={streamingStatus}
-              isStreaming={isStreaming}
-              error={chatError}
-              onSend={onSendChat}
-              onStop={onStopChat}
-              onClear={onClearChat}
-              onDraftFromChat={onApplySuggestion}
+              {...chatProps}
               showHeaderDraftButton={false}
               draftSuggestionTitle="Suggested edit for your draft"
               draftSuggestionActionLabel="Apply to Draft"
-              drafting={draftingAi || savingVersion}
-              inputDisabled={draftingAi || savingVersion}
               starterPrompts={UPDATE_STARTER_PROMPTS}
               emptyStateText="Dedicated update chat (separate from cooking chat). Discuss tweaks freely — the draft only changes when you explicitly ask me to update it."
               placeholder="Discuss changes, or ask AI to update the draft... (Enter to send)"
               clearConfirmText="Clear this update chat session? Your recipe & cooking chat stays untouched."
-              contextStatusNote={hasUnsavedChanges ? 'Reads unsaved draft · Separate from cooking chat' : 'Separate from cooking chat'}
-              statusBanner={draftingAi ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta-dark">
-                  <span className="inline-flex items-center gap-2 font-medium">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-terracotta" />
-                    Updating recipe draft &amp; checking diff...
-                  </span>
-                  <Button variant="outline" color="red" size="compact-xs" onClick={onCancelDraft}>Cancel</Button>
-                </div>
-              ) : null}
               fillHeight
             />
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <NotesPanel
-              notes={notes}
-              activeVersionId={activeVersionId}
-              activeVersionNumber={activeVersionNumber}
-              nextVersionNumber={nextVersionNumber}
-              onAddNote={onAddNote}
-              onDeleteNote={onDeleteNote}
-              onDraftFromNotes={onDraftFromNotes}
-              drafting={draftingAi || savingVersion || isStreaming}
-            />
+            <NotesPanel {...notesProps} />
           </div>
         )}
       </Paper>

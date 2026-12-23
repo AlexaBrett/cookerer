@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { ChatMessageOut, ChatTurn, RecipeData, RecipeDiff, VersionDetailOut } from '../types/recipe';
 import { parseChatMessage } from '../utils/chatActions';
 import { formatDraftUpdateMessage } from '../utils/formatDraftSummary';
-import { errMsg, toChatTurns } from '../utils/recipeHelpers';
+import { errMsg, extractParityWarnings, toChatTurns } from '../utils/recipeHelpers';
 import { useAbortableTask } from './useAbortableTask';
 import { useLatestRef } from './useLatestRef';
 import type { useStreamingChat } from './useStreamingChat';
@@ -122,6 +122,7 @@ export function useUpdateDraft({
   const [diffOpen, setDiffOpen] = useState(false);
   const [previewDiff, setPreviewDiff] = useState<RecipeDiff | null>(null);
   const [previewSummary, setPreviewSummary] = useState('');
+  const [draftParityWarning, setDraftParityWarning] = useState<string[] | null>(null);
 
   const draftTask = useAbortableTask();
   const diffTask = useAbortableTask();
@@ -156,6 +157,7 @@ export function useUpdateDraft({
     setPreviewDiff(null);
     setPreviewSummary('');
     setDiffOpen(false);
+    setDraftParityWarning(null);
     liveDraftRef.current = { data: baseData, label: '', changeSummary: '', isDirty: false };
   }, []);
 
@@ -237,6 +239,7 @@ export function useUpdateDraft({
       setPreviewDiff(draft.diff);
       setPreviewSummary(nextSummary);
       setDiffOpen(true);
+      setDraftParityWarning(extractParityWarnings(draft));
       liveDraftRef.current = { data: draft.proposed_data, label: nextLabel, changeSummary: nextSummary, isDirty: false };
 
       const explanationMsg = buildUpdateExplanationMessage({
@@ -293,10 +296,13 @@ export function useUpdateDraft({
     setEditorDirty(snapshot.isDirty);
   }, []);
 
+  const dismissDraftParityWarning = useCallback(() => setDraftParityWarning(null), []);
+
   return {
     draftSeedData, draftSeedLabel, draftSeedSummary, editorSession,
     hasUnsavedChanges: editorDirty || aiDraftApplied,
     liveDraftRef, diffOpen, setDiffOpen, diffLoading: diffTask.running, previewDiff, previewSummary, draftingAi: draftTask.running,
+    draftParityWarning, dismissDraftParityWarning,
     resetDraftSeed, abortDraftAndDiff, cancelDraft, clearDraftForChatReset, refreshDiff, applyAiUpdate, sendUpdateChat, handleDraftChange,
   };
 }

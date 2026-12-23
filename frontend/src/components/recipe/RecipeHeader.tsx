@@ -44,7 +44,7 @@ export function RecipeHeader({
               value: v.id,
               label: `v${v.version_number}${v.label ? ` — ${v.label}` : ''}${v.id === detail.current_version_id ? ' (Active)' : ''}`,
             }))}
-            classNames={{ input: 'bg-white font-mono font-semibold text-terracotta shadow-2xs' }}
+            classNames={{ input: 'font-mono font-semibold text-terracotta shadow-2xs' }}
           />
         </div>
         {description && <p className="max-w-2xl text-sm text-ink-muted">{description}</p>}

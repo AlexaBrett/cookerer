@@ -81,7 +81,6 @@ export function PrepTasksEditorSection({
                   <ActionIcon
                     variant="subtle"
                     color="red"
-                    size="sm"
                     onClick={() => remove(idx)}
                     title="Remove prep task"
                     aria-label={`Remove prep task ${idx + 1}`}

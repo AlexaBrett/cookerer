@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Badge, Button, Paper, Popover, TextInput } from '@mantine/core';
 import { useClipboard } from '@mantine/hooks';
 import { Check, Copy, Database, Info, Smartphone } from 'lucide-react';
@@ -5,7 +6,21 @@ import type { SettingsOut } from '../../types/recipe';
 
 export function MobileShareCard() {
   const clipboard = useClipboard({ timeout: 2500 });
+  const inputRef = useRef<HTMLInputElement>(null);
   const shortcutUrlTemplate = `${window.location.origin}/import?text=`;
+  const copyFailed = !clipboard.copied && Boolean(clipboard.error);
+
+  useEffect(() => {
+    if (copyFailed) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [copyFailed]);
+
+  const handleCopy = () => {
+    clipboard.reset();
+    clipboard.copy(shortcutUrlTemplate);
+  };
 
   return (
     <Paper withBorder p="lg" className="space-y-4">
@@ -20,12 +35,37 @@ export function MobileShareCard() {
           <li>Add <strong>URL Encode</strong> on <em>Shortcut Input</em>, then add <strong>Open URLs</strong> with the template below + the encoded input:</li>
         </ol>
         <div className="flex items-center gap-2 pt-1">
-          <TextInput readOnly aria-label="Cookerer iOS Shortcut URL template" value={shortcutUrlTemplate} onFocus={(e) => e.target.select()} size="xs" className="min-w-0 flex-1" classNames={{ input: 'font-mono text-xs' }} />
-          <Button variant="default" size="xs" onClick={() => clipboard.copy(shortcutUrlTemplate)} leftSection={clipboard.copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}>
+          <TextInput
+            ref={inputRef}
+            readOnly
+            aria-label="Cookerer iOS Shortcut URL template"
+            value={shortcutUrlTemplate}
+            onFocus={(e) => e.target.select()}
+            size="xs"
+            className="min-w-0 flex-1"
+            classNames={{ input: 'bg-cream font-mono text-xs' }}
+          />
+          <Button
+            variant="default"
+            size="xs"
+            onClick={handleCopy}
+            leftSection={clipboard.copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          >
             {clipboard.copied ? 'Copied' : 'Copy'}
           </Button>
-          <span className="sr-only" role="status" aria-live="polite">{clipboard.copied ? 'Shortcut URL template copied to clipboard.' : ''}</span>
+          <span className="sr-only" role="status" aria-live="polite">
+            {clipboard.copied
+              ? 'Shortcut URL template copied to clipboard.'
+              : copyFailed
+                ? 'Could not access clipboard. Template selected — press Copy manually.'
+                : ''}
+          </span>
         </div>
+        {copyFailed && (
+          <p className="text-2xs font-medium text-amber-800">
+            Clipboard unavailable — URL selected above; copy it manually.
+          </p>
+        )}
       </div>
       <div className="space-y-1 border-t border-sand pt-3 text-xs text-ink-muted">
         <p className="font-semibold text-ink">Android (PWA Share Sheet)</p>

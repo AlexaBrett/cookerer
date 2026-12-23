@@ -63,58 +63,60 @@ export function ImportSourceForm({
 
   return (
     <Paper withBorder p="lg">
-      <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
-        {mode === 'paste' ? (
-          <>
-            <Textarea
-              id="paste-recipe-text"
-              label="Paste Recipe Text (Instagram caption, website, notes...)"
-              rows={10}
-              value={rawText}
-              onChange={(e) => onChangeRawText(e.currentTarget.value)}
-              placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
-              required
-            />
-            <TextInput
-              id="paste-source-url"
-              label="Source Link (optional, saved for reference)"
-              type="url"
-              value={pasteSourceUrl}
-              onChange={(e) => onChangePasteSourceUrl(e.currentTarget.value)}
-              placeholder="https://instagram.com/p/..."
-              classNames={{ input: 'bg-white' }}
-            />
-          </>
-        ) : (
-          <div className="space-y-4">
-            <TextInput
-              id="scrape-recipe-url"
-              label="Recipe or Social Video URL"
-              description={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + automatic Gemini / OpenAI / Groq or custom Whisper audio transcription), and standard food blogs. Share captions with a link also work.</>}
-              size="md"
-              type="text"
-              inputMode="url"
-              value={scrapeUrl}
-              onChange={(e) => onChangeScrapeUrl(e.currentTarget.value)}
-              placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
-              required
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3.5 py-2.5">
-              <span id="reel-audio-transcription-label" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <Mic className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" /> Reel Audio Transcription
-              </span>
-              <SegmentedControl
-                size="xs"
-                color="ink.9"
-                data={TRANSCRIBE_TABS}
-                value={transcribeMode}
-                onChange={(v) => onChangeTranscribeMode(v as TranscribeMode)}
-                aria-labelledby="reel-audio-transcription-label"
-                classNames={{ root: 'bg-white' }}
+      <form onSubmit={(e) => { e.preventDefault(); if (parsing || !canSubmit) return; onSubmit(); }} className="space-y-4">
+        <fieldset disabled={parsing} className="min-w-0 space-y-4">
+          {mode === 'paste' ? (
+            <>
+              <Textarea
+                id="paste-recipe-text"
+                label="Paste Recipe Text (Instagram caption, website, notes...)"
+                rows={10}
+                value={rawText}
+                onChange={(e) => onChangeRawText(e.currentTarget.value)}
+                placeholder="Paste anything here — messy captions, emoji lists, transcripts, blog text..."
+                required
               />
+              <TextInput
+                id="paste-source-url"
+                label="Source Link (optional, saved for reference)"
+                type="url"
+                value={pasteSourceUrl}
+                onChange={(e) => onChangePasteSourceUrl(e.currentTarget.value)}
+                placeholder="https://instagram.com/p/..."
+              />
+            </>
+          ) : (
+            <div className="space-y-4">
+              <TextInput
+                id="scrape-recipe-url"
+                label="Recipe or Social Video URL"
+                description={<>Supports <strong>Instagram Reels</strong>, <strong>TikTok</strong>, <strong>YouTube Shorts</strong> (caption + automatic Gemini / OpenAI / Groq or custom Whisper audio transcription), and standard food blogs. Share captions with a link also work.</>}
+                size="md"
+                type="text"
+                inputMode="url"
+                value={scrapeUrl}
+                onChange={(e) => onChangeScrapeUrl(e.currentTarget.value)}
+                placeholder="https://www.instagram.com/reel/... or https://www.seriouseats.com/..."
+                required
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-warm bg-cream px-3.5 py-2.5">
+                <span id="reel-audio-transcription-label" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Mic className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" /> Reel Audio Transcription
+                </span>
+                <SegmentedControl
+                  size="xs"
+                  color="ink.9"
+                  disabled={parsing}
+                  data={TRANSCRIBE_TABS}
+                  value={transcribeMode}
+                  onChange={(v) => onChangeTranscribeMode(v as TranscribeMode)}
+                  aria-labelledby="reel-audio-transcription-label"
+                  classNames={{ root: 'bg-white' }}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </fieldset>
 
         {parseError && <Alert color="red" role="alert">{parseError}</Alert>}
 

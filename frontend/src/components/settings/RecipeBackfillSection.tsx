@@ -6,7 +6,7 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryClient';
 import { hasStepBowlRefs } from '../../utils/prepBowls';
 import { useMiseEnPlacePreference } from '../../utils/prepModePreference';
-import { buildPrepVersionPayload, buildSyncVersionPayload, errMsg, isAbortError } from '../../utils/recipeHelpers';
+import { buildPrepVersionPayload, buildSyncVersionPayload, errMsg, extractParityWarnings, isAbortError } from '../../utils/recipeHelpers';
 import { MiseEnPlaceToggle } from '../ui';
 
 interface BackfillProgress {
@@ -16,6 +16,7 @@ interface BackfillProgress {
   updated: number;
   skipped: number;
   currentTitle: string;
+  warnings: string[];
   errors: string[];
   cancelled: boolean;
 }
@@ -38,26 +39,26 @@ async function backfillSingleRecipe(
   includeUpdated: boolean,
   signal: AbortSignal,
   isActive: () => boolean
-): Promise<'updated' | 'skipped' | 'aborted'> {
+): Promise<{ status: 'updated' | 'skipped' | 'aborted'; parityWarning?: string[] | null }> {
   const detail = await api.getRecipe(recipeId, undefined, signal);
-  if (!isActive()) return 'aborted';
+  if (!isActive()) return { status: 'aborted' };
   const { id: baseVerId, data: baseData } = detail.active_version;
   const action = resolveBackfillAction(baseData, includeUpdated);
-  if (action === 'skip') return 'skipped';
+  if (action === 'skip') return { status: 'skipped' };
 
   if (action === 'sync_cookbook' || action === 'sync_mise') {
     const syncSource = action === 'sync_cookbook' ? 'cookbook' : 'mise_en_place';
     const synced = await api.syncModes({ data: baseData, source_mode: syncSource }, signal);
-    if (!isActive()) return 'aborted';
+    if (!isActive()) return { status: 'aborted' };
     await api.createVersion(recipeId, buildSyncVersionPayload(baseVerId, syncSource, synced.data), signal);
-    return 'updated';
+    return { status: 'updated', parityWarning: extractParityWarnings(synced) };
   }
 
   const res = await api.generateMiseEnPlace(recipeId, baseVerId, signal);
-  if (!isActive()) return 'aborted';
-  if (res.prep_tasks.length === 0 && !res.cookbook_steps?.length) return 'skipped';
+  if (!isActive()) return { status: 'aborted' };
+  if (res.prep_tasks.length === 0 && !res.cookbook_steps?.length) return { status: 'skipped' };
   await api.createVersion(recipeId, buildPrepVersionPayload(baseVerId, baseData, res), signal);
-  return 'updated';
+  return { status: 'updated', parityWarning: extractParityWarnings(res) };
 }
 
 async function processRecipeBatch(
@@ -66,25 +67,40 @@ async function processRecipeBatch(
   signal: AbortSignal,
   isActive: () => boolean,
   onProgress: (next: BackfillProgress) => void
-): Promise<{ updated: number; skipped: number; errors: string[] }> {
+): Promise<{ updated: number; skipped: number; warnings: string[]; errors: string[] }> {
   let updated = 0;
   let skipped = 0;
+  const warnings: string[] = [];
   const errors: string[] = [];
   for (let idx = 0; idx < recipes.length; idx += 1) {
     if (!isActive()) break;
     const item = recipes[idx];
-    onProgress({ running: true, total: recipes.length, processed: idx, updated, skipped, currentTitle: item.title, errors: [...errors], cancelled: false });
+    onProgress({ running: true, total: recipes.length, processed: idx, updated, skipped, currentTitle: item.title, warnings: [...warnings], errors: [...errors], cancelled: false });
     try {
       const outcome = await backfillSingleRecipe(item.id, includeUpdated, signal, isActive);
-      if (outcome === 'aborted') break;
-      if (outcome === 'updated') updated += 1;
-      else skipped += 1;
+      if (outcome.status === 'aborted') break;
+      if (outcome.status === 'updated') {
+        updated += 1;
+        if (outcome.parityWarning?.length) {
+          warnings.push(`${item.title}: saved with parity warning — ${outcome.parityWarning[0]}`);
+        }
+      } else {
+        skipped += 1;
+      }
     } catch (err) {
       if (signal.aborted || isAbortError(err)) break;
       errors.push(`${item.title}: ${errMsg(err, 'Failed to update recipe.')}`);
     }
   }
-  return { updated, skipped, errors };
+  return { updated, skipped, warnings, errors };
+}
+
+function formatDoneSummary(state: BackfillProgress): string {
+  const parts = [`Updated ${state.updated} recipe${state.updated === 1 ? '' : 's'}`];
+  if (state.skipped > 0) parts.push(`skipped ${state.skipped}`);
+  if (state.warnings.length > 0) parts.push(`${state.warnings.length} with parity warning${state.warnings.length === 1 ? '' : 's'}`);
+  if (state.errors.length > 0) parts.push(`${state.errors.length} failed`);
+  return `${state.cancelled ? 'Cancelled — ' : 'Done — '}${parts.join(', ')}.`;
 }
 
 function BackfillStatusBox({ state }: { state: BackfillProgress }) {
@@ -101,11 +117,12 @@ function BackfillStatusBox({ state }: { state: BackfillProgress }) {
           {state.total > 0 && <Progress aria-label="Updating existing recipes" value={(state.processed / state.total) * 100} color="sage" size="sm" radius="xl" />}
         </>
       ) : (
-        <div className="font-medium text-sage-dark">
-          {state.cancelled ? 'Cancelled — ' : 'Done — '}Updated <strong>{state.updated}</strong> recipe{state.updated === 1 ? '' : 's'}
-          {state.skipped > 0 ? `, skipped ${state.skipped}` : ''}
-          {state.errors.length > 0 ? `, ${state.errors.length} failed` : ''}.
-        </div>
+        <div className="font-medium text-sage-dark">{formatDoneSummary(state)}</div>
+      )}
+      {state.warnings.length > 0 && (
+        <ul className="space-y-0.5 text-2xs text-amber-800">
+          {state.warnings.map((m, idx) => <li key={idx}>• {m}</li>)}
+        </ul>
       )}
       {state.errors.length > 0 && (
         <ul className="space-y-0.5 text-2xs text-rose-800">
@@ -131,14 +148,14 @@ export function RecipeBackfillSection() {
     const controller = new AbortController();
     abortRef.current = controller;
     const isActive = () => !controller.signal.aborted && abortRef.current === controller;
-    setState({ running: true, total: 0, processed: 0, updated: 0, skipped: 0, currentTitle: 'Loading recipes…', errors: [], cancelled: false });
+    setState({ running: true, total: 0, processed: 0, updated: 0, skipped: 0, currentTitle: 'Loading recipes…', warnings: [], errors: [], cancelled: false });
 
     try {
       const recipes = await api.listRecipes('', '', controller.signal);
       if (abortRef.current !== controller) return;
       if (controller.signal.aborted) { setState((p) => (p ? { ...p, running: false, cancelled: true } : null)); return; }
 
-      const { updated, skipped, errors } = await processRecipeBatch(recipes, includeUpdated, controller.signal, isActive, setState);
+      const { updated, skipped, warnings, errors } = await processRecipeBatch(recipes, includeUpdated, controller.signal, isActive, setState);
 
       if (updated > 0) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
@@ -149,7 +166,7 @@ export function RecipeBackfillSection() {
         setState({
           running: false, total: recipes.length,
           processed: controller.signal.aborted ? updated + skipped + errors.length : recipes.length,
-          updated, skipped, currentTitle: '', errors, cancelled: controller.signal.aborted,
+          updated, skipped, currentTitle: '', warnings, errors, cancelled: controller.signal.aborted,
         });
       }
     } catch (err) {
@@ -158,7 +175,7 @@ export function RecipeBackfillSection() {
         setState((p) => (p ? { ...p, running: false, cancelled: true } : null));
         return;
       }
-      setState({ running: false, total: 0, processed: 0, updated: 0, skipped: 0, currentTitle: '', errors: [errMsg(err, 'Failed to load recipes.')], cancelled: false });
+      setState({ running: false, total: 0, processed: 0, updated: 0, skipped: 0, currentTitle: '', warnings: [], errors: [errMsg(err, 'Failed to load recipes.')], cancelled: false });
     }
   };
 

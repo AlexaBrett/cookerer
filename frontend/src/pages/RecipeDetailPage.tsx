@@ -10,7 +10,7 @@ import { RecipeSidebar, type RecipeSidebarTab } from '../components/recipe/Recip
 import {
   orderComparePair, readNavState, resolveRecipeError, useRecipeDetailDerived, useRecipeQueries,
 } from '../components/recipe/useRecipeDetailData';
-import { confirmAction } from '../components/ui';
+import { confirmAction, ParityWarningBanner } from '../components/ui';
 import { useCookModeNavigation } from '../hooks/useCookModeNavigation';
 import { unlockKitchenAudio } from '../hooks/useKitchenTimer';
 import { useLatestRef } from '../hooks/useLatestRef';
@@ -52,6 +52,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
   const initialNav = readNavState(location.state);
   const [viewedVersionId, setViewedVersionId] = useState<string | undefined>(initialNav.versionId);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [parityWarning, setParityWarning] = useState<string[] | null>(initialNav.parityWarning);
   const [rightTab, setRightTab] = useState<RecipeSidebarTab>('chat');
   const [showInlineDiff, setShowInlineDiff] = useState(initialNav.showDiff);
   const [showRawSource, setShowRawSource] = useState(false);
@@ -71,7 +72,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
 
   const actions = useRecipeDetailActions({
     id, detail, viewedVersionId, scaleFactor, chat,
-    setViewedVersionId, setActionError, setShowInlineDiff, setComparePair,
+    setViewedVersionId, setActionError, setParityWarning, setShowInlineDiff, setComparePair,
     onResetScale: resetScale,
     onDeletedRecipe: () => navigate('/'),
   });
@@ -94,8 +95,8 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
 
   useEffect(() => {
     const rawState = location.state && typeof location.state === 'object' ? (location.state as Record<string, unknown>) : null;
-    if (!rawState || (!('versionId' in rawState) && !('showDiff' in rawState))) return;
-    const { versionId: _v, showDiff: _d, ...rest } = rawState;
+    if (!rawState || (!('versionId' in rawState) && !('showDiff' in rawState) && !('parityWarning' in rawState))) return;
+    const { versionId: _v, showDiff: _d, parityWarning: _p, ...rest } = rawState;
     navigate(`${location.pathname}${location.search}${location.hash}`, {
       replace: true,
       state: Object.keys(rest).length > 0 ? rest : null,
@@ -120,6 +121,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
   const handleSelectVersion = (versionId: string) => {
     actions.abortInFlightRecipeTasks();
     setActionError(null);
+    setParityWarning(null);
     setPendingTimer(null);
     resetScale();
     setViewedVersionId(versionId);
@@ -252,6 +254,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
         />
 
         {error && <Alert color="red" role="alert">{error}</Alert>}
+        <ParityWarningBanner notes={parityWarning} onDismiss={() => setParityWarning(null)} />
 
         {comparePair && (
           <RecipeCompareCard
@@ -305,6 +308,7 @@ function RecipeDetailContent({ id }: { id: string | undefined }) {
               if (!id || actions.activateVersionMutation.isPending) return;
               actions.abortInFlightRecipeTasks();
               setActionError(null);
+              setParityWarning(null);
               actions.activateVersionMutation.mutate({ targetId: id, versionId });
             }}
             onDeleteVersion={(ver) => void handleDeleteVersion(ver)}

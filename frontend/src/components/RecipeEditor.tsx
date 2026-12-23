@@ -221,20 +221,20 @@ export function RecipeEditor({
       <fieldset disabled={busy} className="min-w-0 space-y-6 disabled:opacity-75">
         {showVersionFields && (
           <div className="grid gap-4 rounded-2xl border border-terracotta/25 bg-terracotta-soft/60 p-4 sm:grid-cols-2">
-            <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" classNames={{ input: 'bg-white' }} {...register('label')} />
-            <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" classNames={{ input: 'bg-white' }} {...register('changeSummary')} />
+            <TextInput id="editor-version-label" label="Version Label (optional)" placeholder="e.g. More garlic & chili oil" {...register('label')} />
+            <TextInput id="editor-change-summary" label="What changed & why?" placeholder="e.g. Doubled garlic based on v1 note, simmered 10m longer" {...register('changeSummary')} />
           </div>
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'bg-white font-medium' }} {...register('title')} />
-          <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('description')} />
+          <TextInput id="editor-title" label="Title" size="md" placeholder="Spicy Chili Garlic Noodles" required className="sm:col-span-2" classNames={{ input: 'font-medium' }} {...register('title')} />
+          <Textarea id="editor-description" label="Short Description" rows={2} placeholder="Quick weeknight noodles with aromatic chili oil..." className="sm:col-span-2" {...register('description')} />
           <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-            <TextInput id="editor-servings" label="Servings" placeholder="2-4" classNames={{ input: 'bg-white' }} {...register('servings')} />
-            <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" classNames={{ input: 'bg-white' }} {...register('prepTime')} />
-            <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" classNames={{ input: 'bg-white' }} {...register('cookTime')} />
+            <TextInput id="editor-servings" label="Servings" placeholder="2-4" {...register('servings')} />
+            <TextInput id="editor-prep-time" label="Prep (min)" type="number" min={0} step="any" placeholder="15" {...register('prepTime')} />
+            <TextInput id="editor-cook-time" label="Cook (min)" type="number" min={0} step="any" placeholder="20" {...register('cookTime')} />
           </div>
-          <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" classNames={{ input: 'bg-white' }} {...register('tagsText')} />
+          <TextInput id="editor-tags" label="Tags (comma separated)" placeholder="noodles, spicy, weeknight" className="sm:col-span-2" {...register('tagsText')} />
         </div>
 
         <IngredientsEditorSection control={control} register={register} ingredients={watched.ingredients ?? []} />

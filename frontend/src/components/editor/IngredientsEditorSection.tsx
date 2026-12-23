@@ -41,7 +41,6 @@ export function IngredientsEditorSection({
             <ActionIcon
               variant="subtle"
               color="red"
-              size="sm"
               className="col-span-2 self-center justify-self-center sm:col-span-1"
               onClick={() => remove(idx)}
               title="Remove ingredient"

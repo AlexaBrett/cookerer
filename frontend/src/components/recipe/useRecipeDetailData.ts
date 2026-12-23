@@ -9,9 +9,11 @@ import { scaleRecipeData } from '../../utils/recipeScaler';
 
 export function readNavState(state: unknown) {
   const raw = state && typeof state === 'object' ? (state as Record<string, unknown>) : null;
+  const parityRaw = Array.isArray(raw?.parityWarning) ? raw.parityWarning.filter((n): n is string => typeof n === 'string' && n.trim().length > 0) : [];
   return {
     versionId: typeof raw?.versionId === 'string' && raw.versionId ? raw.versionId : undefined,
     showDiff: raw?.showDiff === true,
+    parityWarning: parityRaw.length > 0 ? parityRaw : null,
   };
 }
 

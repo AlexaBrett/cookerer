@@ -163,7 +163,6 @@ function ServingsStepper({
       <span className="mr-0.5 hidden sm:inline">Servings:</span>
       <ActionIcon
         variant="default"
-        size="sm"
         aria-label="Decrease servings"
         disabled={current <= minServings + 1e-6}
         onClick={() => handleStep(-1)}
@@ -173,7 +172,6 @@ function ServingsStepper({
       <ScaleNumberInput label="Target servings" errorId={errorId} draft={draft} />
       <ActionIcon
         variant="default"
-        size="sm"
         aria-label="Increase servings"
         disabled={current >= maxServings - 1e-6}
         onClick={() => handleStep(1)}

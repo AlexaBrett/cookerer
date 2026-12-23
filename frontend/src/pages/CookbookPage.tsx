@@ -56,7 +56,7 @@ export function CookbookPage() {
           size="md"
           radius="lg"
           leftSection={<Search className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
-          classNames={{ input: 'bg-white shadow-2xs' }}
+          classNames={{ input: 'shadow-2xs' }}
         />
         {selectedTag && (
           <div className="flex items-center gap-2 text-xs">

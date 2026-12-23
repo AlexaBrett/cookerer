@@ -1,16 +1,4 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Drawer,
-  Input,
-  Modal,
-  Paper,
-  Popover,
-  SegmentedControl,
-  createTheme,
-  type MantineColorsTuple,
-} from '@mantine/core';
+import { createTheme, type MantineColorsTuple } from '@mantine/core';
 
 const terracotta: MantineColorsTuple = [
   '#FDF1EE', '#FBE4DF', '#F5C4B9', '#EE9E8D', '#E67A63',
@@ -49,14 +37,14 @@ export const theme = createTheme({
   defaultRadius: 'md',
   colors: { terracotta, sage, ink, yellow: amber },
   components: {
-    Paper: Paper.extend({ defaultProps: { radius: 'lg' } }),
-    Button: Button.extend({ defaultProps: { radius: 'md', fw: 600 } }),
-    Badge: Badge.extend({ defaultProps: { radius: 'xl', tt: 'none', fw: 600 } }),
-    Alert: Alert.extend({ defaultProps: { radius: 'md', variant: 'light' } }),
-    InputWrapper: Input.Wrapper.extend({ classNames: inputClassNames }),
-    SegmentedControl: SegmentedControl.extend({ defaultProps: { radius: 'md' } }),
-    Popover: Popover.extend({ defaultProps: { shadow: 'md', radius: 'md', withArrow: true } }),
-    Modal: Modal.extend({ defaultProps: { radius: 'lg', centered: true, closeButtonProps: { 'aria-label': 'Close' } } }),
-    Drawer: Drawer.extend({ defaultProps: { position: 'right', closeButtonProps: { 'aria-label': 'Close' } } }),
+    Paper: { defaultProps: { radius: 'lg' } },
+    Button: { defaultProps: { radius: 'md', fw: 600 } },
+    Badge: { defaultProps: { radius: 'xl', tt: 'none', fw: 600 } },
+    Alert: { defaultProps: { radius: 'md', variant: 'light' } },
+    InputWrapper: { classNames: inputClassNames },
+    SegmentedControl: { defaultProps: { radius: 'md' } },
+    Popover: { defaultProps: { shadow: 'md', radius: 'md', withArrow: true } },
+    Modal: { defaultProps: { radius: 'lg', centered: true, closeButtonProps: { 'aria-label': 'Close' } } },
+    Drawer: { defaultProps: { position: 'right', closeButtonProps: { 'aria-label': 'Close' } } },
   },
 });

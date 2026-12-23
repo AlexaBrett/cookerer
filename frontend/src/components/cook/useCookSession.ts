@@ -4,7 +4,7 @@ import { useLatestRef } from '../../hooks/useLatestRef';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import type { IngredientItem, PrepTaskItem, RecipeData, StepItem } from '../../types/recipe';
 import { computeSyncedIngredientChecks } from '../../utils/prepBowls';
-import { errMsg, type GeneratedPrepPayload } from '../../utils/recipeHelpers';
+import { errMsg, extractParityWarnings, type GeneratedPrepPayload } from '../../utils/recipeHelpers';
 import { confirmAction } from '../ui';
 import type { HiddenStepTimerMeta } from './CustomTimersBar';
 
@@ -84,19 +84,12 @@ export function useConsumePendingTimer(
 }
 
 export function useCookLeaveConfirm(hasRunningTimer: boolean, prepUnsaved: boolean, onClose: () => void) {
-  const confirmOpenRef = useRef(false);
   const mountedRef = useMountedRef();
 
   const confirmLeave = useCallback(async (action: () => void, confirmLabel: string, question?: string) => {
-    if (confirmOpenRef.current) return;
     const msg = getLeaveCookConfirmMsg(hasRunningTimer, prepUnsaved, question);
     if (!msg) { action(); return; }
-    confirmOpenRef.current = true;
-    try {
-      if ((await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel })) && mountedRef.current) action();
-    } finally {
-      confirmOpenRef.current = false;
-    }
+    if ((await confirmAction({ title: 'Leave Cook Mode?', message: msg, confirmLabel })) && mountedRef.current) action();
   }, [hasRunningTimer, prepUnsaved]);
 
   const requestClose = useCallback(() => confirmLeave(onClose, 'Exit Cook Mode', 'Exit Cook Mode?'), [confirmLeave, onClose]);
@@ -118,6 +111,7 @@ export function useCookPrepState(
   const [prepUnsaved, setPrepUnsaved] = useState(false);
   const [savingPrep, setSavingPrep] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
+  const [prepParityWarning, setPrepParityWarning] = useState<string[] | null>(null);
   const prevVersionKeyRef = useRef(versionKey);
   const savedFromKeyRef = useRef<string | null>(null);
   const savingPrepRef = useRef(false);
@@ -128,11 +122,13 @@ export function useCookPrepState(
     const versionChanged = prevVersionKeyRef.current !== versionKey;
     prevVersionKeyRef.current = versionKey;
     if (!versionChanged && (prepUnsavedRef.current || savedFromKeyRef.current === versionKey)) return;
+    const fromOwnSave = versionChanged && savedFromKeyRef.current !== null && savedFromKeyRef.current !== versionKey;
     if (versionChanged) savedFromKeyRef.current = null;
     setLocalPrepTasks(data.prep_tasks);
     setLocalSteps(data.steps);
     setLocalCookbookSteps(data.cookbook_steps ?? []);
     setPrepUnsaved(false);
+    if (!fromOwnSave) setPrepParityWarning(null);
   }, [versionKey, data.prep_tasks, data.steps, data.cookbook_steps, prepUnsavedRef]);
 
   const handleGeneratePrep = async (): Promise<boolean> => {
@@ -140,6 +136,7 @@ export function useCookPrepState(
     generatingPrepRef.current = true;
     savedFromKeyRef.current = null;
     setPrepError(null);
+    setPrepParityWarning(null);
     try {
       const generated = await onGenerateMiseEnPlace();
       if (generated === null) return false;
@@ -148,6 +145,7 @@ export function useCookPrepState(
         setLocalSteps(generated.steps?.length ? generated.steps : data.steps);
         if (generated.cookbook_steps?.length) setLocalCookbookSteps(generated.cookbook_steps);
         setPrepUnsaved(true);
+        setPrepParityWarning(extractParityWarnings(generated));
         return generated.prep_tasks.length > 0;
       }
       setPrepError('AI did not return any prep tasks for this recipe.');
@@ -182,7 +180,10 @@ export function useCookPrepState(
     }
   };
 
-  return { localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError, handleGeneratePrep, handleSavePrep };
+  return {
+    localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError,
+    prepParityWarning, dismissParityWarning: () => setPrepParityWarning(null), handleGeneratePrep, handleSavePrep,
+  };
 }
 
 export function useCookChecklist(

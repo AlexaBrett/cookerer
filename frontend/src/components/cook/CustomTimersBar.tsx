@@ -43,6 +43,7 @@ export function TimerPill({
   onRemove?: (id: string) => void;
 }) {
   const iconCls = compact ? 'h-3 w-3' : 'h-3.5 w-3.5';
+  const actionSize = compact ? 'md' : 'lg';
   const vis = getTimerVisual(timer, iconCls);
 
   return (
@@ -61,11 +62,11 @@ export function TimerPill({
       >
         {vis.label}
       </Button>
-      <ActionIcon variant="subtle" color="ink" size="sm" onClick={() => onReset(id, minutes)} title={`Reset ${ariaPrefix} timer`} aria-label={`Reset ${ariaPrefix} timer`}>
+      <ActionIcon variant="subtle" color="ink" size={actionSize} onClick={() => onReset(id, minutes)} title={`Reset ${ariaPrefix} timer`} aria-label={`Reset ${ariaPrefix} timer`}>
         <RotateCcw className={iconCls} />
       </ActionIcon>
       {onRemove && (
-        <ActionIcon variant="subtle" color="red" size="sm" onClick={() => onRemove(id)} title={`Dismiss ${ariaPrefix} timer`} aria-label={`Dismiss ${ariaPrefix} timer`}>
+        <ActionIcon variant="subtle" color="red" size={actionSize} onClick={() => onRemove(id)} title={`Dismiss ${ariaPrefix} timer`} aria-label={`Dismiss ${ariaPrefix} timer`}>
           <X className="h-3 w-3" />
         </ActionIcon>
       )}

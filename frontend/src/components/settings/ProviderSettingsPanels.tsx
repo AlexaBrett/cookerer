@@ -1,16 +1,12 @@
 import { Button, TextInput } from '@mantine/core';
 import { Bot, Globe, MessageSquare, RefreshCw, Server, Sparkles } from 'lucide-react';
 import type { useForm } from 'react-hook-form';
-import type { SettingsUpdatePayload } from '../../api/client';
 import type { StatusMsg, useProviderTest } from '../../hooks/useProviderTest';
 import type {
   AnthropicModelInfo, GeminiModelInfo, OllamaModelInfo, OpenAIModelInfo, SettingsOut,
 } from '../../types/recipe';
-import {
-  OPENAI_OFFICIAL_BASE_URL,
-  resolveInitialProviderTab,
-} from '../../utils/audioTranscriptionStatus';
-import { parseUrl } from '../../utils/recipeHelpers';
+import { OPENAI_OFFICIAL_BASE_URL } from '../../utils/audioTranscriptionStatus';
+import { toOrigin, type SettingsFormValues } from '../../utils/settingsForm';
 import {
   ApiKeyRow,
   ModelPickerField,
@@ -18,14 +14,7 @@ import {
   StatusBanner,
   type ClearKeyTarget,
   type ProviderPanelBase,
-  type SettingsFormValues,
 } from './ProviderSharedFields';
-
-export const DEFAULT_SETTINGS_FORM: SettingsFormValues = {
-  providerTab: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '', geminiModel: 'gemini-2.5-flash',
-  openaiBaseUrl: OPENAI_OFFICIAL_BASE_URL, openaiApiKeyInput: '', openaiModel: 'gpt-4o-mini',
-  anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', whisperBaseUrl: '', whisperApiKeyInput: '', whisperModel: '',
-};
 
 export const PROVIDER_TABS = [
   { value: 'gemini', label: <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Gemini</span> },
@@ -45,69 +34,6 @@ const OPENAI_COMPAT_PRESETS = [
   { label: 'vLLM', url: 'http://192.168.1.50:8000/v1', model: '' },
   { label: 'llama.cpp', url: 'http://192.168.1.50:8080/v1', model: '' },
 ] as const;
-
-export function toOrigin(raw: string | undefined): string {
-  const u = parseUrl(raw);
-  return u && (u.protocol === 'http:' || u.protocol === 'https:') ? u.origin.toLowerCase() : '';
-}
-
-export function toFormValues(s: SettingsOut): SettingsFormValues {
-  const provider = s.llm_provider || 'ollama';
-  const openaiBaseUrl = s.openai_base_url || OPENAI_OFFICIAL_BASE_URL;
-  return {
-    providerTab: resolveInitialProviderTab(provider, openaiBaseUrl),
-    baseUrl: s.ollama_base_url,
-    model: s.ollama_model,
-    geminiApiKeyInput: '',
-    geminiModel: s.gemini_model || 'gemini-2.5-flash',
-    openaiBaseUrl,
-    openaiApiKeyInput: '',
-    openaiModel: s.openai_model || 'gpt-4o-mini',
-    anthropicApiKeyInput: '',
-    anthropicModel: s.anthropic_model || 'claude-sonnet-4-5',
-    whisperBaseUrl: s.whisper_base_url || '',
-    whisperApiKeyInput: '',
-    whisperModel: s.whisper_model || '',
-  };
-}
-
-type StringSettingKey = Exclude<keyof SettingsUpdatePayload, 'llm_provider'>;
-
-function addIfNonEmpty(target: SettingsUpdatePayload, key: StringSettingKey, raw: string) {
-  const trimmed = raw.trim();
-  if (trimmed) target[key] = trimmed;
-}
-
-export function buildSettingsPayload(formData: SettingsFormValues): SettingsUpdatePayload {
-  const whisperUrl = formData.whisperBaseUrl.trim();
-  const backendProvider = formData.providerTab === 'chatgpt' ? 'openai_compatible' : formData.providerTab;
-  const payload: SettingsUpdatePayload = {
-    llm_provider: backendProvider,
-    whisper_base_url: whisperUrl,
-  };
-  addIfNonEmpty(payload, 'whisper_model', formData.whisperModel);
-  if (whisperUrl) addIfNonEmpty(payload, 'whisper_api_key', formData.whisperApiKeyInput);
-
-  if (formData.providerTab === 'ollama') {
-    addIfNonEmpty(payload, 'ollama_base_url', formData.baseUrl);
-    addIfNonEmpty(payload, 'ollama_model', formData.model);
-  } else if (formData.providerTab === 'gemini') {
-    addIfNonEmpty(payload, 'gemini_model', formData.geminiModel);
-    addIfNonEmpty(payload, 'gemini_api_key', formData.geminiApiKeyInput);
-  } else if (formData.providerTab === 'anthropic') {
-    addIfNonEmpty(payload, 'anthropic_model', formData.anthropicModel);
-    addIfNonEmpty(payload, 'anthropic_api_key', formData.anthropicApiKeyInput);
-  } else if (formData.providerTab === 'chatgpt') {
-    payload.openai_base_url = OPENAI_OFFICIAL_BASE_URL;
-    addIfNonEmpty(payload, 'openai_model', formData.openaiModel);
-    addIfNonEmpty(payload, 'openai_api_key', formData.openaiApiKeyInput);
-  } else {
-    addIfNonEmpty(payload, 'openai_base_url', formData.openaiBaseUrl);
-    addIfNonEmpty(payload, 'openai_model', formData.openaiModel);
-    addIfNonEmpty(payload, 'openai_api_key', formData.openaiApiKeyInput);
-  }
-  return payload;
-}
 
 interface CloudProviderSpec {
   keyFieldId: string;

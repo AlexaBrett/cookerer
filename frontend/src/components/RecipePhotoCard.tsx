@@ -74,7 +74,7 @@ function PhotoUrlForm({
       <TextInput
         type="url" required aria-label="Recipe webpage or direct image URL" value={urlInput} onChange={(e) => onUrlChange(e.currentTarget.value)}
         disabled={busy} placeholder="https://... (recipe page, Reel, or direct image URL)" size="xs"
-        className="min-w-0 flex-1" classNames={{ input: 'bg-white text-xs' }}
+        className="min-w-0 flex-1" classNames={{ input: 'text-xs' }}
       />
       <Button type="submit" size="compact-xs" loading={busyAction === 'url'} disabled={busy || !urlInput.trim()}>Grab</Button>
       <Button variant="default" size="compact-xs" onClick={onCancel}>Cancel</Button>

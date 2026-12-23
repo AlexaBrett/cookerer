@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Mic, RefreshCw } from 'lucide-react';
 import type { StatusMsg } from '../../hooks/useProviderTest';
 import type { SettingsOut } from '../../types/recipe';
 import { describeAudioTranscriptionMode } from '../../utils/audioTranscriptionStatus';
-import { parseUrl } from '../../utils/recipeHelpers';
+import { toOrigin } from '../../utils/settingsForm';
 import { ApiKeyRow, ModelPickerField, PresetChips, StatusBanner, type ProviderPanelBase } from './ProviderSharedFields';
 
 const WHISPER_PRESETS = [
@@ -13,11 +13,6 @@ const WHISPER_PRESETS = [
   { label: 'OpenAI Whisper', url: 'https://api.openai.com/v1', model: 'whisper-1' },
   { label: 'Local Whisper (Speaches)', url: 'http://192.168.1.50:8001', model: 'Systran/faster-whisper-small' },
 ] as const;
-
-function toOrigin(raw: string | undefined): string {
-  const u = parseUrl(raw);
-  return u && (u.protocol === 'http:' || u.protocol === 'https:') ? u.origin.toLowerCase() : '';
-}
 
 function WhisperCustomControls({
   values, register, setValue, saving, settings, testing, status, items, onResetTest, onTest, onClearKey, onKeepExpanded,

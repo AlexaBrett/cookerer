@@ -23,6 +23,7 @@ import {
   useCookPrepState,
   type PendingKitchenTimer,
 } from './cook/useCookSession';
+import { ParityWarningBanner } from './ui';
 
 export type { CookModeChatProps, PendingKitchenTimer };
 export type CookStage = 'prep' | 'cook';
@@ -31,8 +32,8 @@ interface CookModeViewProps {
   recipeTitle: string;
   versionNumber: number;
   data: RecipeData;
-  scaleFactor?: number;
-  onScaleChange?: (factor: number) => void;
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
   onDraftScaled?: (instruction: string) => void;
   stage: CookStage;
   onStageChange: (nextStage: CookStage) => void;
@@ -61,7 +62,7 @@ function renderSavePrepButton(visible: boolean, saving: boolean, generating: boo
 }
 
 export function CookModeView({
-  recipeTitle, versionNumber, data, scaleFactor = 1, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
+  recipeTitle, versionNumber, data, scaleFactor, onScaleChange, onDraftScaled, stage, onStageChange, miseEnPlaceEnabled, onToggleMiseEnPlace,
   generatingPrep = false, onGenerateMiseEnPlace, onSaveMiseEnPlace, chat, initialTimer, onConsumeInitialTimer, onClose,
 }: CookModeViewProps) {
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
@@ -70,7 +71,8 @@ export function CookModeView({
   const hasOpenModal = useModals().modals.length > 0;
 
   const {
-    localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError, handleGeneratePrep, handleSavePrep,
+    localPrepTasks, localSteps, localCookbookSteps, prepUnsaved, savingPrep, prepError,
+    prepParityWarning, dismissParityWarning, handleGeneratePrep, handleSavePrep,
   } = useCookPrepState(data, chat?.activeVersionId ?? String(versionNumber), onGenerateMiseEnPlace, onSaveMiseEnPlace);
 
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [stage]);
@@ -199,6 +201,12 @@ export function CookModeView({
             onDismissRingingTimer={dismissRingingTimer}
             onRemoveTimer={removeCustomTimer}
           />
+          <ParityWarningBanner
+            notes={prepParityWarning}
+            onDismiss={dismissParityWarning}
+            heading="Generated prep views with parity warnings — please double-check:"
+            className="mx-auto mb-4 max-w-4xl"
+          />
           {showPrepStage ? (
             <CookPrepStage
               scaleFactor={scaleFactor}
@@ -217,6 +225,7 @@ export function CookModeView({
               ingredients={scaledData.ingredients} activeSteps={activeSteps} effectivePrepTasks={effectivePrepTasks}
               miseEnPlaceEnabled={miseEnPlaceEnabled} useCookbookProse={useCookbookProse}
               modeSyncStale={data.mode_sync_stale} prepUnsaved={prepUnsaved} prepError={prepError}
+              hasParityWarning={Boolean(prepParityWarning?.length)}
               savePrepButton={savePrepButton} canGeneratePrep={Boolean(onGenerateMiseEnPlace)}
               generatingPrep={generatingPrep} savingPrep={savingPrep} onGeneratePrep={() => void onGeneratePrep()}
               prepAsYouGoPlan={prepAsYouGoPlan} ingredientBowls={ingredientBowls} bowlByLetter={bowlByLetter}

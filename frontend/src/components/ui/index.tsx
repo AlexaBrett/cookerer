@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Paper, Switch, Text, type PaperProps } from '@mantine/core';
+import { Alert, Paper, Switch, Text, type PaperProps } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { Check } from 'lucide-react';
 import type { BowlColorTheme } from '../../utils/prepBowls';
@@ -13,6 +13,10 @@ export interface ConfirmOptions {
 }
 
 let confirmModalOpen = false;
+
+export function resetConfirmModalLock(): void {
+  confirmModalOpen = false;
+}
 
 export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
   if (confirmModalOpen) return Promise.resolve(false);
@@ -119,6 +123,28 @@ export function MiseEnPlaceToggle({ enabled, onChange, surface = 'white', classN
         labelWrapper: 'text-xs',
       }}
     />
+  );
+}
+
+export function ParityWarningBanner({
+  notes,
+  onDismiss,
+  heading = 'Views updated with parity warnings — please double-check:',
+  className = '',
+}: {
+  notes: string[] | null;
+  onDismiss: () => void;
+  heading?: string;
+  className?: string;
+}) {
+  if (!notes?.length) return null;
+  return (
+    <Alert color="yellow" p="sm" withCloseButton closeButtonLabel="Dismiss parity warning" onClose={onDismiss} className={`text-xs ${className}`}>
+      <p className="font-semibold">{heading}</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+        {notes.map((note, idx) => <li key={idx}>{note}</li>)}
+      </ul>
+    </Alert>
   );
 }
 

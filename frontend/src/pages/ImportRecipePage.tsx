@@ -7,12 +7,13 @@ import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
+import { ParityWarningBanner } from '../components/ui';
 import { useAbortableTask } from '../hooks/useAbortableTask';
 import { useMountedRef } from '../hooks/useMountedRef';
-import type { RecipeData } from '../types/recipe';
+import type { RecipeData, StandaloneImageOut } from '../types/recipe';
 import { extractFirstHttpUrl, parseShareTargetParams } from '../utils/importUrlHelpers';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
-import { errMsg } from '../utils/recipeHelpers';
+import { errMsg, extractParityWarnings } from '../utils/recipeHelpers';
 
 const EMPTY_RECIPE: RecipeData = {
   title: '', description: '', servings: '', prep_time_minutes: null, cook_time_minutes: null, tags: [],
@@ -28,6 +29,7 @@ interface ParsedDraftState {
   extractionMethod: string;
   imageFilename: string | null;
   imageUrl: string | null;
+  parityWarning: string[] | null;
 }
 
 function resolveActiveImportImage(
@@ -62,10 +64,9 @@ export function ImportRecipePage() {
   const parseTask = useAbortableTask();
   const photoTask = useAbortableTask();
   const mountedRef = useMountedRef();
-  const photoSessionRef = useRef(0);
+  const pendingParityWarningRef = useRef<string[] | null>(null);
 
   const resetPhotoState = useCallback(() => {
-    photoSessionRef.current += 1;
     photoTask.abort();
     setPhotoAction(null);
     setPhotoError(null);
@@ -93,6 +94,7 @@ export function ImportRecipePage() {
         setParsedDraft({
           data: resp.data, sourceType: resp.source_type, sourceUrl: resp.source_url, sourceRaw: resp.source_raw,
           extractionMethod: resp.extraction_method, imageFilename: resp.image_filename ?? null, imageUrl: resp.image_url ?? null,
+          parityWarning: extractParityWarnings(resp),
         });
       }
     },
@@ -139,19 +141,18 @@ export function ImportRecipePage() {
 
   const runPhotoTask = async (
     action: 'upload' | 'url',
-    fn: (signal: AbortSignal) => Promise<{ image_filename: string; image_url: string }>,
+    fn: (signal: AbortSignal) => Promise<StandaloneImageOut>,
     fallbackMsg: string
   ) => {
     if (photoAction !== null || saveOrSyncBusy) return;
-    const session = photoSessionRef.current;
     const forParsedDraft = Boolean(parsedDraft);
     setPhotoAction(action);
     setPhotoError(null);
     const res = await photoTask.run(fn, {
-      onError: (err) => { if (photoSessionRef.current === session) setPhotoError(errMsg(err, fallbackMsg)); },
+      onError: (err) => setPhotoError(errMsg(err, fallbackMsg)),
       onFinally: () => setPhotoAction(null),
     });
-    if (res.aborted || !res.ok || photoSessionRef.current !== session) return;
+    if (res.aborted || !res.ok) return;
     if (forParsedDraft) {
       setParsedDraft((prev) => (prev ? { ...prev, imageFilename: res.value.image_filename, imageUrl: res.value.image_url } : prev));
     } else {
@@ -161,6 +162,7 @@ export function ImportRecipePage() {
 
   const switchMode = (nextMode: ImportMode) => {
     parseTask.abort();
+    pendingParityWarningRef.current = null;
     resetPhotoState();
     setPendingAutoUrl(null);
     setParseError(null);
@@ -180,7 +182,14 @@ export function ImportRecipePage() {
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipesAll });
       queryClient.setQueryData(queryKeys.recipe(created.id), created);
-      if (mountedRef.current) navigate(`/recipes/${created.id}`);
+      if (mountedRef.current) {
+        const parityWarning = pendingParityWarningRef.current;
+        pendingParityWarningRef.current = null;
+        navigate(`/recipes/${created.id}`, parityWarning ? { state: { parityWarning } } : undefined);
+      }
+    },
+    onError: () => {
+      pendingParityWarningRef.current = null;
     },
   });
 
@@ -218,16 +227,23 @@ export function ImportRecipePage() {
       {(mode === 'manual' || parsedDraft) && (
         <Paper withBorder p="lg" className="space-y-5">
           {parsedDraft && (
-            <Alert color="sage" role="status" p="sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span>
-                  <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
-                </span>
-                <button type="button" disabled={saveOrSyncBusy} onClick={() => { resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
-                  {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
-                </button>
-              </div>
-            </Alert>
+            <>
+              <Alert color="sage" role="status" p="sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>
+                    <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
+                  </span>
+                  <button type="button" disabled={saveOrSyncBusy} onClick={() => { pendingParityWarningRef.current = null; resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
+                    {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
+                  </button>
+                </div>
+              </Alert>
+              <ParityWarningBanner
+                notes={parsedDraft.parityWarning}
+                onDismiss={() => setParsedDraft((prev) => (prev ? { ...prev, parityWarning: null } : prev))}
+                heading="Extracted views with parity warnings — please double-check:"
+              />
+            </>
           )}
 
           <RecipePhotoCard
@@ -255,14 +271,18 @@ export function ImportRecipePage() {
             defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
             defaultSyncOtherMode={mode !== 'manual'}
             onSyncModes={async (draftData, sourceMode, signal) => {
+              pendingParityWarningRef.current = null;
               setSyncingModes(true);
               try {
-                return (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data;
+                const res = await api.syncModes({ data: draftData, source_mode: sourceMode }, signal);
+                if (!signal?.aborted) pendingParityWarningRef.current = extractParityWarnings(res);
+                return res.data;
               } finally {
                 setSyncingModes(false);
               }
             }}
             onSubmit={async (payload) => { await createMutation.mutateAsync(payload); }}
+            onCancel={() => { pendingParityWarningRef.current = null; resetPhotoState(); if (parsedDraft) setParsedDraft(null); else navigate('/'); }}
           />
         </Paper>
       )}

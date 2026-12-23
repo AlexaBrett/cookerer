@@ -1,9 +1,15 @@
-import type { ChatMessageOut, ChatTurn, IngredientItem, PrepTaskItem, RecipeData, StepItem, VersionSummaryOut } from '../types/recipe';
+import type {
+  ChatMessageOut, ChatTurn, GeneratedPrepPayload, IngredientItem, RecipeData, VersionSummaryOut,
+} from '../types/recipe';
 
-export interface GeneratedPrepPayload {
-  prep_tasks: PrepTaskItem[];
-  steps?: StepItem[] | null;
-  cookbook_steps?: StepItem[] | null;
+export type { GeneratedPrepPayload };
+
+export function extractParityWarnings(res: { parity_verified?: boolean; parity_notes?: string[] }): string[] | null {
+  if (res.parity_verified !== false) return null;
+  const cleaned = (res.parity_notes ?? []).map((n) => n.trim()).filter(Boolean);
+  return cleaned.length > 0
+    ? cleaned
+    : ['Automatic parity check could not verify all steps — please double-check both views.'];
 }
 
 export const isAbortError = (err: unknown): boolean =>

@@ -61,7 +61,7 @@ export function VersionTimeline({
                   </Button>
                 )}
                 {canDelete && onDeleteVersion && (
-                  <ActionIcon variant="default" color="red" size="sm" disabled={deletingVersionId !== null} onClick={() => onDeleteVersion(ver)} aria-label={`Delete v${ver.version_number}`} title={`Delete v${ver.version_number}`}>
+                  <ActionIcon variant="default" color="red" disabled={deletingVersionId !== null} onClick={() => onDeleteVersion(ver)} aria-label={`Delete v${ver.version_number}`} title={`Delete v${ver.version_number}`}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </ActionIcon>
                 )}

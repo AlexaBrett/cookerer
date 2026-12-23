@@ -84,7 +84,6 @@ export function NotesPanel({
         <Textarea
           rows={3} aria-label="Cook note" value={content} onChange={(e) => setContent(e.currentTarget.value)}
           placeholder="How did it turn out? e.g. 'Too salty — use low-sodium soy next time and simmer 5m longer.'"
-          classNames={{ input: 'bg-white' }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
@@ -103,7 +102,7 @@ export function NotesPanel({
               onChange={(e) => setCookedAt(e.currentTarget.value)}
               leftSection={<Calendar aria-hidden="true" className="h-3.5 w-3.5 text-ink-muted" />}
               leftSectionWidth={28}
-              classNames={{ input: 'bg-white text-xs' }}
+              classNames={{ input: 'text-xs' }}
             />
           </div>
           <Button type="submit" color="ink.9" size="xs" disabled={saving || !content.trim()}>{saving ? 'Saving...' : 'Save Note'}</Button>
@@ -148,7 +147,6 @@ export function NotesPanel({
                 <ActionIcon
                   variant="subtle"
                   color="red"
-                  size="sm"
                   disabled={!!deletingIds[note.id]}
                   onClick={() => void handleDelete(note.id)}
                   className="focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"

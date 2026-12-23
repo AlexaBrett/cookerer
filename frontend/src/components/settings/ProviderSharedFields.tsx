@@ -3,25 +3,9 @@ import type { UseFormRegister, UseFormRegisterReturn, UseFormSetValue } from 're
 import { Alert, Badge, Button, NativeSelect, PasswordInput, Popover, TextInput } from '@mantine/core';
 import { AlertCircle, CheckCircle2, Info, KeyRound, Trash2, XCircle } from 'lucide-react';
 import type { StatusMsg } from '../../hooks/useProviderTest';
-import type { ProviderTabId } from '../../utils/audioTranscriptionStatus';
+import type { SettingsFormValues } from '../../utils/settingsForm';
 
 export type ClearKeyTarget = 'gemini_api_key' | 'openai_api_key' | 'anthropic_api_key' | 'whisper_api_key';
-
-export interface SettingsFormValues {
-  providerTab: ProviderTabId;
-  baseUrl: string;
-  model: string;
-  geminiApiKeyInput: string;
-  geminiModel: string;
-  openaiBaseUrl: string;
-  openaiApiKeyInput: string;
-  openaiModel: string;
-  anthropicApiKeyInput: string;
-  anthropicModel: string;
-  whisperBaseUrl: string;
-  whisperApiKeyInput: string;
-  whisperModel: string;
-}
 
 export interface ProviderPanelBase {
   values: SettingsFormValues;
@@ -116,7 +100,7 @@ export function ModelPickerField({
           onChange={(e) => e.currentTarget.value !== '__custom__' && onSelectOption(e.currentTarget.value)}
           data={known ? options : [...options, { value: '__custom__', label: `Custom: ${value.trim() || '(default)'}` }]}
           className="mb-2"
-          classNames={{ input: 'bg-white font-mono' }}
+          classNames={{ input: 'font-mono' }}
         />
       )}
       <TextInput id={id} placeholder={placeholder} required={required} classNames={{ input: 'font-mono' }} {...registration} />

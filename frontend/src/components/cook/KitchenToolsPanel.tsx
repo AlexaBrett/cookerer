@@ -11,15 +11,15 @@ import {
   KITCHEN_UNIT_OPTIONS,
   type KitchenUnit,
 } from '../../utils/kitchenMath';
-import { clampScaleFactor, isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
+import { isScaled, scaleIngredientItem } from '../../utils/recipeScaler';
 import { parseScaleNumberInput } from '../../utils/scaleFormat';
 import { RecipeScaleControls } from '../recipe/RecipeScaleControls';
 
 interface KitchenToolsPanelProps {
   ingredients: IngredientItem[];
   servings?: string;
-  scaleFactor?: number;
-  onScaleChange?: (factor: number) => void;
+  scaleFactor: number;
+  onScaleChange: (factor: number) => void;
   onDraftScaled?: (instruction: string) => void;
   onClose?: () => void;
 }
@@ -164,7 +164,7 @@ export function UnitConverterCard({ onClose }: { onClose?: () => void }) {
           <span>Unit Converter</span>
         </div>
         {onClose && (
-          <ActionIcon variant="subtle" color="ink" size="sm" aria-label="Close unit converter" onClick={onClose}>
+          <ActionIcon variant="subtle" color="ink" aria-label="Close unit converter" onClick={onClose}>
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </ActionIcon>
         )}
@@ -178,10 +178,6 @@ export function KitchenToolsPanel({
   ingredients, servings, scaleFactor, onScaleChange, onDraftScaled, onClose,
 }: KitchenToolsPanelProps) {
   const [tab, setTab] = useState<'scale' | 'convert'>('scale');
-  const [localScale, setLocalScale] = useState(1);
-  const isControlled = onScaleChange !== undefined;
-  const effectiveScale = isControlled ? (scaleFactor ?? 1) : localScale;
-  const handleScaleChange = isControlled ? onScaleChange : (f: number) => setLocalScale(clampScaleFactor(f));
 
   return (
     <Paper withBorder p="md" shadow="sm" className="space-y-3 border-sage/30">
@@ -200,7 +196,7 @@ export function KitchenToolsPanel({
           />
         </div>
         {onClose && (
-          <ActionIcon variant="subtle" color="ink" size="sm" aria-label="Close kitchen math tools" onClick={onClose}>
+          <ActionIcon variant="subtle" color="ink" aria-label="Close kitchen math tools" onClick={onClose}>
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </ActionIcon>
         )}
@@ -210,8 +206,8 @@ export function KitchenToolsPanel({
         <RecipeScalerTab
           ingredients={ingredients}
           servings={servings}
-          scaleFactor={effectiveScale}
-          onScaleChange={handleScaleChange}
+          scaleFactor={scaleFactor}
+          onScaleChange={onScaleChange}
           onDraftScaled={onDraftScaled}
         />
       </div>

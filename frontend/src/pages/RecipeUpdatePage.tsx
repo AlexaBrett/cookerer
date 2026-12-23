@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Paper, Skeleton } from '@mantine/core';
+import { Alert, Button, Paper, Skeleton } from '@mantine/core';
+import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { UpdateDiffPreviewCard, UpdatePageHeader, UpdateSidebar } from '../components/update/UpdatePageSections';
-import { confirmAction } from '../components/ui';
+import { confirmAction, ParityWarningBanner } from '../components/ui';
 import { useMountedRef } from '../hooks/useMountedRef';
 import { useStreamingChat } from '../hooks/useStreamingChat';
 import { useUpdateDraft, type DraftApplyOpts } from '../hooks/useUpdateDraft';
 import type { ChatContextSummary, RecipeData, RecipeDetailOut, VersionDetailOut } from '../types/recipe';
 import { useMiseEnPlacePreference } from '../utils/prepModePreference';
-import { computeNextVersionNumber, errMsg } from '../utils/recipeHelpers';
+import { computeNextVersionNumber, errMsg, extractParityWarnings } from '../utils/recipeHelpers';
 
 function parseInitialDraftSource(trigger: string | null): DraftApplyOpts['source'] | null {
   if (trigger === 'chat') return 'initial_chat';
@@ -115,6 +116,18 @@ function resolveUpdateReadyState(
   return !isPending && detail && activeVer && seedData ? { detail, activeVer, seedData } : null;
 }
 
+function DraftingStatusBanner({ onCancel }: { onCancel: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta-dark">
+      <span className="inline-flex items-center gap-2 font-medium">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-terracotta" />
+        Updating recipe draft &amp; checking diff...
+      </span>
+      <Button variant="outline" color="red" size="compact-xs" onClick={onCancel}>Cancel</Button>
+    </div>
+  );
+}
+
 function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; requestedBaseId: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -126,6 +139,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
   const [syncingModes, setSyncingModes] = useState(false);
 
   const mountedRef = useMountedRef();
+  const pendingParityWarningRef = useRef<string[] | null>(null);
 
   const recipeQuery = useQuery({
     queryKey: queryKeys.recipe(id ?? '', requestedBaseId),
@@ -145,9 +159,15 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
       void queryClient.invalidateQueries({ queryKey: queryKeys.recipeAll(targetId), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: queryKeys.chatAll(targetId), refetchType: 'none' });
       if (mountedRef.current) {
-        navigate(`/recipes/${encodeURIComponent(targetId)}`, { replace: true, state: { versionId: created.id, showDiff: true } });
+        const parityWarning = pendingParityWarningRef.current;
+        pendingParityWarningRef.current = null;
+        navigate(`/recipes/${encodeURIComponent(targetId)}`, {
+          replace: true,
+          state: { versionId: created.id, showDiff: true, ...(parityWarning ? { parityWarning } : {}) },
+        });
       }
     },
+    onError: () => { pendingParityWarningRef.current = null; },
   });
 
   const savingVersion = saveVersionMutation.isPending;
@@ -216,6 +236,8 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
     draft.resetDraftSeed(loadedVer.data);
   };
 
+  const draftOrSaveBusy = draft.draftingAi || saveOrSyncBusy;
+
   return (
     <div className="space-y-6">
       <UpdatePageHeader
@@ -225,7 +247,7 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
         hasUnsavedChanges={draft.hasUnsavedChanges}
         diffOpen={draft.diffOpen}
         diffLoading={draft.diffLoading}
-        busy={saveOrSyncBusy || draft.draftingAi || chat.isStreaming}
+        busy={draftOrSaveBusy || chat.isStreaming}
         onBack={() => void handleBackToRecipe()}
         onToggleDiff={() => (draft.diffOpen ? draft.setDiffOpen(false) : void draft.refreshDiff())}
         onReset={() => void handleResetDraft()}
@@ -246,6 +268,11 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
               onClose={() => draft.setDiffOpen(false)}
             />
           )}
+          <ParityWarningBanner
+            notes={draft.draftParityWarning}
+            onDismiss={draft.dismissDraftParityWarning}
+            heading="Drafted views with parity warnings — please double-check:"
+          />
           <Paper withBorder className="p-4 sm:p-6">
             <RecipeEditor
               key={`update-editor-${loadedVer.id}-${draft.editorSession}`}
@@ -258,10 +285,13 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
               initialChangeSummary={draft.draftSeedSummary}
               defaultEditMode={miseEnPlaceEnabled ? 'mise_en_place' : 'cookbook'}
               onSyncModes={async (draftData, sourceMode, signal) => {
+                pendingParityWarningRef.current = null;
                 abortAllInFlight();
                 setSyncingModes(true);
                 try {
-                  return (await api.syncModes({ data: draftData, source_mode: sourceMode }, signal)).data;
+                  const res = await api.syncModes({ data: draftData, source_mode: sourceMode }, signal);
+                  if (!signal?.aborted) pendingParityWarningRef.current = extractParityWarnings(res);
+                  return res.data;
                 } finally {
                   setSyncingModes(false);
                 }
@@ -281,27 +311,32 @@ function RecipeUpdateContent({ id, requestedBaseId }: { id: string | undefined; 
         <UpdateSidebar
           rightTab={rightTab}
           onTabChange={setRightTab}
-          messages={chat.messages}
-          contextSummary={contextSummary}
-          streamingText={chat.streamingText}
-          streamingStatus={chat.streamingStatus}
-          isStreaming={chat.isStreaming}
-          chatError={chat.error}
-          notes={loadedDetail.notes}
-          activeVersionId={loadedVer.id}
-          activeVersionNumber={loadedVer.version_number}
-          nextVersionNumber={nextVersionNumber}
-          hasUnsavedChanges={draft.hasUnsavedChanges}
-          draftingAi={draft.draftingAi}
-          savingVersion={saveOrSyncBusy}
-          onSendChat={draft.sendUpdateChat}
-          onStopChat={chat.abort}
-          onClearChat={() => { draft.clearDraftForChatReset(); chat.reset(); }}
-          onApplySuggestion={(instruction) => void draft.applyAiUpdate({ source: 'suggestion', customInstruction: instruction })}
-          onCancelDraft={draft.cancelDraft}
-          onAddNote={async (payload) => { if (!id) return; await api.createNote(id, payload); await refreshNotesPreserveDraft(); }}
-          onDeleteNote={async (noteId) => { await api.deleteNote(noteId); await refreshNotesPreserveDraft(); }}
-          onDraftFromNotes={() => void draft.applyAiUpdate({ source: 'notes' })}
+          chatProps={{
+            messages: chat.messages,
+            contextSummary,
+            streamingText: chat.streamingText,
+            streamingStatus: chat.streamingStatus,
+            isStreaming: chat.isStreaming,
+            error: chat.error,
+            onSend: draft.sendUpdateChat,
+            onStop: chat.abort,
+            onClear: () => { draft.clearDraftForChatReset(); chat.reset(); },
+            onDraftFromChat: (instruction) => void draft.applyAiUpdate({ source: 'suggestion', customInstruction: instruction }),
+            drafting: draftOrSaveBusy,
+            inputDisabled: draftOrSaveBusy,
+            contextStatusNote: draft.hasUnsavedChanges ? 'Reads unsaved draft · Separate from cooking chat' : 'Separate from cooking chat',
+            statusBanner: draft.draftingAi ? <DraftingStatusBanner onCancel={draft.cancelDraft} /> : null,
+          }}
+          notesProps={{
+            notes: loadedDetail.notes,
+            activeVersionId: loadedVer.id,
+            activeVersionNumber: loadedVer.version_number,
+            nextVersionNumber,
+            onAddNote: async (payload) => { if (!id) return; await api.createNote(id, payload); await refreshNotesPreserveDraft(); },
+            onDeleteNote: async (noteId) => { await api.deleteNote(noteId); await refreshNotesPreserveDraft(); },
+            onDraftFromNotes: () => void draft.applyAiUpdate({ source: 'notes' }),
+            drafting: draftOrSaveBusy || chat.isStreaming,
+          }}
         />
       </div>
     </div>

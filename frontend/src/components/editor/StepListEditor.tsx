@@ -44,7 +44,6 @@ export function StepListEditor({
             <ActionIcon
               variant="subtle"
               color="red"
-              size="sm"
               className="mt-1"
               onClick={() => remove(idx)}
               title="Remove step"

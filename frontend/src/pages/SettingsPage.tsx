@@ -7,11 +7,8 @@ import { Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { ContainerEnvironmentCard, MobileShareCard } from '../components/settings/MobileShareCard';
-import {
-  ActiveProviderPanel, buildSettingsPayload, DEFAULT_SETTINGS_FORM, PROVIDER_TABS,
-  toFormValues, toOrigin,
-} from '../components/settings/ProviderSettingsPanels';
-import type { ClearKeyTarget, SettingsFormValues } from '../components/settings/ProviderSharedFields';
+import { ActiveProviderPanel, PROVIDER_TABS } from '../components/settings/ProviderSettingsPanels';
+import type { ClearKeyTarget } from '../components/settings/ProviderSharedFields';
 import { RecipeBackfillSection } from '../components/settings/RecipeBackfillSection';
 import { WhisperSection } from '../components/settings/WhisperSection';
 import { confirmAction } from '../components/ui';
@@ -23,6 +20,9 @@ import type {
 } from '../types/recipe';
 import { OPENAI_OFFICIAL_BASE_URL, resolveOpenAITabSwitch, type ProviderTabId } from '../utils/audioTranscriptionStatus';
 import { errMsg } from '../utils/recipeHelpers';
+import {
+  buildSettingsPayload, DEFAULT_SETTINGS_FORM, toFormValues, toOrigin, type SettingsFormValues,
+} from '../utils/settingsForm';
 
 const CLEAR_KEY_LABELS: Record<ClearKeyTarget, string> = {
   gemini_api_key: 'Google Gemini API key',
@@ -298,23 +298,25 @@ function SettingsFormCard({
 
         {displayError && <Alert color="red" role="alert" p="sm" className="text-xs">{displayError}</Alert>}
 
-        <ActiveProviderPanel
-          values={values} settings={settings} register={register} setValue={setValue} saving={saving}
-          ollamaTest={ollamaTest} geminiTest={geminiTest} openaiTest={openaiTest} anthropicTest={anthropicTest}
-          onLoadOllama={(url) => void loadModels(url)}
-          onTestGemini={(key) => void testGeminiConnection(key)}
-          onTestAnthropic={(key) => void testAnthropicConnection(key)}
-          onTestOpenAI={(baseUrl, key) => void testOpenAIConnection(baseUrl, key)}
-          onRequestClearKey={(field) => void requestClearKey(field)}
-        />
+        <fieldset disabled={saving || settings === null} className="min-w-0 space-y-5">
+          <ActiveProviderPanel
+            values={values} settings={settings} register={register} setValue={setValue} saving={saving}
+            ollamaTest={ollamaTest} geminiTest={geminiTest} openaiTest={openaiTest} anthropicTest={anthropicTest}
+            onLoadOllama={(url) => void loadModels(url)}
+            onTestGemini={(key) => void testGeminiConnection(key)}
+            onTestAnthropic={(key) => void testAnthropicConnection(key)}
+            onTestOpenAI={(baseUrl, key) => void testOpenAIConnection(baseUrl, key)}
+            onRequestClearKey={(field) => void requestClearKey(field)}
+          />
 
-        <WhisperSection
-          values={values} register={register} setValue={setValue} saving={saving} settings={settings}
-          testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
-          onResetTest={whisperTest.reset}
-          onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
-          onClearKey={() => void requestClearKey('whisper_api_key')}
-        />
+          <WhisperSection
+            values={values} register={register} setValue={setValue} saving={saving} settings={settings}
+            testing={whisperTest.testing} status={whisperTest.status} items={whisperTest.items}
+            onResetTest={whisperTest.reset}
+            onTest={() => testWhisperConnection(values.whisperBaseUrl, values.whisperApiKeyInput)}
+            onClearKey={() => void requestClearKey('whisper_api_key')}
+          />
+        </fieldset>
 
         <div className="flex items-center justify-between pt-2">
           {savedToast ? <span role="status" aria-live="polite" className="text-xs font-semibold text-emerald-700">Settings saved!</span> : <span />}
