@@ -1,0 +1,8 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.0
+exclude:
+  global:
+    # Exclude unit/integration test fixtures containing dummy API keys and mock HTTP URLs
+    # from Snyk Code & Secrets scans (Snyk Open Source still scans all dependencies in uv.lock and package-lock.json)
+    - backend/tests/**
+    - frontend/tests/**

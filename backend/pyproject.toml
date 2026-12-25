@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cookerer-backend"
-version = "0.1.0"
+version = "0.2.1"
 description = "Self-hosted recipe manager and kitchen notebook with versioned recipes, structured diffs, lettered prep bowls, and version-pinned notes"
 license = { text = "MIT" }
 requires-python = ">=3.11"
