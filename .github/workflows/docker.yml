@@ -160,6 +160,7 @@ jobs:
         with:
           scan-type: image
           image-ref: cookerer:smoke
+          scanners: vuln
           format: sarif
           output: ${{ runner.temp }}/trivy-image.sarif
           cache-dir: ${{ runner.temp }}/trivy-cache
@@ -187,6 +188,34 @@ jobs:
           skip-setup-trivy: true
           cache: false
           exit-code: "0"
+
+      - name: Write Trivy scan summary
+        if: >-
+          !startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          IMAGE_SARIF: ${{ runner.temp }}/trivy-image.sarif
+          CONFIG_SARIF: ${{ runner.temp }}/trivy-config.sarif
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+
+          def summarize(path):
+              with open(path, encoding="utf-8") as f:
+                  data = json.load(f)
+              results = [r for run in data.get("runs", []) for r in run.get("results", [])]
+              rules = sorted({r.get("ruleId", "unknown") for r in results})
+              return len(results), ", ".join(f"`{r}`" for r in rules[:10]) + (" …" if len(rules) > 10 else "")
+
+          img_count, img_rules = summarize(os.environ["IMAGE_SARIF"])
+          cfg_count, cfg_rules = summarize(os.environ["CONFIG_SARIF"])
+
+          print("### Trivy Security Scan (HIGH / CRITICAL)")
+          print("| Scan | Findings | Rules |")
+          print("| --- | ---: | --- |")
+          print(f"| Container image CVEs (fixed) | {img_count} | {img_rules or 'None'} |")
+          print(f"| Dockerfile & Compose config | {cfg_count} | {cfg_rules or 'None'} |")
+          PY
 
       - name: Upload Trivy image SARIF to GitHub Security
         if: >-
