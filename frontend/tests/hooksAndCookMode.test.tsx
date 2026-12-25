@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { MantineProvider } from '@mantine/core';
 import { describe, expect, it, vi } from 'vitest';
 import { AssistantMessageActions } from '../src/components/chat/ChatActionCards';
+import { CookStepsStage } from '../src/components/cook/CookStepsStage';
 import { useCookPrepState } from '../src/components/cook/useCookSession';
 import { ImportSourceForm } from '../src/components/import/ImportSourceForm';
 import { RecipeScaleControls } from '../src/components/recipe/RecipeScaleControls';
@@ -9,7 +10,7 @@ import { useAbortableTask } from '../src/hooks/useAbortableTask';
 import { useStreamingChat } from '../src/hooks/useStreamingChat';
 import { theme } from '../src/theme';
 import type { ChatMessageOut, RecipeData } from '../src/types/recipe';
-import { renderCookStepsStage } from './renderCookStepsStage';
+import { makeCookStepsStageProps, renderCookStepsStage } from './renderCookStepsStage';
 
 function makeRecipe(overrides: Partial<RecipeData> = {}): RecipeData {
   return {
@@ -191,6 +192,76 @@ describe('CookStepsStage & useCookPrepState regressions', () => {
 
     expect(screen.queryByText(/Generated verified Cookbook prose/i)).toBeNull();
     expect(screen.getByText(/review parity warnings above/i)).toBeTruthy();
+  });
+
+  it('CookStepsStage highlights the current step across rerenders and only toggles via explicit step checkboxes', () => {
+    const recipe = makeRecipe();
+    const steps = [
+      { id: 's1', text: 'Boil salted water', timer_minutes: null },
+      { id: 's2', text: 'Cook pasta until al dente', timer_minutes: 9 },
+      { id: 's3', text: 'Toss with sauce and serve', timer_minutes: null },
+    ];
+    const onToggleStep = vi.fn();
+    const baseProps = makeCookStepsStageProps({
+      ingredients: recipe.ingredients,
+      activeSteps: steps,
+      onToggleStep,
+    });
+    const renderTree = (checkedSteps: Record<string, boolean>) => (
+      <MantineProvider theme={theme}>
+        <CookStepsStage {...baseProps} checkedSteps={checkedSteps} />
+      </MantineProvider>
+    );
+
+    const { rerender } = render(renderTree({}));
+
+    const step1Box = screen.getByRole('checkbox', { name: 'Step 1 done' });
+    const step2Box = screen.getByRole('checkbox', { name: 'Step 2 done' });
+    const step3Box = screen.getByRole('checkbox', { name: 'Step 3 done' });
+    const step1DescId = step1Box.getAttribute('aria-describedby') ?? '';
+    expect(step1Box.tagName).toBe('BUTTON');
+    expect(step1Box.getAttribute('type')).toBe('button');
+    expect(step1Box.getAttribute('aria-checked')).toBe('false');
+    expect(document.getElementById(step1DescId)?.textContent).toBe('Boil salted water');
+    expect(step1Box.closest('li')?.getAttribute('aria-current')).toBe('step');
+    expect(step2Box.closest('li')?.getAttribute('aria-current')).toBeNull();
+    expect(step3Box.closest('li')?.getAttribute('aria-current')).toBeNull();
+    expect(screen.getAllByText('Current')).toHaveLength(1);
+
+    // Tapping step text itself must NOT accidentally toggle the step
+    fireEvent.click(screen.getByText('Boil salted water'));
+    expect(onToggleStep).not.toHaveBeenCalled();
+
+    // Tapping the explicit checkbox toggles the step
+    fireEvent.click(step1Box);
+    expect(onToggleStep).toHaveBeenCalledWith('s1');
+
+    // Out-of-order completion keeps Step 1 highlighted as Current and preserves useId across memo rerender
+    rerender(renderTree({ s2: true }));
+    expect(screen.getByRole('checkbox', { name: 'Step 1 done' }).getAttribute('aria-describedby')).toBe(step1DescId);
+    expect(screen.getByRole('checkbox', { name: 'Step 1 done' }).closest('li')?.getAttribute('aria-current')).toBe('step');
+    expect(screen.getByRole('checkbox', { name: 'Step 2 done' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Step 2 done' }).closest('li')?.getAttribute('aria-current')).toBeNull();
+    expect(screen.getAllByText('Current')).toHaveLength(1);
+    expect(screen.getAllByText('Done')).toHaveLength(1);
+
+    // Checking Step 1 advances Current highlight in-place to Step 3
+    rerender(renderTree({ s1: true, s2: true }));
+    expect(screen.getByRole('checkbox', { name: 'Step 1 done' }).closest('li')?.getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Step 3 done' }).closest('li')?.getAttribute('aria-current')).toBe('step');
+    expect(screen.getAllByText('Done')).toHaveLength(2);
+    expect(screen.getAllByText('Current')).toHaveLength(1);
+
+    // Explicit false uncheck moves Current highlight back to Step 1
+    rerender(renderTree({ s1: false, s2: true }));
+    expect(screen.getByRole('checkbox', { name: 'Step 1 done' }).closest('li')?.getAttribute('aria-current')).toBe('step');
+    expect(screen.getByRole('checkbox', { name: 'Step 3 done' }).closest('li')?.getAttribute('aria-current')).toBeNull();
+
+    // When all steps are done, no Current badge or aria-current remains
+    rerender(renderTree({ s1: true, s2: true, s3: true }));
+    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.getAllByText('Done')).toHaveLength(3);
+    expect(screen.getByRole('checkbox', { name: 'Step 3 done' }).closest('li')?.getAttribute('aria-current')).toBeNull();
   });
 
   it('ScaleNumberInput sets data-mantine-stop-propagation on dirty draft and clears it on Escape', () => {

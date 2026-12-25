@@ -3,6 +3,7 @@ import { Alert, Badge, Button, Paper } from '@mantine/core';
 import { ListChecks, Sparkles } from 'lucide-react';
 import type { TimerState } from '../../hooks/useKitchenTimer';
 import type { IngredientItem, ModeSyncStale, PrepTaskItem, StepItem } from '../../types/recipe';
+import { computeCookStepProgress } from '../../utils/cookContext';
 import { formatPrepMinutes, type IngredientBowlBadge, type PrepAsYouGoPlan, type PrepBowlGroup } from '../../utils/prepBowls';
 import { formatScaleFactor, isScaled } from '../../utils/recipeScaler';
 import { CheckablePrepTaskList } from '../InlinePrepList';
@@ -103,6 +104,7 @@ export function CookStepsStage({
 }: CookStepsStageProps) {
   const [showIngredientsDrawer, setShowIngredientsDrawer] = useState(false);
   const scaled = isScaled(scaleFactor);
+  const { currentStepIdx } = computeCookStepProgress(activeSteps, checkedSteps);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -170,7 +172,7 @@ export function CookStepsStage({
       <ol className="space-y-4">
         {activeSteps.map((step, idx) => (
           <CookStepCard
-            key={step.id} step={step} idx={idx} done={!!checkedSteps[step.id]} timer={timers[step.id]}
+            key={step.id} step={step} idx={idx} done={!!checkedSteps[step.id]} isCurrent={idx === currentStepIdx} timer={timers[step.id]}
             miseEnPlaceEnabled={miseEnPlaceEnabled} bowlByLetter={bowlByLetter}
             inlinePrep={!miseEnPlaceEnabled && !useCookbookProse ? prepAsYouGoPlan.duringStepTasks.get(step.id) : undefined}
             checkedPrep={checkedPrep} bowlBadgeByTaskId={prepAsYouGoPlan.bowlBadgeByTaskId}

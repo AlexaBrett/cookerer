@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { CookModeContext } from '../src/types/recipe';
+import type { CookModeContext, StepItem } from '../src/types/recipe';
 import {
   buildCookChatStatusNote,
   buildLiveCookContext,
   collectActiveTimerContexts,
+  computeCookStepProgress,
   getTimerStatus,
 } from '../src/utils/cookContext';
 
@@ -94,5 +95,48 @@ describe('cookContext', () => {
         { runningTimerCount: 2, finishedTimerCount: 0, ringingTimerCount: 0 }
       )
     ).toBe('Prepare 2/6 · 2 timers running');
+  });
+
+  it('computeCookStepProgress tracks the first unchecked step in lockstep with buildLiveCookContext', () => {
+    const steps = [
+      { id: 's1', text: 'Heat oil', timer_minutes: null },
+      { id: 's2', text: 'Saute onions', timer_minutes: 5 },
+      { id: 's3', text: 'Simmer sauce', timer_minutes: 15 },
+    ];
+    const cases: Array<{
+      activeSteps: StepItem[];
+      checkedSteps: Record<string, boolean>;
+      expectedIdx: number;
+      expectedDone: number;
+    }> = [
+      { activeSteps: steps, checkedSteps: {}, expectedIdx: 0, expectedDone: 0 },
+      { activeSteps: steps, checkedSteps: { s1: true }, expectedIdx: 1, expectedDone: 1 },
+      { activeSteps: steps, checkedSteps: { s1: true, s2: true }, expectedIdx: 2, expectedDone: 2 },
+      // Explicit false from unchecking a previously completed step
+      { activeSteps: steps, checkedSteps: { s1: false, s2: true }, expectedIdx: 0, expectedDone: 1 },
+      // Out-of-order completion still highlights the earliest unchecked step
+      { activeSteps: steps, checkedSteps: { s2: true }, expectedIdx: 0, expectedDone: 1 },
+      // Stale keys from another version or mode are ignored
+      { activeSteps: steps, checkedSteps: { old_step: true, s1: true }, expectedIdx: 1, expectedDone: 1 },
+      // All checked or empty list returns -1
+      { activeSteps: steps, checkedSteps: { s1: true, s2: true, s3: true }, expectedIdx: -1, expectedDone: 3 },
+      { activeSteps: [], checkedSteps: {}, expectedIdx: -1, expectedDone: 0 },
+    ];
+
+    for (const { activeSteps, checkedSteps, expectedIdx, expectedDone } of cases) {
+      const progress = computeCookStepProgress(activeSteps, checkedSteps);
+      expect(progress.currentStepIdx).toBe(expectedIdx);
+      expect(progress.doneStepsCount).toBe(expectedDone);
+      expect(progress.currentStepNumber).toBe(expectedIdx >= 0 ? expectedIdx + 1 : null);
+
+      const live = buildLiveCookContext({
+        stage: 'cook', miseEnPlaceEnabled: true, useCookbookProse: false,
+        donePrepChecklist: 0, totalPrepChecklist: 0, donePrepTasks: 0, totalPrepTasks: 0,
+        activeSteps, allTimerSteps: activeSteps, checkedSteps, timers: {},
+      });
+      expect(live.current_step_number).toBe(progress.currentStepNumber);
+      expect(live.current_step_text).toBe(expectedIdx >= 0 ? activeSteps[expectedIdx].text : null);
+      expect(live.done_steps_count).toBe(expectedDone);
+    }
   });
 });
