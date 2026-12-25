@@ -7,6 +7,9 @@ on:
     tags:
       - "v*.*.*"
   pull_request:
+  schedule:
+    # Weekly scan of main for newly disclosed OS/package vulnerabilities (never publishes images)
+    - cron: "0 7 * * 1"
   workflow_dispatch:
     inputs:
       channel:
@@ -72,10 +75,13 @@ jobs:
           sh -n docker/entrypoint.sh
 
   docker-smoke:
-    name: Docker Build & Smoke Test
+    name: Docker Build, Smoke Test & Trivy Scan
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -91,6 +97,8 @@ jobs:
           load: true
           push: false
           tags: cookerer:smoke
+          pull: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
@@ -140,6 +148,63 @@ jobs:
           done
           echo "::error::Container failed /api/health/live smoke test"
           exit 1
+
+      - name: Scan container image with Trivy
+        if: >-
+          !startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # aquasecurity/setup-trivy checks out aquasecurity/trivy (a SHA-1 repo)
+          GIT_DEFAULT_HASH: sha1
+        with:
+          scan-type: image
+          image-ref: cookerer:smoke
+          format: sarif
+          output: ${{ runner.temp }}/trivy-image.sarif
+          cache-dir: ${{ runner.temp }}/trivy-cache
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          hide-progress: true
+          exit-code: "0"
+
+      - name: Scan Dockerfile & Compose config with Trivy
+        if: >-
+          !startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          skip-dirs: trivy
+          format: sarif
+          output: ${{ runner.temp }}/trivy-config.sarif
+          cache-dir: ${{ runner.temp }}/trivy-cache
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          hide-progress: true
+          skip-setup-trivy: true
+          cache: false
+          exit-code: "0"
+
+      - name: Upload Trivy image SARIF to GitHub Security
+        if: >-
+          !startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-image.sarif
+          category: trivy-image
+
+      - name: Upload Trivy config SARIF to GitHub Security
+        if: >-
+          !startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-config.sarif
+          category: trivy-config
 
   build-and-push:
     name: Build & Push GHCR Image
