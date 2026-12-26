@@ -50,12 +50,12 @@ def valid_scale_factor(factor: float | None) -> bool:
 
 
 def _parse_fraction_token(s: str) -> float | None:
-    if m := re.fullmatch(r"(\d+)[ \t]*([¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚])", s):
+    if m := re.fullmatch(r"(\d{1,8})[ \t]{0,4}([¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚])", s):
         return int(m.group(1)) + UNICODE_FRACS[m.group(2)]
-    if m := re.fullmatch(r"(\d+)(?:[ \t]+|-)(\d+)/(\d+)", s):
+    if m := re.fullmatch(r"(\d{1,8})(?:[ \t]{1,4}|-)(\d{1,8})/(\d{1,8})", s):
         denom = int(m.group(3))
         return int(m.group(1)) + (int(m.group(2)) / denom) if denom > 0 else None
-    if m := re.fullmatch(r"(\d+)/(\d+)", s):
+    if m := re.fullmatch(r"(\d{1,8})/(\d{1,8})", s):
         denom = int(m.group(2))
         return int(m.group(1)) / denom if denom > 0 else None
     return None

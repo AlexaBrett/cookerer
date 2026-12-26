@@ -47,12 +47,12 @@ _REVERSED_CONVERSION_RE = re.compile(
     re.IGNORECASE,
 )
 _TEMP_RANGE_OR_SINGLE_RE = re.compile(
-    r"(?<![\w°.])(?<!\d/)(?P<n1>-?\d+(?:\.\d+)?)"
-    r"(?:[ \t]*(?:°[ \t]*)?(?:(?P<u1_dash>[cf])[ \t]*)?[-–—][ \t]*(?P<n2_dash>-?\d+(?:\.\d+)?)"
-    r"|(?:[ \t]+(?:°[ \t]*)?(?:(?P<u1_sp>[cf])[ \t]+)?|°[ \t]*(?:(?P<u1_deg>[cf])[ \t]+)?|(?P<u1_bare>[cf])[ \t]+)to[ \t]+(?P<n2_to>-?\d+(?:\.\d+)?))?"
-    r"(?:[ \t]*°[ \t]*(?P<u2_deg>c|f)|[ \t]*(?:degrees?|deg\.?)[ \t]*(?P<u2_word>c|f|celsius|fahrenheit|centigrade)|"
-    r"[ \t]+(?P<u2_full>celsius|fahrenheit|centigrade)|"
-    r"[ \t]*(?P<u2_bare>c|f)(?=[ \t]+(?:to|in|into)[ \t]+(?:°[ \t]*)?(?P<u2_target>c|f|celsius|fahrenheit)\b))\b",
+    r"(?<![\w°.])(?<!\d/)(?P<n1>-?\d{1,5}(?:\.\d{1,4})?)"
+    r"(?:[ \t]{0,4}(?:°[ \t]{0,4})?(?:(?P<u1_dash>[cf])[ \t]{0,4})?[-–—][ \t]{0,4}(?P<n2_dash>-?\d{1,5}(?:\.\d{1,4})?)"
+    r"|(?:[ \t]{1,4}(?:°[ \t]{0,4})?(?:(?P<u1_sp>[cf])[ \t]{1,4})?|°[ \t]{0,4}(?:(?P<u1_deg>[cf])[ \t]{1,4})?|(?P<u1_bare>[cf])[ \t]{1,4})to[ \t]{1,4}(?P<n2_to>-?\d{1,5}(?:\.\d{1,4})?))?"
+    r"(?:[ \t]{0,4}°[ \t]{0,4}(?P<u2_deg>c|f)|[ \t]{0,4}(?:degrees?|deg\.?)[ \t]{0,4}(?P<u2_word>c|f|celsius|fahrenheit|centigrade)|"
+    r"[ \t]{1,4}(?P<u2_full>celsius|fahrenheit|centigrade)|"
+    r"[ \t]{0,4}(?P<u2_bare>c|f)(?=[ \t]{1,4}(?:to|in|into)[ \t]{1,4}(?:°[ \t]{0,4})?(?P<u2_target>c|f|celsius|fahrenheit)\b))\b",
     re.IGNORECASE,
 )
 
