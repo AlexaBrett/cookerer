@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Python FastAPI runtime serving API + built SPA
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="Cookerer" \
