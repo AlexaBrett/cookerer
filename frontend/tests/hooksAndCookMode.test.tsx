@@ -115,6 +115,8 @@ describe('useStreamingChat', () => {
         async (handlers) => {
           handlers.onStart?.(confirmedUser, { active_version_number: 1, versions_count: 1, diffs_count: 0, notes_count: 0 });
           handlers.onStatus?.('Thinking...');
+          handlers.onThought?.('Checking fat content ');
+          handlers.onThought?.('of heavy cream.');
           handlers.onToken('Use crème ');
           handlers.onToken('fraîche.');
           handlers.onDone(assistantMsg);
@@ -124,8 +126,13 @@ describe('useStreamingChat', () => {
     });
     expect(completed).toBe(true);
     expect(result.current.isStreaming).toBe(false);
+    expect(result.current.streamingThought).toBe('');
+    expect(result.current.thoughtsByMessageId).toEqual({ a1: 'Checking fat content of heavy cream.' });
     expect(result.current.messages).toEqual([confirmedUser, assistantMsg]);
     expect(onDone).toHaveBeenCalledWith(assistantMsg, confirmedUser, expect.objectContaining({ active_version_number: 1 }));
+
+    act(() => result.current.reset());
+    expect(result.current.thoughtsByMessageId).toEqual({});
   });
 
   it('rolls back failed and aborted turns while keeping prior history intact', async () => {

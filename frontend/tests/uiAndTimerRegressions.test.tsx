@@ -4,7 +4,7 @@ import { MantineProvider } from '@mantine/core';
 import { ModalsProvider, modals } from '@mantine/modals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api/client';
-import { ChatPanel } from '../src/components/ChatPanel';
+import { ChatPanel, type ChatPanelProps } from '../src/components/ChatPanel';
 import { CookModeView } from '../src/components/CookModeView';
 import { CookChatDrawer } from '../src/components/cook/CookChatDrawer';
 import { CookPrepStage } from '../src/components/cook/CookPrepStage';
@@ -301,6 +301,55 @@ describe('UI accessibility & busy-state regressions', () => {
     } finally {
       await act(async () => { releaseEof?.(); });
     }
+  });
+
+  it('ChatPanel shows live Gemini thought summaries while thinking, auto-collapses when answer arrives, and keeps a toggle on completion', () => {
+    const userMsg: ChatMessageOut = { id: 'u1', recipe_id: 'r1', version_id: 'v1', role: 'user', content: 'Cream swap?', model_used: '', created_at: '2026-01-01T00:00:00Z' };
+    const assistantMsg: ChatMessageOut = { id: 'a1', recipe_id: 'r1', version_id: 'v1', role: 'assistant', content: 'Use crème fraîche.', model_used: 'gemini-2.5-flash', created_at: '2026-01-01T00:00:01Z' };
+
+    const renderState = (props: Partial<ChatPanelProps>) => (
+      <MantineProvider theme={theme}>
+        <ChatPanel
+          messages={[userMsg]}
+          contextSummary={null}
+          streamingText=""
+          streamingThought=""
+          isStreaming={true}
+          error={null}
+          onSend={async () => {}}
+          onClear={() => {}}
+          {...props}
+        />
+      </MantineProvider>
+    );
+
+    // 1. Live thinking phase: thought summary is expanded and visible
+    const { container, rerender } = render(renderState({ streamingThought: '**Evaluating cream swap**\nComparing fat ratios.' }));
+    const thinkingBtn = screen.getByRole('button', { name: /Thinking\.\.\./i });
+    expect(thinkingBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/Comparing fat ratios\./i)).toBeTruthy();
+
+    // 2. Answer starts streaming: thought panel auto-collapses to "Thought process"
+    rerender(renderState({ streamingThought: '**Evaluating cream swap**\nComparing fat ratios.', streamingText: 'Use crème fraîche.' }));
+    const collapsedBtn = screen.getByRole('button', { name: /Thought process/i });
+    expect(collapsedBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(/Comparing fat ratios\./i)).toBeNull();
+    expect(screen.getByText(/Use crème fraîche\./i)).toBeTruthy();
+
+    // 3. Stream completes: thought summary stays accessible via collapsed toggle and is never spoken by aria-live
+    rerender(renderState({
+      messages: [userMsg, assistantMsg],
+      isStreaming: false,
+      streamingText: '',
+      streamingThought: '',
+      thoughtsByMessageId: { a1: '**Evaluating cream swap**\nComparing fat ratios.' },
+    }));
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe('Use crème fraîche.');
+    const doneToggle = screen.getByRole('button', { name: /Thought process/i });
+    expect(doneToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(doneToggle);
+    expect(doneToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/Comparing fat ratios\./i)).toBeTruthy();
   });
 
   it('ImportSourceForm blocks form submit and disables inputs while parsing, keeping Skip AI clickable', () => {

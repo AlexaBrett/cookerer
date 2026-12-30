@@ -52,6 +52,7 @@ const uploadRawImage = <T>(path: string, file: File, signal?: AbortSignal) =>
 export interface StreamChatCallbacks {
   onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
   onStatus?: (status: string | null) => void;
+  onThought?: (thought: string) => void;
   onToken: (token: string) => void;
   onDone?: (assistantMessage: ChatMessageOut) => void;
   onError?: (error: string) => void;
@@ -80,6 +81,19 @@ function handleDoneEvent(evt: Record<string, unknown>, callbacks: StreamChatCall
   return true;
 }
 
+function handleStatusEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
+}
+
+function handleThoughtEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  if (typeof evt.thought === 'string' && evt.thought) callbacks.onThought?.(evt.thought);
+}
+
+function handleErrorEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): true {
+  callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.');
+  return true;
+}
+
 function parseSseEvent(line: string): Record<string, unknown> | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('data:')) return null;
@@ -99,12 +113,26 @@ function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: 
   if (signal?.aborted) return false;
   const evt = parseSseEvent(line);
   if (!evt) return false;
-  if (evt.type === 'start') handleStartEvent(evt, callbacks);
-  else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
-  else if (evt.type === 'token') callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
-  else if (evt.type === 'done') return handleDoneEvent(evt, callbacks);
-  else if (evt.type === 'error') { callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.'); return true; }
-  return false;
+  switch (evt.type) {
+    case 'start':
+      handleStartEvent(evt, callbacks);
+      return false;
+    case 'status':
+      handleStatusEvent(evt, callbacks);
+      return false;
+    case 'thought':
+      handleThoughtEvent(evt, callbacks);
+      return false;
+    case 'token':
+      callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
+      return false;
+    case 'done':
+      return handleDoneEvent(evt, callbacks);
+    case 'error':
+      return handleErrorEvent(evt, callbacks);
+    default:
+      return false;
+  }
 }
 
 function dispatchLines(lines: string[], callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {

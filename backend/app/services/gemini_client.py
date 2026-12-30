@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from app.services.llm_http import (
     LLMError,
+    ThoughtDelta,
     check_connection_from_lister,
     check_stream_completed,
     parse_structured_json,
@@ -63,18 +64,18 @@ def _resolve_audio_mime_type(audio_path: Path) -> str:
     return guessed if guessed and guessed.startswith(("audio/", "video/")) else "audio/mpeg"
 
 
-def _join_non_thought_parts(parts: Any) -> str:
+def _join_parts(parts: Any, *, thought: bool) -> str:
     if not isinstance(parts, list):
         return ""
     return "".join(
         p["text"]
         for p in parts
-        if isinstance(p, dict) and not p.get("thought") and isinstance(p.get("text"), str) and p["text"]
+        if isinstance(p, dict) and bool(p.get("thought")) is thought and isinstance(p.get("text"), str) and p["text"]
     )
 
 
-def _extract_candidate_text(payload: dict[str, Any]) -> tuple[str, str | None]:
-    """Extract non-thought text and finishReason from a Gemini GenerateContentResponse."""
+def _extract_candidate_parts(payload: dict[str, Any]) -> tuple[str, str, str | None]:
+    """Extract (thought_text, answer_text, finishReason) from a Gemini GenerateContentResponse."""
     if err := payload.get("error"):
         raise GeminiError(f"Gemini API error: {err.get('message') if isinstance(err, dict) else err}")
     if isinstance(fb := payload.get("promptFeedback"), dict) and fb.get("blockReason"):
@@ -82,11 +83,17 @@ def _extract_candidate_text(payload: dict[str, Any]) -> tuple[str, str | None]:
 
     candidates = payload.get("candidates")
     if not isinstance(candidates, list) or not candidates:
-        return "", None
+        return "", "", None
     cand = candidates[0] if isinstance(candidates[0], dict) else {}
     parts = cand["content"].get("parts") if isinstance(cand.get("content"), dict) else []
     finish = cand.get("finishReason")
-    return _join_non_thought_parts(parts), str(finish) if finish else None
+    return _join_parts(parts, thought=True), _join_parts(parts, thought=False), str(finish) if finish else None
+
+
+def _extract_candidate_text(payload: dict[str, Any]) -> tuple[str, str | None]:
+    """Extract non-thought text and finishReason from a Gemini GenerateContentResponse."""
+    _, answer_text, finish = _extract_candidate_parts(payload)
+    return answer_text, finish
 
 
 def _check_complete_finish_reason(finish_reason: str | None, context: str) -> None:
@@ -97,7 +104,11 @@ def _check_complete_finish_reason(finish_reason: str | None, context: str) -> No
 
 
 def _to_gemini_payload(
-    messages: list[dict[str, str]], *, temperature: float, response_schema: dict[str, Any] | None = None
+    messages: list[dict[str, str]],
+    *,
+    temperature: float,
+    response_schema: dict[str, Any] | None = None,
+    include_thoughts: bool = False,
 ) -> dict[str, Any]:
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
@@ -121,6 +132,8 @@ def _to_gemini_payload(
     gen_config: dict[str, Any] = {"temperature": temperature}
     if response_schema is not None:
         gen_config.update(responseMimeType="application/json", responseJsonSchema=response_schema)
+    elif include_thoughts:
+        gen_config["thinkingConfig"] = {"includeThoughts": True}
     body: dict[str, Any] = {"contents": contents, "generationConfig": gen_config}
     if system_parts:
         body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
@@ -191,23 +204,26 @@ async def chat_structured(
     return parse_structured_json(content_text, response_model, error_cls=GeminiError, label="Gemini")
 
 
-async def chat_stream(
+def _is_unsupported_thinking_error(exc: GeminiError) -> bool:
+    msg = str(exc).lower()
+    return "http 400" in msg and any(k in msg for k in ("thinking", "thought"))
+
+
+async def _iter_gemini_sse(
+    url: str,
     api_key: str,
-    model: str,
-    messages: list[dict[str, str]],
-    temperature: float = 0.6,
+    body: dict[str, Any],
     *,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[str]:
-    """Stream text tokens from Gemini streamGenerateContent?alt=sse."""
-    key, model_id = _require_key_and_model(api_key, model)
+    include_thoughts: bool,
+    transport: httpx.AsyncBaseTransport | None,
+) -> AsyncIterator[str | ThoughtDelta]:
     saw_finish = yielded_any = False
 
     async with contextlib.aclosing(
         stream_sse_json(
-            f"{GEMINI_API_BASE}/models/{model_id}:streamGenerateContent?alt=sse",
-            headers=_headers(key),
-            body=_to_gemini_payload(messages, temperature=temperature),
+            url,
+            headers=_headers(api_key),
+            body=body,
             timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
             label="Gemini API",
             error_cls=GeminiError,
@@ -215,7 +231,10 @@ async def chat_stream(
         )
     ) as events:
         async for chunk in events:
-            token_text, finish_reason = _extract_candidate_text(chunk)
+            thought_text, token_text, finish_reason = _extract_candidate_parts(chunk)
+            if include_thoughts and thought_text:
+                yielded_any = True
+                yield ThoughtDelta(thought_text)
             if token_text:
                 yielded_any = True
                 yield token_text
@@ -225,6 +244,40 @@ async def chat_stream(
                     raise GeminiError(f"Gemini stopped early ({finish_reason}).")
 
     check_stream_completed(saw_finish, yielded_any, label="Gemini stream", error_cls=GeminiError)
+
+
+async def chat_stream(
+    api_key: str,
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float = 0.6,
+    *,
+    include_thoughts: bool = False,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[str | ThoughtDelta]:
+    """Stream text tokens (and optional thought summaries) from Gemini streamGenerateContent?alt=sse."""
+    key, model_id = _require_key_and_model(api_key, model)
+    url = f"{GEMINI_API_BASE}/models/{model_id}:streamGenerateContent?alt=sse"
+    body = _to_gemini_payload(messages, temperature=temperature, include_thoughts=include_thoughts)
+    emitted = False
+    try:
+        async with contextlib.aclosing(
+            _iter_gemini_sse(url, key, body, include_thoughts=include_thoughts, transport=transport)
+        ) as items:
+            async for item in items:
+                emitted = True
+                yield item
+        return
+    except GeminiError as exc:
+        if not (include_thoughts and not emitted and _is_unsupported_thinking_error(exc)):
+            raise
+
+    fallback_body = _to_gemini_payload(messages, temperature=temperature, include_thoughts=False)
+    async with contextlib.aclosing(
+        _iter_gemini_sse(url, key, fallback_body, include_thoughts=False, transport=transport)
+    ) as items:
+        async for item in items:
+            yield item
 
 
 def _read_inline_audio_file(audio_path: Path) -> bytes:

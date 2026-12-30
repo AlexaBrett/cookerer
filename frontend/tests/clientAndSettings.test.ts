@@ -83,6 +83,7 @@ describe('API client, settingsForm, and timerState', () => {
         makeSseStream([
           'data: {"type":"start","user_message":{"id":"u1","role":"user","content":"hi"},"context_summary":{"active_version_number":1}}\n',
           'data: {"type":"status","status":"Thinking..."}\n',
+          'data: {"type":"thought","thought":"Checking ingredients..."}\n',
           'data: {"type":"token","to',
           'ken":"Hello "}\ndata: {"type":"token","token":"chef"}\n',
           'data: {"type":"done","assistant_message":{"id":"a1","role":"assistant","content":"Hello chef"}}\n',
@@ -94,20 +95,23 @@ describe('API client, settingsForm, and timerState', () => {
     const events: {
       started: { u: ChatMessageOut; s: ChatContextSummary } | null;
       statuses: (string | null)[];
+      thoughts: string[];
       tokens: string[];
       done: ChatMessageOut | null;
       error: string | null;
-    } = { started: null, statuses: [], tokens: [], done: null, error: null };
+    } = { started: null, statuses: [], thoughts: [], tokens: [], done: null, error: null };
 
     await api.streamChat('r1', { message: 'hi' }, {
       onStart: (u, s) => { events.started = { u, s }; },
       onStatus: (st) => { events.statuses.push(st); },
+      onThought: (th) => { events.thoughts.push(th); },
       onToken: (t) => { events.tokens.push(t); },
       onDone: (a) => { events.done = a; },
       onError: (e) => { events.error = e; },
     });
     expect(events.started?.u.id).toBe('u1');
     expect(events.statuses).toEqual(['Thinking...']);
+    expect(events.thoughts).toEqual(['Checking ingredients...']);
     expect(events.tokens.join('')).toBe('Hello chef');
     expect(events.done?.id).toBe('a1');
     expect(events.error).toBeNull();

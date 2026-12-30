@@ -9,7 +9,9 @@ export function useStreamingChat() {
   const [messages, setMessages] = useState<ChatMessageOut[]>([]);
   const [contextSummary, setContextSummary] = useState<ChatContextSummary | null>(null);
   const [streamingText, setStreamingText] = useState('');
+  const [streamingThought, setStreamingThought] = useState('');
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [thoughtsByMessageId, setThoughtsByMessageId] = useState<Record<string, string>>({});
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,6 +26,7 @@ export function useStreamingChat() {
     isStreamingRef.current = false;
     setIsStreaming(false);
     setStreamingText('');
+    setStreamingThought('');
     setStreamingStatus(null);
   }, []);
 
@@ -31,6 +34,7 @@ export function useStreamingChat() {
     abort();
     setMessages([]);
     setContextSummary(null);
+    setThoughtsByMessageId({});
     setError(null);
   }, [abort]);
 
@@ -51,6 +55,7 @@ export function useStreamingChat() {
       isStreamingRef.current = true;
       setIsStreaming(true);
       setStreamingText('');
+      setStreamingThought('');
       setStreamingStatus(null);
 
       const optimisticId = `temp-${Date.now()}-${++optimisticSeqRef.current}`;
@@ -59,6 +64,7 @@ export function useStreamingChat() {
         { id: optimisticId, recipe_id: recipeId, version_id: versionId, role: 'user', content: message, model_used: '', created_at: new Date().toISOString() },
       ]);
       let completed = false;
+      let thoughtBuffer = '';
       let confirmedUserMsg: ChatMessageOut | undefined;
       let confirmedSummary: ChatContextSummary | undefined;
 
@@ -73,6 +79,12 @@ export function useStreamingChat() {
               setMessages((prev) => prev.map((m) => (m.id === optimisticId ? userMsg : m)));
             },
             onStatus: (status) => !controller.signal.aborted && setStreamingStatus(status),
+            onThought: (thought) => {
+              if (controller.signal.aborted) return;
+              setStreamingStatus(null);
+              thoughtBuffer += thought;
+              setStreamingThought((prev) => prev + thought);
+            },
             onToken: (tok) => {
               if (controller.signal.aborted) return;
               setStreamingStatus(null);
@@ -81,12 +93,17 @@ export function useStreamingChat() {
             onDone: (assistantMsg) => {
               if (controller.signal.aborted) return;
               completed = true;
+              const finalThought = thoughtBuffer.trim();
               if (abortRef.current === controller) {
                 abortRef.current = null;
                 isStreamingRef.current = false;
                 setIsStreaming(false);
                 setStreamingText('');
+                setStreamingThought('');
                 setStreamingStatus(null);
+              }
+              if (finalThought) {
+                setThoughtsByMessageId((prev) => ({ ...prev, [assistantMsg.id]: finalThought }));
               }
               setMessages((prev) => [...prev, assistantMsg]);
               onAssistantDone?.(assistantMsg, confirmedUserMsg, confirmedSummary);
@@ -108,6 +125,7 @@ export function useStreamingChat() {
           isStreamingRef.current = false;
           setIsStreaming(false);
           setStreamingText('');
+          setStreamingThought('');
           setStreamingStatus(null);
         }
       }
@@ -123,7 +141,9 @@ export function useStreamingChat() {
     contextSummary,
     setContextSummary,
     streamingText,
+    streamingThought,
     streamingStatus,
+    thoughtsByMessageId,
     isStreaming,
     isStreamingRef,
     error,

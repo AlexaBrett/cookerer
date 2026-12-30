@@ -9,6 +9,8 @@ import pytest
 import app.config as config_module
 from app.schemas import PrepTaskItem, RecipeData
 from app.services import gemini_client, social_extractor
+from app.services.llm_http import ThoughtDelta
+from tests.conftest import parse_sse_events
 
 
 def test_normalize_model_id_and_api_key_validation():
@@ -51,6 +53,20 @@ def test_to_gemini_payload_merges_turns_and_handles_leading_assistant():
     roles = [c["role"] for c in body["contents"]]
     assert roles == ["user", "model", "user", "model"]
     assert [p["text"] for p in body["contents"][2]["parts"]] == ["First", "Second"]
+    assert "thinkingConfig" not in body["generationConfig"]
+
+    thought_body = gemini_client._to_gemini_payload(
+        [{"role": "user", "content": "Think through this"}], temperature=0.6, include_thoughts=True
+    )
+    assert thought_body["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}
+
+    schema_body = gemini_client._to_gemini_payload(
+        [{"role": "user", "content": "Extract"}],
+        temperature=0.1,
+        response_schema={"type": "object"},
+        include_thoughts=True,
+    )
+    assert "thinkingConfig" not in schema_body["generationConfig"]
 
 
 @pytest.mark.asyncio
@@ -216,6 +232,87 @@ async def test_gemini_chat_stream_multiline_sse_thoughts_array_error_and_truncat
             transport=trunc_transport,
         ):
             pass
+
+
+@pytest.mark.asyncio
+async def test_gemini_chat_stream_include_thoughts_and_unsupported_model_fallback():
+    # 1. include_thoughts=True sends thinkingConfig.includeThoughts and emits ThoughtDelta + text parts in order
+    captured_bodies: list[dict] = []
+    sse_with_thoughts = (
+        'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"**Checking ingredients**\\nLooking at cream."}]}}]}\n\n'
+        'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":" Ready."},{"text":"Swap cream "}]}}]}\n\n'
+        'data: {"candidates":[{"content":{"parts":[{"text":"for crème fraîche."}]}, "finishReason":"STOP"}]}\n\n'
+    )
+
+    def thoughts_handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, text=sse_with_thoughts, headers={"content-type": "text/event-stream"})
+
+    items = [
+        item
+        async for item in gemini_client.chat_stream(
+            api_key="AIzaKey",
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "Cream swap?"}],
+            include_thoughts=True,
+            transport=httpx.MockTransport(thoughts_handler),
+        )
+    ]
+    assert captured_bodies[0]["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}
+    assert items == [
+        ThoughtDelta("**Checking ingredients**\nLooking at cream."),
+        ThoughtDelta(" Ready."),
+        "Swap cream ",
+        "for crème fraîche.",
+    ]
+
+    # 2. Models that reject thinkingConfig with HTTP 400 retry cleanly without thinkingConfig
+    fallback_bodies: list[dict] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fallback_bodies.append(body)
+        if "thinkingConfig" in body.get("generationConfig", {}):
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Thinking is not enabled for this model."}},
+            )
+        sse_plain = 'data: {"candidates":[{"content":{"parts":[{"text":"Works on 2.0!"}]},"finishReason":"STOP"}]}\n\n'
+        return httpx.Response(200, text=sse_plain, headers={"content-type": "text/event-stream"})
+
+    fallback_items = [
+        item
+        async for item in gemini_client.chat_stream(
+            api_key="AIzaKey",
+            model="gemini-2.0-flash",
+            messages=[{"role": "user", "content": "Hi"}],
+            include_thoughts=True,
+            transport=httpx.MockTransport(fallback_handler),
+        )
+    ]
+    assert len(fallback_bodies) == 2
+    assert fallback_bodies[0]["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}
+    assert "thinkingConfig" not in fallback_bodies[1]["generationConfig"]
+    assert fallback_items == ["Works on 2.0!"]
+
+    # 3. Unrelated HTTP 400 (not thinking-related) does not retry
+    bad_req_calls = 0
+
+    def bad_req_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal bad_req_calls
+        bad_req_calls += 1
+        return httpx.Response(400, json={"error": {"message": "API key not valid."}})
+
+    with pytest.raises(gemini_client.GeminiError, match="API key not valid"):
+        async for _ in gemini_client.chat_stream(
+            api_key="AIzaKey",
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "Hi"}],
+            include_thoughts=True,
+            transport=httpx.MockTransport(bad_req_handler),
+        ):
+            pass
+    assert bad_req_calls == 1
 
 
 @pytest.mark.asyncio
@@ -414,8 +511,13 @@ def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(monkeypa
                 )
             return rm(prep_tasks=[PrepTaskItem(text="Zest 1 lemon and measure orzo.")])
 
+        seen_chat_messages: list[list[dict[str, str]]] = []
+
         async def fake_stream(**kwargs):
             assert kwargs["api_key"] == "AIzaUserSavedKey"
+            assert kwargs["include_thoughts"] is True
+            seen_chat_messages.append(list(kwargs["messages"]))
+            yield ThoughtDelta("**Evaluating toppings**\nChecking lemon orzo pairings.")
             yield "Try adding toasted pine nuts!"
 
         monkeypatch.setattr(gemini_client, "list_models", fake_list_models)
@@ -456,7 +558,20 @@ def test_api_gemini_settings_health_ingest_chat_draft_and_prep_workflow(monkeypa
 
         r_chat = client.post(f"/api/recipes/{rid}/chat", json={"message": "What topping?"})
         assert r_chat.status_code == 200
-        assert "Try adding toasted pine nuts!" in r_chat.text
+        chat_events = parse_sse_events(r_chat.text)
+        assert [e["thought"] for e in chat_events if e["type"] == "thought"] == [
+            "**Evaluating toppings**\nChecking lemon orzo pairings."
+        ]
+        assert [e["token"] for e in chat_events if e["type"] == "token"] == ["Try adding toasted pine nuts!"]
+        done_evt = next(e for e in chat_events if e["type"] == "done")
+        assert done_evt["assistant_message"]["content"] == "Try adding toasted pine nuts!"
+
+        # Thought summaries must never be persisted in DB history or sent back on subsequent turns
+        hist = client.get(f"/api/recipes/{rid}/chat").json()
+        assert [m["content"] for m in hist["messages"]] == ["What topping?", "Try adding toasted pine nuts!"]
+        r_chat2 = client.post(f"/api/recipes/{rid}/chat", json={"message": "Anything else?"})
+        assert r_chat2.status_code == 200
+        assert all("Evaluating toppings" not in m["content"] for m in seen_chat_messages[-1])
 
         r_draft = client.post(
             f"/api/recipes/{rid}/versions/draft",
