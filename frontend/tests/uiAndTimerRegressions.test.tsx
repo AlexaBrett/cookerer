@@ -11,6 +11,7 @@ import { CookPrepStage } from '../src/components/cook/CookPrepStage';
 import { CookStepsStage } from '../src/components/cook/CookStepsStage';
 import { TimerPill } from '../src/components/cook/CustomTimersBar';
 import { ImportSourceForm } from '../src/components/import/ImportSourceForm';
+import { RecipeDetailLeftColumn } from '../src/components/recipe/RecipeDetailLeftColumn';
 import { RecipeEditor } from '../src/components/RecipeEditor';
 import { MobileShareCard } from '../src/components/settings/MobileShareCard';
 import { confirmAction, ParityWarningBanner } from '../src/components/ui';
@@ -19,8 +20,10 @@ import { useProviderTest } from '../src/hooks/useProviderTest';
 import { useStreamingChat } from '../src/hooks/useStreamingChat';
 import { SettingsPage } from '../src/pages/SettingsPage';
 import { theme } from '../src/theme';
-import type { ChatMessageOut, RecipeData, SettingsOut } from '../src/types/recipe';
+import type { ChatMessageOut, RecipeData, RecipeDetailOut, SettingsOut, VersionDetailOut } from '../src/types/recipe';
+import { buildPrepAsYouGoPlan, groupInlinePrepTasks, groupPrepTasksByBowl } from '../src/utils/prepBowls';
 import { useMiseEnPlacePreference } from '../src/utils/prepModePreference';
+import { groupIngredients } from '../src/utils/recipeHelpers';
 import { makeCookStepsStageProps } from './renderCookStepsStage';
 
 afterEach(() => {
@@ -699,5 +702,107 @@ describe('UI accessibility & busy-state regressions', () => {
 
     view.rerender(renderView(false));
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it('RecipeDetailLeftColumn renders Prepare First below Method and toggles its collapsible body', async () => {
+    const recipeData: RecipeData = {
+      ...SAMPLE_RECIPE,
+      prep_tasks: [
+        { id: 'p1', text: 'Mince 2 cloves garlic', bowl: 'Bowl A: Aromatics', ingredient_ids: [] },
+      ],
+    };
+    const activeVer: VersionDetailOut = {
+      id: 'v1',
+      recipe_id: 'r1',
+      version_number: 1,
+      parent_version_id: null,
+      label: 'Original',
+      change_summary: '',
+      created_at: '2026-01-01T00:00:00Z',
+      data: recipeData,
+      diff_from_parent: null,
+    };
+    const detail: RecipeDetailOut = {
+      id: 'r1',
+      title: recipeData.title,
+      description: '',
+      source_type: 'paste',
+      source_url: null,
+      source_raw: '',
+      image_url: null,
+      current_version_id: 'v1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      active_version: activeVer,
+      versions: [],
+      notes: [],
+    };
+    const prepBowlData = groupPrepTasksByBowl(recipeData.prep_tasks);
+    const prepAsYouGoPlan = buildPrepAsYouGoPlan(recipeData.prep_tasks, recipeData.steps);
+    const onGeneratePrep = vi.fn();
+
+    render(
+      <MantineProvider theme={theme}>
+        <RecipeDetailLeftColumn
+          detail={detail}
+          activeVer={activeVer}
+          parentVer={null}
+          safeSourceUrl={null}
+          derived={{
+            scaledData: recipeData,
+            groupedIngredients: groupIngredients(recipeData.ingredients),
+            prepBowlData,
+            prepAsYouGoPlan,
+            upfrontInlineGroups: groupInlinePrepTasks(prepAsYouGoPlan.upfrontTasks, prepAsYouGoPlan.bowlBadgeByTaskId),
+          }}
+          scale={{ factor: 1, onChange: () => {}, onDraft: () => {} }}
+          view={{ miseEnPlaceEnabled: true, useCookbookProse: false, showInlineDiff: false, showRawSource: false, onToggleRawSource: () => {} }}
+          actions={{
+            thumbAction: null,
+            generatingPrep: false,
+            syncingModes: false,
+            onSetActionError: () => {},
+            onUploadPhoto: () => {},
+            onFetchSourcePhoto: () => {},
+            onFetchUrlPhoto: () => {},
+            onRemovePhoto: () => {},
+            onAbortThumbnail: () => {},
+            onGeneratePrep,
+            onSyncStaleMode: () => {},
+            onOpenCookMode: () => {},
+          }}
+        />
+      </MantineProvider>
+    );
+
+    const methodHeading = screen.getByRole('heading', { name: 'Method' });
+    const prepHeading = screen.getByRole('heading', { name: /^Prepare First/ });
+    expect(methodHeading.compareDocumentPosition(prepHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const toggleButton = within(prepHeading).getByRole('button');
+    expect(toggleButton.className).toContain('cursor-pointer');
+    expect(toggleButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Mince 2 cloves garlic')).toBeNull();
+
+    fireEvent.click(toggleButton);
+    expect(toggleButton.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Mince 2 cloves garlic')).not.toBeNull();
+
+    fireEvent.click(toggleButton);
+    expect(toggleButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Mince 2 cloves garlic')).toBeNull();
+
+    expect(screen.queryByRole('menuitem', { name: "Something doesn't look right?" })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare First options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: "Something doesn't look right?" }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('How Prepare First generation works')).not.toBeNull();
+    expect(onGeneratePrep).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Regenerate with AI' }));
+    expect(onGeneratePrep).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(toggleButton.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Mince 2 cloves garlic')).not.toBeNull();
   });
 });

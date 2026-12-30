@@ -87,20 +87,6 @@ export function RecipeDetailLeftColumn({
         onDraftScaled={scale.onDraft}
       />
 
-      {view.miseEnPlaceEnabled && (
-        <PrepareFirstCard
-          data={data}
-          groups={derived.prepBowlData.groups}
-          hasBowls={derived.prepBowlData.hasBowls}
-          scaleFactor={scale.factor}
-          generatingPrep={actions.generatingPrep}
-          syncingModes={actions.syncingModes}
-          onGenerate={actions.onGeneratePrep}
-          onSyncFromCookbook={() => actions.onSyncStaleMode('cookbook')}
-          onOpenCookMode={actions.onOpenCookMode}
-        />
-      )}
-
       <RecipeMethodCard
         data={data}
         scaleFactor={scale.factor}
@@ -114,6 +100,20 @@ export function RecipeDetailLeftColumn({
         onGenerate={actions.onGeneratePrep}
         onSyncFromPrep={() => actions.onSyncStaleMode('mise_en_place')}
       />
+
+      {view.miseEnPlaceEnabled && (
+        <PrepareFirstCard
+          data={data}
+          groups={derived.prepBowlData.groups}
+          hasBowls={derived.prepBowlData.hasBowls}
+          scaleFactor={scale.factor}
+          generatingPrep={actions.generatingPrep}
+          syncingModes={actions.syncingModes}
+          onGenerate={actions.onGeneratePrep}
+          onSyncFromCookbook={() => actions.onSyncStaleMode('cookbook')}
+          onOpenCookMode={actions.onOpenCookMode}
+        />
+      )}
 
       {detail.source_raw && (
         <Paper withBorder className="bg-white/75 px-5 py-3">
