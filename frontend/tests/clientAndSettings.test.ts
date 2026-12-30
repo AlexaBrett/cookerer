@@ -295,6 +295,13 @@ describe('API client, settingsForm, and timerState', () => {
     expect(geminiPayload.gemini_api_key).toBe('AIza123');
     expect(geminiPayload.whisper_api_key).toBe('gsk_123');
     expect(geminiPayload.whisper_model).toBe('whisper-large-v3-turbo');
+    expect('anthropic_thinking_budget' in geminiPayload).toBe(false);
+
+    const claudeForm = toFormValues({ ...settings, llm_provider: 'anthropic', anthropic_thinking_budget: 4096 });
+    expect(claudeForm.anthropicThinkingBudget).toBe(4096);
+    const claudePayload = buildSettingsPayload({ ...claudeForm, anthropicThinkingBudget: 2048 });
+    expect(claudePayload.llm_provider).toBe('anthropic');
+    expect(claudePayload.anthropic_thinking_budget).toBe(2048);
   });
 
   it('timerState helpers format, clamp, toggle, and tick kitchen timers deterministically', () => {

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.services.llm_http import (
     HTTP_IO_ERRORS,
     LLMError,
+    ThoughtDelta,
     check_connection_from_lister,
     extract_api_error_message,
     parse_structured_json,
@@ -115,8 +116,8 @@ async def chat_stream(
     temperature: float = 0.6,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[str]:
-    """Stream tokens from Ollama /api/chat, checking mid-stream errors and clean completion."""
+) -> AsyncIterator[str | ThoughtDelta]:
+    """Stream tokens (and thinking deltas when emitted) from Ollama /api/chat."""
     safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
     client_kwargs = make_client_kwargs(httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport)
     payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
@@ -135,8 +136,11 @@ async def chat_stream(
                         continue
                     if chunk.get("error"):
                         raise OllamaError(f"Ollama error: {chunk['error']}")
-                    if isinstance(msg := chunk.get("message"), dict) and isinstance(token := msg.get("content"), str) and token:
-                        yield token
+                    if isinstance(msg := chunk.get("message"), dict):
+                        if isinstance(thinking := msg.get("thinking"), str) and thinking:
+                            yield ThoughtDelta(thinking)
+                        if isinstance(token := msg.get("content"), str) and token:
+                            yield token
                     if chunk.get("done"):
                         saw_done = True
                         break

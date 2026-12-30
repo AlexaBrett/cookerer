@@ -218,6 +218,7 @@ export interface SettingsUpdatePayload {
   openai_model?: string;
   anthropic_api_key?: string;
   anthropic_model?: string;
+  anthropic_thinking_budget?: number;
   whisper_base_url?: string;
   whisper_api_key?: string;
   whisper_model?: string;

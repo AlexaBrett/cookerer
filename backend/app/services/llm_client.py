@@ -66,8 +66,13 @@ async def chat_stream(
             include_thoughts=True,
         )
     elif config.provider == "anthropic":
+        kwargs = {"thinking_budget": config.anthropic_thinking_budget} if config.anthropic_thinking_budget > 0 else {}
         stream = anthropic_client.chat_stream(
-            api_key=config.anthropic_api_key, model=config.anthropic_model, messages=messages, temperature=temperature
+            api_key=config.anthropic_api_key,
+            model=config.anthropic_model,
+            messages=messages,
+            temperature=temperature,
+            **kwargs,
         )
     elif config.provider == "openai_compatible":
         stream = openai_compat_client.chat_stream(
