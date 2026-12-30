@@ -1,5 +1,6 @@
-import { Alert, Badge, Button, Paper } from '@mantine/core';
-import { Clock, ListChecks, Sparkles } from 'lucide-react';
+import { useId, useState } from 'react';
+import { ActionIcon, Alert, Badge, Button, Modal, Paper, Popover } from '@mantine/core';
+import { ChevronDown, ChevronRight, Clock, HelpCircle, ListChecks, MoreVertical, Sparkles } from 'lucide-react';
 import type { RecipeData, StepItem } from '../../types/recipe';
 import {
   formatPrepMinutes,
@@ -26,35 +27,139 @@ interface PrepareFirstCardProps {
   onOpenCookMode: () => void;
 }
 
-export function PrepareFirstCard({
-  data, groups, hasBowls, scaleFactor = 1, generatingPrep, syncingModes, onGenerate, onSyncFromCookbook, onOpenCookMode,
-}: PrepareFirstCardProps) {
-  const scaled = isScaled(scaleFactor);
+function formatPrepSummary(groups: PrepBowlGroup[], hasBowls: boolean, taskCount: number): string | null {
+  if (taskCount === 0) return null;
+  if (hasBowls) {
+    const bowlCount = groups.filter((g) => g.bowlLetter != null).length || groups.length;
+    return `${bowlCount} ${bowlCount === 1 ? 'bowl' : 'bowls'}`;
+  }
+  return `${taskCount} ${taskCount === 1 ? 'task' : 'tasks'}`;
+}
+
+function PrepareFirstOverflowMenu({
+  hasTasks, generatingPrep, syncingModes, onOpenRegenerateModal, onGenerate,
+}: {
+  hasTasks: boolean;
+  generatingPrep: boolean;
+  syncingModes: boolean;
+  onOpenRegenerateModal: () => void;
+  onGenerate: () => void;
+}) {
+  const [opened, setOpened] = useState(false);
+  const busy = generatingPrep || syncingModes;
+
+  const handleSelect = () => {
+    setOpened(false);
+    if (hasTasks) {
+      onOpenRegenerateModal();
+    } else {
+      onGenerate();
+    }
+  };
+
   return (
-    <Paper component="section" withBorder p="md" className="space-y-3 border-sage/25 bg-sage-soft/60">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-5 w-5 text-sage" />
-          <h2 className="font-display text-lg font-semibold text-ink">Prepare First</h2>
-          {scaled && <Badge variant="light" color="terracotta" size="sm" className="font-mono">{formatScaleFactor(scaleFactor)}</Badge>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="light"
-            color="sage"
-            size="compact-xs"
-            onClick={onGenerate}
-            disabled={generatingPrep || syncingModes}
-            aria-busy={generatingPrep || undefined}
-            leftSection={<Sparkles className="h-3.5 w-3.5" />}
+    <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow={false} shadow="md" width="auto">
+      <Popover.Target>
+        <ActionIcon
+          variant="subtle"
+          color="sage"
+          size="sm"
+          aria-label="Prepare First options"
+          onClick={() => setOpened((v) => !v)}
+        >
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+        </ActionIcon>
+      </Popover.Target>
+      <Popover.Dropdown p={4} className="border-border-warm">
+        <div role="menu" aria-label="Prepare First options">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasTasks && busy}
+            onClick={handleSelect}
+            className="flex w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-ink transition hover:bg-sage-soft focus-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {generatingPrep ? 'Generating...' : data.prep_tasks.length > 0 ? 'Regenerate with AI' : 'Generate with AI'}
+            {hasTasks
+              ? <HelpCircle className="h-3.5 w-3.5 shrink-0 text-sage" aria-hidden="true" />
+              : <Sparkles className="h-3.5 w-3.5 shrink-0 text-sage" aria-hidden="true" />}
+            <span>{hasTasks ? "Something doesn't look right?" : (generatingPrep ? 'Generating...' : 'Generate with AI')}</span>
+          </button>
+        </div>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+function PrepareFirstRegenerateModal({
+  opened, generatingPrep, syncingModes, onRegenerate, onClose,
+}: {
+  opened: boolean;
+  generatingPrep: boolean;
+  syncingModes: boolean;
+  onRegenerate: () => void;
+  onClose: () => void;
+}) {
+  const busy = generatingPrep || syncingModes;
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={
+        <span className="inline-flex items-center gap-2 font-display text-lg font-semibold text-ink">
+          <HelpCircle className="h-4 w-4 shrink-0 text-sage" aria-hidden="true" />
+          <span>How Prepare First generation works</span>
+        </span>
+      }
+      size="md"
+    >
+      <div className="space-y-4">
+        <div className="space-y-2.5 text-sm leading-relaxed text-ink-soft">
+          <p>
+            Your configured AI reads this recipe&apos;s ingredients and steps, groups upfront chopping and measuring
+            into lettered prep bowls (<strong>Bowl A</strong>, <strong>Bowl B</strong>…), and tags the matching cooking
+            steps. A second check verifies that quantities and instructions still match the original recipe.
+          </p>
+          <p className="text-ink-muted">
+            If bowls look awkwardly grouped or a prep step is missing, you can have the AI take another pass. It saves
+            as a new version, so your current version stays safe in version history.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-sand pt-3">
+          <Button variant="subtle" color="ink" size="sm" onClick={onClose}>
+            Cancel
           </Button>
-          <Button color="sage" size="compact-xs" onClick={onOpenCookMode}>Start Preparing</Button>
+          <Button
+            color="sage"
+            size="sm"
+            onClick={onRegenerate}
+            disabled={busy}
+            aria-busy={generatingPrep || undefined}
+            leftSection={<Sparkles className="h-4 w-4" />}
+          >
+            {generatingPrep ? 'Generating...' : 'Regenerate with AI'}
+          </Button>
         </div>
       </div>
+    </Modal>
+  );
+}
 
-      {data.mode_sync_stale === 'mise_en_place' && (
+function PrepareFirstBody({
+  contentId, data, groups, hasBowls, isStale, generatingPrep, syncingModes, onGenerate, onSyncFromCookbook,
+}: {
+  contentId: string;
+  data: RecipeData;
+  groups: PrepBowlGroup[];
+  hasBowls: boolean;
+  isStale: boolean;
+  generatingPrep: boolean;
+  syncingModes: boolean;
+  onGenerate: () => void;
+  onSyncFromCookbook: () => void;
+}) {
+  return (
+    <div id={contentId} className="space-y-3">
+      {isStale && (
         <Alert color="yellow" role="note" p="sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>Updated in <strong>Cookbook</strong> mode — Prep Bowls &amp; steps may be out of sync.</span>
@@ -73,11 +178,99 @@ export function PrepareFirstCard({
       )}
 
       {data.prep_tasks.length === 0 ? (
-        <p className="text-xs text-sage-dark">
-          No saved prep tasks yet — click <strong>Generate with AI</strong> or launch <strong>Prepare &amp; Cook</strong> to prepare from ingredient notes.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-sage-dark">
+            No saved prep tasks yet — generate prep bowls with AI or launch <strong>Start Preparing</strong> to prepare from ingredient notes.
+          </p>
+          <Button
+            variant="light"
+            color="sage"
+            size="compact-xs"
+            onClick={onGenerate}
+            disabled={generatingPrep || syncingModes}
+            aria-busy={generatingPrep || undefined}
+            leftSection={<Sparkles className="h-3.5 w-3.5" />}
+          >
+            {generatingPrep ? 'Generating...' : 'Generate with AI'}
+          </Button>
+        </div>
       ) : (
         <PrepBowlGrid groups={groups} hasBowls={hasBowls} tasks={data.prep_tasks} />
+      )}
+    </div>
+  );
+}
+
+export function PrepareFirstCard({
+  data, groups, hasBowls, scaleFactor = 1, generatingPrep, syncingModes, onGenerate, onSyncFromCookbook, onOpenCookMode,
+}: PrepareFirstCardProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [showRegenerateModal, setShowRegenerateModal] = useState(false);
+  const contentId = useId();
+  const scaled = isScaled(scaleFactor);
+  const summaryLabel = formatPrepSummary(groups, hasBowls, data.prep_tasks.length);
+  const isStale = data.mode_sync_stale === 'mise_en_place';
+
+  const handleGenerate = () => {
+    setShowRegenerateModal(false);
+    setExpanded(true);
+    onGenerate();
+  };
+
+  return (
+    <Paper component="section" withBorder p="md" className="space-y-3 border-sage/25 bg-sage-soft/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="min-w-0 flex-1 font-display text-lg font-semibold text-ink">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            onClick={() => setExpanded((v) => !v)}
+            className="flex w-full cursor-pointer flex-wrap items-center gap-2 rounded-sm text-left hover:text-sage-dark focus-ring"
+          >
+            {expanded
+              ? <ChevronDown className="h-4 w-4 shrink-0 text-sage" aria-hidden="true" />
+              : <ChevronRight className="h-4 w-4 shrink-0 text-sage" aria-hidden="true" />}
+            <ListChecks className="h-5 w-5 shrink-0 text-sage" aria-hidden="true" />
+            <span>Prepare First</span>
+            {summaryLabel && <Badge component="span" variant="light" color="sage" size="sm" className="font-mono">{summaryLabel}</Badge>}
+            {scaled && <Badge component="span" variant="light" color="terracotta" size="sm" className="font-mono">{formatScaleFactor(scaleFactor)}</Badge>}
+            {generatingPrep && <Badge component="span" variant="light" color="sage" size="sm">Generating...</Badge>}
+            {!expanded && isStale && <Badge component="span" variant="light" color="yellow" size="sm">Out of sync</Badge>}
+          </button>
+        </h2>
+        <div className="flex items-center gap-1.5">
+          <Button color="sage" size="compact-xs" onClick={onOpenCookMode}>Start Preparing</Button>
+          <PrepareFirstOverflowMenu
+            hasTasks={data.prep_tasks.length > 0}
+            generatingPrep={generatingPrep}
+            syncingModes={syncingModes}
+            onOpenRegenerateModal={() => setShowRegenerateModal(true)}
+            onGenerate={handleGenerate}
+          />
+        </div>
+      </div>
+
+      <PrepareFirstRegenerateModal
+        opened={showRegenerateModal}
+        generatingPrep={generatingPrep}
+        syncingModes={syncingModes}
+        onRegenerate={handleGenerate}
+        onClose={() => setShowRegenerateModal(false)}
+      />
+
+      {expanded && (
+        <PrepareFirstBody
+          contentId={contentId}
+          data={data}
+          groups={groups}
+          hasBowls={hasBowls}
+          isStale={isStale}
+          generatingPrep={generatingPrep}
+          syncingModes={syncingModes}
+          onGenerate={handleGenerate}
+          onSyncFromCookbook={onSyncFromCookbook}
+        />
       )}
     </Paper>
   );
