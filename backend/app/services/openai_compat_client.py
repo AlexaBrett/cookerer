@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from app.services.llm_http import (
     HTTP_IO_ERRORS,
     LLMError,
+    ThoughtCallback,
     ThoughtDelta,
     check_connection_from_lister,
     check_stream_completed,
@@ -158,6 +159,92 @@ def _extract_choice_content(data: dict[str, Any]) -> tuple[str, str | None]:
     return _coerce_text_content(msg.get("content", "")), str(finish) if finish else None
 
 
+def _is_unsupported_response_format_error(exc: OpenAICompatError) -> bool:
+    msg = str(exc).lower()
+    return ("http 400" in msg or "http 422" in msg) and any(
+        k in msg for k in ("response_format", "json_object", "json mode", "structured output")
+    )
+
+
+async def _collect_streamed_structured(
+    stream: AsyncIterator[str | ThoughtDelta],
+    response_model: type[T],
+    on_thought: ThoughtCallback,
+) -> T:
+    chunks: list[str] = []
+    async with contextlib.aclosing(stream) as items:
+        async for item in items:
+            if isinstance(item, ThoughtDelta):
+                await on_thought(item.text)
+            else:
+                chunks.append(item)
+    content = "".join(chunks)
+    if not content.strip():
+        raise OpenAICompatError("Endpoint returned an empty response.")
+    return parse_structured_json(content, response_model, error_cls=OpenAICompatError, label="Model", strip_think=True)
+
+
+async def _chat_structured_stream(
+    safe_url: str,
+    pinned_bases: list[str],
+    hdrs: dict[str, str],
+    extensions: dict[str, Any],
+    model_id: str,
+    messages: list[dict[str, str]],
+    response_model: type[T],
+    temperature: float,
+    on_thought: ThoughtCallback,
+    transport: httpx.AsyncBaseTransport | None,
+) -> T:
+    timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+    schema_messages = _with_schema_instruction(messages, response_model.model_json_schema())
+    is_reasoning = _is_official_openai_reasoning(safe_url, model_id)
+
+    if is_reasoning:
+        emitted = False
+
+        async def _guarded_thought(text: str) -> None:
+            nonlocal emitted
+            emitted = True
+            await on_thought(text)
+
+        try:
+            return await _collect_streamed_structured(
+                _stream_responses(
+                    safe_url, pinned_bases, hdrs, extensions, model_id, schema_messages, timeout, transport, json_mode=True
+                ),
+                response_model,
+                _guarded_thought,
+            )
+        except OpenAICompatError as exc:
+            if emitted or not _is_responses_fallback_error(exc):
+                raise
+
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "messages": schema_messages,
+        "stream": True,
+        "response_format": {"type": "json_object"},
+    }
+    if not is_reasoning:
+        payload["temperature"] = temperature
+    try:
+        return await _collect_streamed_structured(
+            _stream_chat_completions(safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport),
+            response_model,
+            on_thought,
+        )
+    except OpenAICompatError as exc:
+        if not _is_unsupported_response_format_error(exc):
+            raise
+    payload.pop("response_format", None)
+    return await _collect_streamed_structured(
+        _stream_chat_completions(safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport),
+        response_model,
+        on_thought,
+    )
+
+
 async def chat_structured(
     base_url: str,
     api_key: str,
@@ -166,6 +253,7 @@ async def chat_structured(
     response_model: type[T],
     temperature: float = 0.1,
     *,
+    on_thought: ThoughtCallback | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
     """Call /chat/completions expecting JSON matching response_model, falling back cleanly if response_format is unsupported."""
@@ -173,6 +261,10 @@ async def chat_structured(
         raise OpenAICompatError("Model name is not configured.")
     safe_url, pinned_bases, clean_key, host_headers, extensions = await _prepare(base_url, api_key, transport)
     hdrs = {**host_headers, **_headers(safe_url, clean_key)}
+    if on_thought is not None:
+        return await _chat_structured_stream(
+            safe_url, pinned_bases, hdrs, extensions, model_id, messages, response_model, temperature, on_thought, transport
+        )
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": _with_schema_instruction(messages, response_model.model_json_schema()),
@@ -250,7 +342,9 @@ def _parse_openai_sse_chunk(chunk: dict[str, Any]) -> tuple[str, str, bool]:
     return thought, token, bool(finish)
 
 
-def _to_responses_payload(messages: list[dict[str, str]], model_id: str) -> dict[str, Any]:
+def _to_responses_payload(
+    messages: list[dict[str, str]], model_id: str, *, json_mode: bool = False
+) -> dict[str, Any]:
     instructions: list[str] = []
     items: list[dict[str, str]] = []
     for msg in messages:
@@ -269,6 +363,8 @@ def _to_responses_payload(messages: list[dict[str, str]], model_id: str) -> dict
         "reasoning": {"summary": "auto"},
         "stream": True,
     }
+    if json_mode:
+        payload["text"] = {"format": {"type": "json_object"}}
     if instructions:
         payload["instructions"] = "\n\n".join(instructions)
     return payload
@@ -308,6 +404,8 @@ async def _stream_responses(
     messages: list[dict[str, str]],
     timeout: httpx.Timeout,
     transport: httpx.AsyncBaseTransport | None,
+    *,
+    json_mode: bool = False,
 ) -> AsyncIterator[str | ThoughtDelta]:
     saw_done = yielded_any = False
     async with contextlib.aclosing(
@@ -316,7 +414,7 @@ async def _stream_responses(
             path="/responses",
             headers=headers,
             extensions=extensions,
-            body=_to_responses_payload(messages, model_id),
+            body=_to_responses_payload(messages, model_id, json_mode=json_mode),
             timeout=timeout,
             label=safe_url,
             error_cls=OpenAICompatError,

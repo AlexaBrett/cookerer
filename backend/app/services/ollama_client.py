@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.services.llm_http import (
     HTTP_IO_ERRORS,
     LLMError,
+    ThoughtCallback,
     ThoughtDelta,
     check_connection_from_lister,
     extract_api_error_message,
@@ -80,47 +81,15 @@ async def check_connection(base_url: str) -> tuple[bool, list[str], str | None]:
     return await check_connection_from_lister(lambda: list_models(base_url), OllamaError)
 
 
-async def chat_structured(
-    base_url: str,
-    model: str,
-    messages: list[dict[str, str]],
-    response_model: type[T],
-    temperature: float = 0.1,
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> T:
-    """Call Ollama /api/chat with JSON-schema constrained structured output."""
-    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
-    payload = {
-        "model": model, "messages": messages, "stream": False,
-        "format": response_model.model_json_schema(), "options": {"temperature": temperature},
-    }
-    data = await request_json_object(
-        "POST", pinned_bases, path="/api/chat", headers=host_headers, extensions=extensions, body=payload,
-        timeout=httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0),
-        label=f"Ollama at {safe_url}", error_cls=OllamaError, transport=transport,
-    )
-    if data.get("error"):
-        raise OllamaError(f"Ollama error: {data['error']}")
-    raw_content = data["message"].get("content") if isinstance(data.get("message"), dict) else None
-    content = raw_content if isinstance(raw_content, str) else ""
-    if not content:
-        raise OllamaError("Ollama returned an empty response.")
-    return parse_structured_json(content, response_model, error_cls=OllamaError, label="Ollama", strip_think=True)
-
-
-async def chat_stream(
-    base_url: str,
-    model: str,
-    messages: list[dict[str, str]],
-    temperature: float = 0.6,
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
+async def _stream_ollama_chat(
+    safe_url: str,
+    pinned_bases: list[str],
+    host_headers: dict[str, str],
+    extensions: dict[str, Any],
+    payload: dict[str, Any],
+    transport: httpx.AsyncBaseTransport | None,
 ) -> AsyncIterator[str | ThoughtDelta]:
-    """Stream tokens (and thinking deltas when emitted) from Ollama /api/chat."""
-    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
     client_kwargs = make_client_kwargs(httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0), transport)
-    payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
     saw_done = False
 
     try:
@@ -149,3 +118,64 @@ async def chat_stream(
 
     if not saw_done:
         raise OllamaError("Ollama stream terminated unexpectedly before completion.")
+
+
+async def chat_structured(
+    base_url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    response_model: type[T],
+    temperature: float = 0.1,
+    *,
+    on_thought: ThoughtCallback | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> T:
+    """Call Ollama /api/chat with JSON-schema constrained structured output."""
+    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
+    if on_thought is not None:
+        payload = {
+            "model": model, "messages": messages, "stream": True,
+            "format": response_model.model_json_schema(), "options": {"temperature": temperature},
+        }
+        chunks: list[str] = []
+        async for item in _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport):
+            if isinstance(item, ThoughtDelta):
+                await on_thought(item.text)
+            else:
+                chunks.append(item)
+        content = "".join(chunks)
+        if not content.strip():
+            raise OllamaError("Ollama returned an empty response.")
+        return parse_structured_json(content, response_model, error_cls=OllamaError, label="Ollama", strip_think=True)
+
+    payload = {
+        "model": model, "messages": messages, "stream": False,
+        "format": response_model.model_json_schema(), "options": {"temperature": temperature},
+    }
+    data = await request_json_object(
+        "POST", pinned_bases, path="/api/chat", headers=host_headers, extensions=extensions, body=payload,
+        timeout=httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0),
+        label=f"Ollama at {safe_url}", error_cls=OllamaError, transport=transport,
+    )
+    if data.get("error"):
+        raise OllamaError(f"Ollama error: {data['error']}")
+    raw_content = data["message"].get("content") if isinstance(data.get("message"), dict) else None
+    content = raw_content if isinstance(raw_content, str) else ""
+    if not content:
+        raise OllamaError("Ollama returned an empty response.")
+    return parse_structured_json(content, response_model, error_cls=OllamaError, label="Ollama", strip_think=True)
+
+
+async def chat_stream(
+    base_url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float = 0.6,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[str | ThoughtDelta]:
+    """Stream tokens (and thinking deltas when emitted) from Ollama /api/chat."""
+    safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
+    payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
+    async for item in _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport):
+        yield item

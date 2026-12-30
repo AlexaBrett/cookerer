@@ -731,3 +731,113 @@ async def test_anthropic_extended_thinking_deltas_fallbacks_and_settings(client:
     r_off = client.put("/api/settings", json={"anthropic_thinking_budget": 0})
     assert r_off.status_code == 200
     assert r_off.json()["anthropic_thinking_budget"] == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_structured_with_on_thought_across_ollama_openai_and_anthropic():
+    sample_json = json.dumps({"title": "Herb Omelette", "ingredients": [], "steps": []})
+
+    # 1. Ollama streaming structured output forwards message.thinking
+    ol_thoughts: list[str] = []
+    ol_body = (
+        json.dumps({"message": {"thinking": "Parsing omelette."}, "done": False}) + "\n"
+        + json.dumps({"message": {"content": sample_json}, "done": True}) + "\n"
+    )
+
+    async def cap_ol(t: str) -> None:
+        ol_thoughts.append(t)
+
+    ol_recipe = await ollama_client.chat_structured(
+        "http://192.168.1.50:11434",
+        "qwen3:14b",
+        [{"role": "user", "content": "Herb omelette"}],
+        RecipeData,
+        on_thought=cap_ol,
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, text=ol_body)),
+    )
+    assert ol_thoughts == ["Parsing omelette."]
+    assert ol_recipe.title == "Herb Omelette"
+
+    # 2. OpenAI-compatible streaming structured output forwards reasoning_content
+    oa_thoughts: list[str] = []
+    oa_sse = (
+        'data: {"choices":[{"delta":{"reasoning_content":"Checking steps."}}]}\n\n'
+        f'data: {json.dumps({"choices": [{"delta": {"content": sample_json}, "finish_reason": "stop"}]})}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    async def cap_oa(t: str) -> None:
+        oa_thoughts.append(t)
+
+    oa_recipe = await openai_compat_client.chat_structured(
+        "https://openrouter.ai/api/v1",
+        "sk-or-test",
+        "deepseek/deepseek-r1",
+        [{"role": "user", "content": "Herb omelette"}],
+        RecipeData,
+        on_thought=cap_oa,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, content=oa_sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        ),
+    )
+    assert oa_thoughts == ["Checking steps."]
+    assert oa_recipe.title == "Herb Omelette"
+
+    # 3. Official OpenAI reasoning model streaming structured output uses /responses with json_object
+    resp_thoughts: list[str] = []
+    seen_resp_body: list[dict] = []
+
+    def resp_struct_handler(request: httpx.Request) -> httpx.Response:
+        seen_resp_body.append(json.loads(request.content.decode("utf-8")))
+        sse = (
+            'data: {"type":"response.reasoning_summary_text.delta","delta":"Structuring omelette."}\n\n'
+            f'data: {json.dumps({"type": "response.output_text.delta", "delta": sample_json})}\n\n'
+            'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+        )
+        return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    async def cap_resp(t: str) -> None:
+        resp_thoughts.append(t)
+
+    resp_recipe = await openai_compat_client.chat_structured(
+        "https://api.openai.com/v1",
+        "sk-openai-test",
+        "o4-mini",
+        [{"role": "user", "content": "Herb omelette"}],
+        RecipeData,
+        on_thought=cap_resp,
+        transport=httpx.MockTransport(resp_struct_handler),
+    )
+    assert seen_resp_body[0]["text"] == {"format": {"type": "json_object"}}
+    assert resp_thoughts == ["Structuring omelette."]
+    assert resp_recipe.title == "Herb Omelette"
+
+    # 4. Anthropic streaming structured output with configured thinking_budget uses tool_choice=auto and streams thinking_delta
+    ant_thoughts: list[str] = []
+    seen_ant_body: list[dict] = []
+
+    def ant_struct_handler(request: httpx.Request) -> httpx.Response:
+        seen_ant_body.append(json.loads(request.content.decode("utf-8")))
+        sse = (
+            'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Organizing prep bowls."}}\n\n'
+            f'data: {json.dumps({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": sample_json}})}\n\n'
+            'data: {"type":"message_stop"}\n\n'
+        )
+        return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    async def cap_ant(t: str) -> None:
+        ant_thoughts.append(t)
+
+    ant_recipe = await anthropic_client.chat_structured(
+        "sk-ant-valid",
+        "claude-sonnet-4-5",
+        [{"role": "user", "content": "Herb omelette"}],
+        RecipeData,
+        thinking_budget=2048,
+        on_thought=cap_ant,
+        transport=httpx.MockTransport(ant_struct_handler),
+    )
+    assert seen_ant_body[0]["tool_choice"] == {"type": "auto"}
+    assert seen_ant_body[0]["thinking"] == {"type": "enabled", "budget_tokens": 2048}
+    assert ant_thoughts == ["Organizing prep bowls."]
+    assert ant_recipe.title == "Herb Omelette"

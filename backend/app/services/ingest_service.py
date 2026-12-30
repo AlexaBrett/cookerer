@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import logging
 
 from fastapi import HTTPException
@@ -222,7 +223,69 @@ async def _cleanup_thumbnail_task(thumb_task: asyncio.Task[str | None] | None, r
             await asyncio.to_thread(image_store.delete_image_file, orphan)
 
 
-async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseResponse:
+async def _emit_status(on_status: Callable[[str], Awaitable[None]] | None, text: str) -> None:
+    if on_status is not None:
+        await on_status(text)
+
+
+def _make_pass_thought_callbacks(
+    on_thought: llm_client.ThoughtCallback | None,
+) -> tuple[llm_client.ThoughtCallback | None, llm_client.ThoughtCallback | None, Callable[[], None]]:
+    if on_thought is None:
+        return None, None, lambda: None
+    state = {"saw_pass1": False, "need_sep": False}
+
+    async def _pass1(text: str) -> None:
+        state["saw_pass1"] = True
+        await on_thought(text)
+
+    async def _pass2(text: str) -> None:
+        if state["need_sep"]:
+            state["need_sep"] = False
+            await on_thought("\n\n")
+        await on_thought(text)
+
+    def _mark_pass2() -> None:
+        state["need_sep"] = state["saw_pass1"]
+
+    return _pass1, _pass2, _mark_pass2
+
+
+async def _run_llm_parse_and_reconcile(
+    llm_cfg: LLMConfig,
+    raw_text: str,
+    prefix: str,
+    *,
+    on_status: Callable[[str], Awaitable[None]] | None,
+    on_thought: llm_client.ThoughtCallback | None,
+) -> tuple[str, RecipeData, bool, list[str]]:
+    pass1_cb, pass2_cb, mark_pass2 = _make_pass_thought_callbacks(on_thought)
+    await _emit_status(on_status, "Extracting ingredients, prep bowls & steps...")
+    pass1_extra = {"on_thought": pass1_cb} if pass1_cb is not None else {}
+    parsed = await llm_client.chat_structured(
+        config=llm_cfg,
+        messages=[{"role": "system", "content": _PARSE_SYSTEM_PROMPT}, {"role": "user", "content": raw_text}],
+        response_model=RecipeData,
+        temperature=0.1,
+        **pass1_extra,
+    )
+    method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
+    if parsed.cookbook_steps:
+        await _emit_status(on_status, "Verifying Mise en Place & Cookbook parity...")
+        mark_pass2()
+    pass2_extra = {"on_thought": pass2_cb} if pass2_cb is not None else {}
+    reconciled, parity_verified, parity_notes = await mode_parity.verify_and_reconcile_modes(
+        llm_cfg, parsed, original_source=raw_text, authoritative="both", **pass2_extra
+    )
+    return method, reconciled.model_copy(update={"mode_sync_stale": ""}), parity_verified, parity_notes
+
+
+async def parse_recipe_source(
+    payload: IngestParseRequest,
+    *,
+    on_status: Callable[[str], Awaitable[None]] | None = None,
+    on_thought: llm_client.ThoughtCallback | None = None,
+) -> IngestParseResponse:
     raw_text, url = payload.text.strip(), payload.url.strip()
     if not raw_text and not url:
         raise HTTPException(status_code=400, detail="Provide either recipe text or a URL to parse.")
@@ -235,6 +298,12 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
 
     if url and not raw_text:
         source_type = "url"
+        fetch_status = (
+            "Fetching Reel & transcribing audio..."
+            if social_extractor.is_social_video_url(url)
+            else "Fetching recipe page..."
+        )
+        await _emit_status(on_status, fetch_status)
         raw_text, jsonld_node, social_method, candidate_image_url = await _extract_url_source(
             url, payload.transcribe_mode, llm_cfg, whisper_base_url, whisper_model, whisper_api_key
         )
@@ -265,22 +334,12 @@ async def parse_recipe_source(payload: IngestParseRequest) -> IngestParseRespons
         )
 
     try:
-        parsed = await llm_client.chat_structured(
-            config=llm_cfg,
-            messages=[{"role": "system", "content": _PARSE_SYSTEM_PROMPT}, {"role": "user", "content": raw_text}],
-            response_model=RecipeData,
-            temperature=0.1,
-        )
         prefix = social_method or ("jsonld" if jsonld_node else "")
-        method = f"{prefix}+{llm_cfg.provider}" if prefix else llm_cfg.provider
-        reconciled, parity_verified, parity_notes = await mode_parity.verify_and_reconcile_modes(
-            llm_cfg, parsed, original_source=raw_text, authoritative="both"
+        method, reconciled, parity_verified, parity_notes = await _run_llm_parse_and_reconcile(
+            llm_cfg, raw_text, prefix, on_status=on_status, on_thought=on_thought
         )
         return await _build_response(
-            method,
-            reconciled.model_copy(update={"mode_sync_stale": ""}),
-            parity_verified=parity_verified,
-            parity_notes=parity_notes,
+            method, reconciled, parity_verified=parity_verified, parity_notes=parity_notes
         )
     except llm_client.LLMError as exc:
         if jsonld_node is not None:

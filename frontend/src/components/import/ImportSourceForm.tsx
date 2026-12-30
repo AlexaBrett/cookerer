@@ -1,6 +1,7 @@
 import { Alert, Button, Paper, SegmentedControl, Textarea, TextInput } from '@mantine/core';
 import { ClipboardPaste, FilePenLine, Globe, Loader2, Mic, Sparkles } from 'lucide-react';
 import { extractFirstHttpUrl, isSocialVideoUrl } from '../../utils/importUrlHelpers';
+import { ThoughtSummaryPanel } from '../chat/ChatMessageBubble';
 
 export type ImportMode = 'paste' | 'url' | 'manual';
 export type TranscribeMode = 'auto' | 'always' | 'never';
@@ -40,18 +41,46 @@ interface ImportSourceFormProps {
   scrapeUrl: string;
   transcribeMode: TranscribeMode;
   parsing: boolean;
+  parseStatus?: string | null;
+  parseThought?: string;
   parseError: string | null;
   onChangeRawText: (v: string) => void;
   onChangePasteSourceUrl: (v: string) => void;
   onChangeScrapeUrl: (v: string) => void;
   onChangeTranscribeMode: (v: TranscribeMode) => void;
   onSwitchManual: () => void;
+  onCancel?: () => void;
   onSubmit: () => void;
 }
 
+function ImportProgressBanner({
+  parsing, parseStatus, parseThought,
+}: {
+  parsing: boolean; parseStatus?: string | null; parseThought?: string;
+}) {
+  if (!parsing) return null;
+  if (parseThought?.trim()) {
+    return (
+      <ThoughtSummaryPanel
+        text={parseThought}
+        isThinking={true}
+        label={parseStatus || 'Thinking...'}
+        className="mb-0"
+      />
+    );
+  }
+  if (!parseStatus) return null;
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-border-warm/80 bg-cream/70 px-3 py-2 text-xs text-ink-muted">
+      <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-terracotta" aria-hidden="true" />
+      <span>{parseStatus}</span>
+    </div>
+  );
+}
+
 export function ImportSourceForm({
-  mode, rawText, pasteSourceUrl, scrapeUrl, transcribeMode, parsing, parseError,
-  onChangeRawText, onChangePasteSourceUrl, onChangeScrapeUrl, onChangeTranscribeMode, onSwitchManual, onSubmit,
+  mode, rawText, pasteSourceUrl, scrapeUrl, transcribeMode, parsing, parseStatus, parseThought, parseError,
+  onChangeRawText, onChangePasteSourceUrl, onChangeScrapeUrl, onChangeTranscribeMode, onSwitchManual, onCancel, onSubmit,
 }: ImportSourceFormProps) {
   const resolvedUrl = extractFirstHttpUrl(scrapeUrl) ?? scrapeUrl.trim();
   const canSubmit = mode === 'paste' ? Boolean(rawText.trim()) : Boolean(scrapeUrl.trim());
@@ -118,21 +147,30 @@ export function ImportSourceForm({
           )}
         </fieldset>
 
+        <ImportProgressBanner parsing={parsing} parseStatus={parseStatus} parseThought={parseThought} />
+
         {parseError && <Alert color="red" role="alert">{parseError}</Alert>}
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex items-center justify-between gap-2 pt-1">
           <button type="button" onClick={onSwitchManual} className="inline-flex min-h-6 items-center rounded-sm text-xs font-medium text-ink-muted underline hover:text-ink focus-ring">
             Skip AI &amp; enter manually
           </button>
-          <Button
-            type="submit"
-            size="md"
-            disabled={parsing || !canSubmit}
-            aria-busy={parsing || undefined}
-            leftSection={parsing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
-          >
-            {submitLabel}
-          </Button>
+          <div className="flex items-center gap-2">
+            {parsing && onCancel && (
+              <Button type="button" variant="outline" color="red" size="md" onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+            <Button
+              type="submit"
+              size="md"
+              disabled={parsing || !canSubmit}
+              aria-busy={parsing || undefined}
+              leftSection={parsing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
+            >
+              {submitLabel}
+            </Button>
+          </div>
         </div>
       </form>
     </Paper>

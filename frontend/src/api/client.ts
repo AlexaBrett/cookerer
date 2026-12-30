@@ -207,6 +207,101 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
   await consumeChatStream(resp.body, callbacks, signal);
 }
 
+export interface ParseIngestStreamCallbacks {
+  onStatus?: (status: string) => void;
+  onThought?: (thought: string) => void;
+}
+
+interface ParseSseState {
+  result: IngestParseResponse | null;
+  error: string | null;
+}
+
+function dispatchParseSseLine(line: string, callbacks: ParseIngestStreamCallbacks, state: ParseSseState): boolean {
+  const evt = parseSseEvent(line);
+  if (!evt) return false;
+  if (evt.type === 'status' && typeof evt.status === 'string') {
+    callbacks.onStatus?.(evt.status.trim());
+    return false;
+  }
+  if (evt.type === 'thought' && typeof evt.thought === 'string' && evt.thought) {
+    callbacks.onThought?.(evt.thought);
+    return false;
+  }
+  if (evt.type === 'result' && evt.result && typeof evt.result === 'object') {
+    state.result = evt.result as IngestParseResponse;
+    return true;
+  }
+  if (evt.type === 'error') {
+    state.error = typeof evt.error === 'string' && evt.error ? evt.error : 'Failed to parse recipe.';
+    return true;
+  }
+  return false;
+}
+
+function dispatchParseLines(lines: string[], callbacks: ParseIngestStreamCallbacks, state: ParseSseState): boolean {
+  for (const line of lines) {
+    if (dispatchParseSseLine(line, callbacks, state)) return true;
+  }
+  return false;
+}
+
+async function consumeParseIngestBody(
+  body: ReadableStream<Uint8Array>,
+  callbacks: ParseIngestStreamCallbacks,
+  signal?: AbortSignal
+): Promise<ParseSseState> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const state: ParseSseState = { result: null, error: null };
+  let buffer = '';
+  let streamDone = false;
+  let terminal = false;
+
+  try {
+    while (!terminal) {
+      const { value, done } = await reader.read();
+      if (done) {
+        streamDone = true;
+        buffer += decoder.decode();
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      terminal = dispatchParseLines(lines, callbacks, state);
+    }
+    if (!terminal && !signal?.aborted && buffer.trim()) {
+      dispatchParseLines(buffer.split('\n'), callbacks, state);
+    }
+  } finally {
+    if (!streamDone) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return state;
+}
+
+async function streamParseIngestSse(
+  payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' },
+  callbacks: ParseIngestStreamCallbacks,
+  signal?: AbortSignal
+): Promise<IngestParseResponse> {
+  const resp = await fetch('/api/ingest/parse/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    const raw = await resp.text().catch(() => '');
+    throw new Error(resp.ok ? 'Streaming response body was unavailable.' : extractErrorMessage(raw, resp.status));
+  }
+  const state = await consumeParseIngestBody(resp.body, callbacks, signal);
+  if (state.error) throw new Error(state.error);
+  if (!state.result) throw new Error('Recipe extraction stream ended unexpectedly before completing.');
+  return state.result;
+}
+
 export interface SettingsUpdatePayload {
   llm_provider?: LLMProvider;
   ollama_base_url?: string;
@@ -241,6 +336,11 @@ export const api = {
 
   parseIngest: (payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' }, signal?: AbortSignal) =>
     post<IngestParseResponse>('/ingest/parse', payload, signal),
+  parseIngestStream: (
+    payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' },
+    callbacks: ParseIngestStreamCallbacks = {},
+    signal?: AbortSignal
+  ) => streamParseIngestSse(payload, callbacks, signal),
   generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     post<GeneratedPrepPayload>(
       `/recipes/${enc(recipeId)}/mise-en-place/generate`, { version_id: versionId ?? null }, signal

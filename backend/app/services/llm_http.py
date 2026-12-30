@@ -37,6 +37,9 @@ class ThoughtDelta:
     text: str
 
 
+ThoughtCallback = Callable[[str], Awaitable[None]]
+
+
 def validate_printable_api_key(raw_key: str, label: str = "API key", *, allow_empty: bool = False) -> str:
     """Validate printable ASCII format without whitespace for an API key."""
     cleaned = (raw_key or "").strip()

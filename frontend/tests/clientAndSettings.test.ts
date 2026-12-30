@@ -117,6 +117,33 @@ describe('API client, settingsForm, and timerState', () => {
     expect(events.error).toBeNull();
   });
 
+  it('api.parseIngestStream streams status, thought, result, and error SSE events', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        makeSseStream([
+          'data: {"type":"status","status":"Extracting ingredients, prep bowls & steps..."}\n\n',
+          'data: {"type":"thought","thought":"**Parsing ingredients**\\nFound garlic."}\n\n',
+          'data: {"type":"result","result":{"source_type":"paste","source_url":null,"source_raw":"garlic","extraction_method":"gemini","data":{"title":"Garlic Pasta","ingredients":[],"steps":[]}}}\n\n',
+        ]),
+        { status: 200 }
+      )
+    );
+    const statuses: string[] = [];
+    const thoughts: string[] = [];
+    const res = await api.parseIngestStream(
+      { text: 'garlic' },
+      { onStatus: (s) => statuses.push(s), onThought: (t) => thoughts.push(t) }
+    );
+    expect(statuses).toEqual(['Extracting ingredients, prep bowls & steps...']);
+    expect(thoughts).toEqual(['**Parsing ingredients**\nFound garlic.']);
+    expect(res.data.title).toBe('Garlic Pasta');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(makeSseStream(['data: {"type":"error","error":"Gemini unavailable"}\n\n']), { status: 200 })
+    );
+    await expect(api.parseIngestStream({ text: 'garlic' })).rejects.toThrow(/Gemini unavailable/);
+  });
+
   it('api.streamUpdateChat posts to /chat/update and dispatches tokens and done', async () => {
     let updateUrl = '';
     vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {

@@ -37,7 +37,11 @@ const ChatMarkdown = memo(function ChatMarkdown({
   );
 });
 
-function ThoughtSummaryPanel({ text, isThinking }: { text: string; isThinking: boolean }) {
+export function ThoughtSummaryPanel({
+  text, isThinking, label, className = 'mb-2',
+}: {
+  text: string; isThinking: boolean; label?: string; className?: string;
+}) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const isOpen = manualOpen ?? isThinking;
@@ -48,7 +52,7 @@ function ThoughtSummaryPanel({ text, isThinking }: { text: string; isThinking: b
   }, [text, isThinking, isOpen]);
 
   return (
-    <div className="mb-2 rounded-xl border border-border-warm/80 bg-cream/70">
+    <div className={`${className} rounded-xl border border-border-warm/80 bg-cream/70`}>
       <button
         type="button"
         onClick={() => setManualOpen(!isOpen)}
@@ -56,7 +60,7 @@ function ThoughtSummaryPanel({ text, isThinking }: { text: string; isThinking: b
         className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-2xs font-medium text-ink-muted transition hover:text-ink focus-ring"
       >
         <Sparkles className={`h-3 w-3 shrink-0 text-terracotta ${isThinking ? 'animate-pulse' : ''}`} aria-hidden="true" />
-        <span className="flex-1">{isThinking ? 'Thinking...' : 'Thought process'}</span>
+        <span className="flex-1">{label || (isThinking ? 'Thinking...' : 'Thought process')}</span>
         {isOpen ? (
           <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         ) : (

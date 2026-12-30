@@ -386,6 +386,39 @@ describe('UI accessibility & busy-state regressions', () => {
     expect(onSwitchManual).toHaveBeenCalledOnce();
   });
 
+  it('ImportSourceForm renders live thinking summary and Cancel button while parsing', () => {
+    const onCancel = vi.fn();
+    render(
+      <MantineProvider theme={theme}>
+        <ImportSourceForm
+          mode="paste"
+          rawText="1 lb spaghetti, boil 9 min"
+          pasteSourceUrl=""
+          scrapeUrl=""
+          transcribeMode="auto"
+          parsing={true}
+          parseStatus="Extracting ingredients, prep bowls & steps..."
+          parseThought="**Parsing ingredients**\nFound spaghetti and boiling timer."
+          parseError={null}
+          onChangeRawText={() => {}}
+          onChangePasteSourceUrl={() => {}}
+          onChangeScrapeUrl={() => {}}
+          onChangeTranscribeMode={() => {}}
+          onSwitchManual={() => {}}
+          onCancel={onCancel}
+          onSubmit={() => {}}
+        />
+      </MantineProvider>
+    );
+
+    const toggle = screen.getByRole('button', { name: /Extracting ingredients, prep bowls & steps\.\.\./i });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/Found spaghetti and boiling timer\./i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
   it('SettingsPage disables provider & whisper fields while loading and saving', async () => {
     const sampleSettings: SettingsOut = {
       llm_provider: 'ollama', ollama_base_url: 'http://localhost:11434', ollama_model: 'qwen',

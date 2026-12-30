@@ -102,7 +102,7 @@ function ClaudeThinkingControl({
   return (
     <div>
       <span id="anthropic-thinking-label" className={`mb-1 block ${FIELD_LABEL_CLS}`}>
-        Extended Thinking (Chat)
+        Extended Thinking
       </span>
       <SegmentedControl
         fullWidth
@@ -114,7 +114,7 @@ function ClaudeThinkingControl({
         data={options}
       />
       <p className="mt-1 text-xs text-ink-muted">
-        Off by default. When enabled, Claude streams live thinking summaries in chat. Thinking tokens are billed as output tokens.
+        Off by default. When enabled, Claude streams live thinking summaries in chat and recipe import. Thinking tokens are billed as output tokens.
       </p>
     </div>
   );
