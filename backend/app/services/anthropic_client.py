@@ -10,6 +10,8 @@ from pydantic import BaseModel, ValidationError
 
 from app.services.llm_http import (
     LLMError,
+    ThoughtCallback,
+    ThoughtDelta,
     check_connection_from_lister,
     check_stream_completed,
     parse_structured_json,
@@ -128,6 +130,106 @@ def _structured_max_tokens(model_id: str) -> int:
     return 4096 if lower.startswith("claude-3-") and not lower.startswith(("claude-3-5-", "claude-3-7-")) else 8192
 
 
+def _extract_anthropic_content_delta(delta: Any) -> tuple[str, str, str]:
+    if not isinstance(delta, dict):
+        return "", "", ""
+    delta_type = delta.get("type")
+    if delta_type == "thinking_delta" and isinstance(t := delta.get("thinking"), str):
+        return t, "", ""
+    if delta_type == "input_json_delta" and isinstance(j := delta.get("partial_json"), str):
+        return "", j, ""
+    if delta_type == "text_delta" and isinstance(s := delta.get("text"), str):
+        return "", "", s
+    return "", "", ""
+
+
+def _parse_anthropic_structured_event(evt: dict[str, Any]) -> tuple[str, str, str, bool]:
+    """Return (thinking_delta, input_json_delta, text_delta, stopped) for streaming structured calls."""
+    evt_type = evt.get("type")
+    if evt_type == "error":
+        err = evt.get("error")
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        raise AnthropicError(f"Anthropic API error: {msg}")
+    if evt_type == "message_delta":
+        delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
+        if delta.get("stop_reason") in ("max_tokens", "refusal"):
+            raise AnthropicError(f"Anthropic structured response stopped early ({delta['stop_reason']}).")
+    if evt_type == "content_block_delta":
+        thinking, json_frag, text_frag = _extract_anthropic_content_delta(evt.get("delta"))
+        return thinking, json_frag, text_frag, False
+    return "", "", "", evt_type == "message_stop"
+
+
+async def _try_stream_structured_with_thinking(
+    key: str,
+    model_id: str,
+    anthropic_msgs: list[dict[str, str]],
+    system_text: str,
+    response_model: type[T],
+    thinking_budget: int,
+    on_thought: ThoughtCallback,
+    transport: httpx.AsyncBaseTransport | None,
+) -> T | None:
+    tool_def = {
+        "name": "emit_result",
+        "description": "Return the structured JSON result matching the required schema.",
+        "input_schema": response_model.model_json_schema(),
+    }
+    mode = "budget"
+    while mode in ("budget", "adaptive"):
+        body = _build_stream_body(model_id, anthropic_msgs, system_text, 0.1, mode, thinking_budget)
+        body["max_tokens"] = max(_structured_max_tokens(model_id), thinking_budget + _structured_max_tokens(model_id))
+        body["tools"] = [tool_def]
+        body["tool_choice"] = {"type": "auto"}
+        json_parts: list[str] = []
+        text_parts: list[str] = []
+        emitted = saw_stop = False
+        try:
+            async with contextlib.aclosing(
+                stream_sse_json(
+                    f"{ANTHROPIC_API_BASE}/messages",
+                    headers=_headers(key),
+                    body=body,
+                    timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
+                    label="Anthropic API",
+                    error_cls=AnthropicError,
+                    transport=transport,
+                )
+            ) as events:
+                async for evt in events:
+                    thinking, json_frag, text_frag, stopped = _parse_anthropic_structured_event(evt)
+                    if thinking:
+                        emitted = True
+                        await on_thought(thinking)
+                    if json_frag:
+                        emitted = True
+                        json_parts.append(json_frag)
+                    if text_frag:
+                        emitted = True
+                        text_parts.append(text_frag)
+                    if stopped:
+                        saw_stop = True
+        except AnthropicError as exc:
+            next_mode = None if emitted else _next_thinking_fallback(mode, exc)
+            if next_mode == "adaptive":
+                mode = "adaptive"
+                continue
+            if next_mode == "off":
+                return None
+            raise
+
+        check_stream_completed(saw_stop, emitted, label="Anthropic structured stream", error_cls=AnthropicError)
+        if tool_json := "".join(json_parts).strip():
+            return parse_structured_json(tool_json, response_model, error_cls=AnthropicError, label="Anthropic")
+        if raw_text := "".join(text_parts).strip():
+            try:
+                return parse_structured_json(raw_text, response_model, error_cls=AnthropicError, label="Anthropic")
+            except AnthropicError:
+                return None
+        return None
+    return None
+
+
 async def chat_structured(
     api_key: str,
     model: str,
@@ -135,11 +237,19 @@ async def chat_structured(
     response_model: type[T],
     temperature: float = 0.1,
     *,
+    thinking_budget: int = 0,
+    on_thought: ThoughtCallback | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> T:
-    """Call Anthropic /v1/messages forcing a schema-constrained tool call."""
+    """Call Anthropic /v1/messages forcing a schema-constrained tool call (or streaming thinking when enabled)."""
     key, model_id = _require_key_and_model(api_key, model)
     system_text, anthropic_msgs = _to_anthropic_messages(messages)
+    if on_thought is not None and thinking_budget >= 1024:
+        streamed = await _try_stream_structured_with_thinking(
+            key, model_id, anthropic_msgs, system_text, response_model, thinking_budget, on_thought, transport
+        )
+        if streamed is not None:
+            return streamed
     body: dict[str, Any] = {
         "model": model_id,
         "max_tokens": _structured_max_tokens(model_id),
@@ -176,7 +286,7 @@ async def chat_structured(
     return parse_structured_json(raw_text, response_model, error_cls=AnthropicError, label="Anthropic")
 
 
-def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
+def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, str, bool]:
     evt_type = evt.get("type")
     if evt_type == "error":
         err = evt.get("error")
@@ -188,37 +298,61 @@ def _parse_anthropic_sse_event(evt: dict[str, Any]) -> tuple[str, bool]:
             raise AnthropicError("Anthropic refused to complete the response.")
     if evt_type == "content_block_delta":
         delta = evt.get("delta") if isinstance(evt.get("delta"), dict) else {}
-        if delta.get("type") == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:
-            return tok, False
-    return "", evt_type == "message_stop"
+        delta_type = delta.get("type")
+        if delta_type == "thinking_delta" and isinstance(thinking := delta.get("thinking"), str) and thinking:
+            return thinking, "", False
+        if delta_type == "text_delta" and isinstance(tok := delta.get("text"), str) and tok:
+            return "", tok, False
+    return "", "", evt_type == "message_stop"
 
 
-async def chat_stream(
-    api_key: str,
-    model: str,
-    messages: list[dict[str, str]],
-    temperature: float = 0.6,
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[str]:
-    """Stream text deltas from Anthropic /v1/messages SSE."""
-    key, model_id = _require_key_and_model(api_key, model)
-    system_text, anthropic_msgs = _to_anthropic_messages(messages)
+def _build_stream_body(
+    model_id: str,
+    anthropic_msgs: list[dict[str, str]],
+    system_text: str,
+    temperature: float,
+    thinking_mode: str,
+    thinking_budget: int,
+) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model_id,
-        "max_tokens": 4096,
-        "temperature": temperature,
+        "max_tokens": max(4096, thinking_budget + 4096) if thinking_mode != "off" else 4096,
         "stream": True,
         "messages": anthropic_msgs,
     }
+    if thinking_mode == "budget":
+        body["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+    elif thinking_mode == "adaptive":
+        body["thinking"] = {"type": "adaptive"}
+    else:
+        body["temperature"] = temperature
     if system_text:
         body["system"] = system_text
+    return body
 
+
+def _next_thinking_fallback(current_mode: str, exc: AnthropicError) -> str | None:
+    msg = str(exc).lower()
+    if "http 400" not in msg or not any(k in msg for k in ("thinking", "adaptive", "budget_tokens", "max_tokens")):
+        return None
+    if current_mode == "budget" and "adaptive" in msg:
+        return "adaptive"
+    if current_mode in ("budget", "adaptive"):
+        return "off"
+    return None
+
+
+async def _iter_anthropic_sse(
+    api_key: str,
+    body: dict[str, Any],
+    *,
+    transport: httpx.AsyncBaseTransport | None,
+) -> AsyncIterator[str | ThoughtDelta]:
     saw_stop = yielded_any = False
     async with contextlib.aclosing(
         stream_sse_json(
             f"{ANTHROPIC_API_BASE}/messages",
-            headers=_headers(key),
+            headers=_headers(api_key),
             body=body,
             timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
             label="Anthropic API",
@@ -227,7 +361,10 @@ async def chat_stream(
         )
     ) as events:
         async for evt in events:
-            tok, stopped = _parse_anthropic_sse_event(evt)
+            thinking, tok, stopped = _parse_anthropic_sse_event(evt)
+            if thinking:
+                yielded_any = True
+                yield ThoughtDelta(thinking)
             if tok:
                 yielded_any = True
                 yield tok
@@ -235,3 +372,33 @@ async def chat_stream(
                 saw_stop = True
 
     check_stream_completed(saw_stop, yielded_any, label="Anthropic stream", error_cls=AnthropicError)
+
+
+async def chat_stream(
+    api_key: str,
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float = 0.6,
+    *,
+    thinking_budget: int = 0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[str | ThoughtDelta]:
+    """Stream text (and thinking summary) deltas from Anthropic /v1/messages SSE."""
+    key, model_id = _require_key_and_model(api_key, model)
+    system_text, anthropic_msgs = _to_anthropic_messages(messages)
+    mode = "budget" if thinking_budget >= 1024 else "off"
+
+    while True:
+        body = _build_stream_body(model_id, anthropic_msgs, system_text, temperature, mode, thinking_budget)
+        emitted = False
+        try:
+            async with contextlib.aclosing(_iter_anthropic_sse(key, body, transport=transport)) as items:
+                async for item in items:
+                    emitted = True
+                    yield item
+            return
+        except AnthropicError as exc:
+            next_mode = None if emitted else _next_thinking_fallback(mode, exc)
+            if next_mode is None:
+                raise
+            mode = next_mode

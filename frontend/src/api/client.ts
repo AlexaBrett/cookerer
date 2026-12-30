@@ -52,6 +52,7 @@ const uploadRawImage = <T>(path: string, file: File, signal?: AbortSignal) =>
 export interface StreamChatCallbacks {
   onStart?: (userMessage: ChatMessageOut, contextSummary: ChatContextSummary) => void;
   onStatus?: (status: string | null) => void;
+  onThought?: (thought: string) => void;
   onToken: (token: string) => void;
   onDone?: (assistantMessage: ChatMessageOut) => void;
   onError?: (error: string) => void;
@@ -80,6 +81,19 @@ function handleDoneEvent(evt: Record<string, unknown>, callbacks: StreamChatCall
   return true;
 }
 
+function handleStatusEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
+}
+
+function handleThoughtEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): void {
+  if (typeof evt.thought === 'string' && evt.thought) callbacks.onThought?.(evt.thought);
+}
+
+function handleErrorEvent(evt: Record<string, unknown>, callbacks: StreamChatCallbacks): true {
+  callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.');
+  return true;
+}
+
 function parseSseEvent(line: string): Record<string, unknown> | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('data:')) return null;
@@ -99,12 +113,26 @@ function dispatchSseLine(line: string, callbacks: StreamChatCallbacks, signal?: 
   if (signal?.aborted) return false;
   const evt = parseSseEvent(line);
   if (!evt) return false;
-  if (evt.type === 'start') handleStartEvent(evt, callbacks);
-  else if (evt.type === 'status') callbacks.onStatus?.(typeof evt.status === 'string' && evt.status.trim() ? evt.status.trim() : null);
-  else if (evt.type === 'token') callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
-  else if (evt.type === 'done') return handleDoneEvent(evt, callbacks);
-  else if (evt.type === 'error') { callbacks.onError?.(typeof evt.error === 'string' && evt.error ? evt.error : 'Chat stream error.'); return true; }
-  return false;
+  switch (evt.type) {
+    case 'start':
+      handleStartEvent(evt, callbacks);
+      return false;
+    case 'status':
+      handleStatusEvent(evt, callbacks);
+      return false;
+    case 'thought':
+      handleThoughtEvent(evt, callbacks);
+      return false;
+    case 'token':
+      callbacks.onToken(typeof evt.token === 'string' ? evt.token : '');
+      return false;
+    case 'done':
+      return handleDoneEvent(evt, callbacks);
+    case 'error':
+      return handleErrorEvent(evt, callbacks);
+    default:
+      return false;
+  }
 }
 
 function dispatchLines(lines: string[], callbacks: StreamChatCallbacks, signal?: AbortSignal): boolean {
@@ -179,6 +207,113 @@ async function streamChatSse(url: string, payload: unknown, callbacks: StreamCha
   await consumeChatStream(resp.body, callbacks, signal);
 }
 
+export interface ParseIngestStreamCallbacks {
+  onStatus?: (status: string) => void;
+  onThought?: (thought: string) => void;
+}
+
+interface ParseSseState {
+  result: IngestParseResponse | null;
+  error: string | null;
+}
+
+function dispatchParseSseLine(
+  line: string,
+  callbacks: ParseIngestStreamCallbacks,
+  state: ParseSseState,
+  signal?: AbortSignal
+): boolean {
+  if (signal?.aborted) return true;
+  const evt = parseSseEvent(line);
+  if (!evt) return false;
+  if (evt.type === 'status' && typeof evt.status === 'string') {
+    callbacks.onStatus?.(evt.status.trim());
+    return false;
+  }
+  if (evt.type === 'thought' && typeof evt.thought === 'string' && evt.thought) {
+    callbacks.onThought?.(evt.thought);
+    return false;
+  }
+  if (evt.type === 'result' && evt.result && typeof evt.result === 'object') {
+    state.result = evt.result as IngestParseResponse;
+    return true;
+  }
+  if (evt.type === 'error') {
+    state.error = typeof evt.error === 'string' && evt.error ? evt.error : 'Failed to parse recipe.';
+    return true;
+  }
+  return false;
+}
+
+function dispatchParseLines(
+  lines: string[],
+  callbacks: ParseIngestStreamCallbacks,
+  state: ParseSseState,
+  signal?: AbortSignal
+): boolean {
+  for (const line of lines) {
+    if (dispatchParseSseLine(line, callbacks, state, signal)) return true;
+  }
+  return false;
+}
+
+async function consumeParseIngestBody(
+  body: ReadableStream<Uint8Array>,
+  callbacks: ParseIngestStreamCallbacks,
+  signal?: AbortSignal
+): Promise<ParseSseState> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const state: ParseSseState = { result: null, error: null };
+  let buffer = '';
+  let streamDone = false;
+  let terminal = false;
+
+  try {
+    while (!terminal && !signal?.aborted) {
+      const { value, done } = await reader.read();
+      if (done) {
+        streamDone = true;
+        buffer += decoder.decode();
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      terminal = dispatchParseLines(lines, callbacks, state, signal);
+    }
+    if (!terminal && !signal?.aborted && buffer.trim()) {
+      dispatchParseLines(buffer.split('\n'), callbacks, state, signal);
+    }
+  } finally {
+    if (!streamDone) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return state;
+}
+
+async function streamParseIngestSse(
+  payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' },
+  callbacks: ParseIngestStreamCallbacks,
+  signal?: AbortSignal
+): Promise<IngestParseResponse> {
+  const resp = await fetch('/api/ingest/parse/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    const raw = await resp.text().catch(() => '');
+    throw new Error(resp.ok ? 'Streaming response body was unavailable.' : extractErrorMessage(raw, resp.status));
+  }
+  const state = await consumeParseIngestBody(resp.body, callbacks, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (state.error) throw new Error(state.error);
+  if (!state.result) throw new Error('Recipe extraction stream ended unexpectedly before completing.');
+  return state.result;
+}
+
 export interface SettingsUpdatePayload {
   llm_provider?: LLMProvider;
   ollama_base_url?: string;
@@ -190,6 +325,7 @@ export interface SettingsUpdatePayload {
   openai_model?: string;
   anthropic_api_key?: string;
   anthropic_model?: string;
+  anthropic_thinking_budget?: number;
   whisper_base_url?: string;
   whisper_api_key?: string;
   whisper_model?: string;
@@ -212,6 +348,11 @@ export const api = {
 
   parseIngest: (payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' }, signal?: AbortSignal) =>
     post<IngestParseResponse>('/ingest/parse', payload, signal),
+  parseIngestStream: (
+    payload: { text?: string; url?: string; transcribe_mode?: 'auto' | 'always' | 'never' },
+    callbacks: ParseIngestStreamCallbacks = {},
+    signal?: AbortSignal
+  ) => streamParseIngestSse(payload, callbacks, signal),
   generateMiseEnPlace: (recipeId: string, versionId?: string, signal?: AbortSignal) =>
     post<GeneratedPrepPayload>(
       `/recipes/${enc(recipeId)}/mise-en-place/generate`, { version_id: versionId ?? null }, signal

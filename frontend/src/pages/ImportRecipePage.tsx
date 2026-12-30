@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { queryKeys } from '../api/queryClient';
 import { RecipeEditor } from '../components/RecipeEditor';
 import { RecipePhotoCard, type PhotoAction } from '../components/RecipePhotoCard';
+import { ThoughtSummaryPanel } from '../components/chat/ChatMessageBubble';
 import { ImportModeTabs, ImportSourceForm, type ImportMode, type TranscribeMode } from '../components/import/ImportSourceForm';
 import { ParityWarningBanner } from '../components/ui';
 import { useAbortableTask } from '../hooks/useAbortableTask';
@@ -30,6 +31,7 @@ interface ParsedDraftState {
   imageFilename: string | null;
   imageUrl: string | null;
   parityWarning: string[] | null;
+  thoughtSummary: string;
 }
 
 function resolveActiveImportImage(
@@ -40,6 +42,35 @@ function resolveActiveImportImage(
   return parsedDraft.imageFilename && parsedDraft.imageUrl
     ? { filename: parsedDraft.imageFilename, url: parsedDraft.imageUrl }
     : null;
+}
+
+function ParsedDraftReviewBanners({
+  parsedDraft, disabled, onReset, onDismissParity,
+}: {
+  parsedDraft: ParsedDraftState; disabled: boolean; onReset: () => void; onDismissParity: () => void;
+}) {
+  return (
+    <>
+      <Alert color="sage" role="status" p="sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
+          </span>
+          <button type="button" disabled={disabled} onClick={onReset} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
+            {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
+          </button>
+        </div>
+      </Alert>
+      {parsedDraft.thoughtSummary && (
+        <ThoughtSummaryPanel text={parsedDraft.thoughtSummary} isThinking={false} className="mb-0" />
+      )}
+      <ParityWarningBanner
+        notes={parsedDraft.parityWarning}
+        onDismiss={onDismissParity}
+        heading="Extracted views with parity warnings — please double-check:"
+      />
+    </>
+  );
 }
 
 export function ImportRecipePage() {
@@ -53,6 +84,8 @@ export function ImportRecipePage() {
   const [scrapeUrl, setScrapeUrl] = useState('');
   const [transcribeMode, setTranscribeMode] = useState<TranscribeMode>('auto');
   const [pendingAutoUrl, setPendingAutoUrl] = useState<string | null>(null);
+  const [parseStatus, setParseStatus] = useState<string | null>(null);
+  const [parseThought, setParseThought] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [manualImage, setManualImage] = useState<{ filename: string; url: string } | null>(null);
   const [photoAction, setPhotoAction] = useState<PhotoAction>(null);
@@ -77,16 +110,31 @@ export function ImportRecipePage() {
     async (targetMode: 'paste' | 'url', targetText: string, targetUrl: string, targetTranscribeMode: TranscribeMode) => {
       resetPhotoState();
       setParseError(null);
+      setParseStatus(null);
+      setParseThought('');
+      let thoughtBuffer = '';
       const resolvedUrl = extractFirstHttpUrl(targetUrl) ?? targetUrl.trim();
       const res = await parseTask.run(
         (sig) =>
-          api.parseIngest(
+          api.parseIngestStream(
             targetMode === 'url' ? { url: resolvedUrl, transcribe_mode: targetTranscribeMode } : { text: targetText.trim(), url: resolvedUrl },
+            {
+              onStatus: (status) => { if (!sig.aborted) setParseStatus(status || null); },
+              onThought: (thought) => {
+                if (sig.aborted) return;
+                thoughtBuffer += thought;
+                setParseThought((prev) => prev + thought);
+              },
+            },
             sig
           ),
         {
           onError: (err) => setParseError(errMsg(err, 'Failed to parse recipe.')),
-          onFinally: () => setPendingAutoUrl(null),
+          onFinally: () => {
+            setPendingAutoUrl(null);
+            setParseStatus(null);
+            setParseThought('');
+          },
         }
       );
       if (!res.aborted && res.ok) {
@@ -95,11 +143,19 @@ export function ImportRecipePage() {
           data: resp.data, sourceType: resp.source_type, sourceUrl: resp.source_url, sourceRaw: resp.source_raw,
           extractionMethod: resp.extraction_method, imageFilename: resp.image_filename ?? null, imageUrl: resp.image_url ?? null,
           parityWarning: extractParityWarnings(resp),
+          thoughtSummary: thoughtBuffer.trim(),
         });
       }
     },
     [parseTask.run, resetPhotoState]
   );
+
+  const cancelParse = useCallback(() => {
+    parseTask.abort();
+    setParseStatus(null);
+    setParseThought('');
+    setPendingAutoUrl(null);
+  }, [parseTask.abort]);
 
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
   useEffect(() => {
@@ -114,16 +170,15 @@ export function ImportRecipePage() {
       setTranscribeMode('auto');
       setPendingAutoUrl(shared.url);
     } else if (shared.kind === 'text') {
-      parseTask.abort();
+      cancelParse();
       resetPhotoState();
       setParsedDraft(null);
       setParseError(null);
-      setPendingAutoUrl(null);
       setMode('paste');
       setRawText(shared.text);
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams, parseTask.abort, resetPhotoState]);
+  }, [searchParams, setSearchParams, cancelParse, resetPhotoState]);
 
   useEffect(() => {
     if (pendingAutoUrl) void runParse('url', '', pendingAutoUrl, 'auto');
@@ -161,10 +216,9 @@ export function ImportRecipePage() {
   };
 
   const switchMode = (nextMode: ImportMode) => {
-    parseTask.abort();
+    cancelParse();
     pendingParityWarningRef.current = null;
     resetPhotoState();
-    setPendingAutoUrl(null);
     setParseError(null);
     setMode(nextMode);
   };
@@ -214,12 +268,15 @@ export function ImportRecipePage() {
           scrapeUrl={scrapeUrl}
           transcribeMode={transcribeMode}
           parsing={parseTask.running}
+          parseStatus={parseStatus}
+          parseThought={parseThought}
           parseError={parseError}
           onChangeRawText={setRawText}
           onChangePasteSourceUrl={setPasteSourceUrl}
           onChangeScrapeUrl={setScrapeUrl}
           onChangeTranscribeMode={setTranscribeMode}
           onSwitchManual={() => switchMode('manual')}
+          onCancel={cancelParse}
           onSubmit={() => void runParse(mode, rawText, mode === 'url' ? scrapeUrl : pasteSourceUrl, transcribeMode)}
         />
       )}
@@ -227,23 +284,12 @@ export function ImportRecipePage() {
       {(mode === 'manual' || parsedDraft) && (
         <Paper withBorder p="lg" className="space-y-5">
           {parsedDraft && (
-            <>
-              <Alert color="sage" role="status" p="sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>
-                    <strong>Extracted via {parsedDraft.extractionMethod}.</strong> Review or tweak anything below before saving as <span className="font-mono font-semibold">v1</span>.
-                  </span>
-                  <button type="button" disabled={saveOrSyncBusy} onClick={() => { pendingParityWarningRef.current = null; resetPhotoState(); setParsedDraft(null); }} className="rounded-sm font-semibold underline hover:text-ink disabled:opacity-50 focus-ring">
-                    {parsedDraft.sourceType === 'url' ? 'Re-enter URL' : 'Re-paste'}
-                  </button>
-                </div>
-              </Alert>
-              <ParityWarningBanner
-                notes={parsedDraft.parityWarning}
-                onDismiss={() => setParsedDraft((prev) => (prev ? { ...prev, parityWarning: null } : prev))}
-                heading="Extracted views with parity warnings — please double-check:"
-              />
-            </>
+            <ParsedDraftReviewBanners
+              parsedDraft={parsedDraft}
+              disabled={saveOrSyncBusy}
+              onReset={() => { pendingParityWarningRef.current = null; resetPhotoState(); setParsedDraft(null); }}
+              onDismissParity={() => setParsedDraft((prev) => (prev ? { ...prev, parityWarning: null } : prev))}
+            />
           )}
 
           <RecipePhotoCard

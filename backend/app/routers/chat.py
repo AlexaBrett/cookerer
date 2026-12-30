@@ -189,6 +189,13 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+def _format_stream_item(item: str | llm_client.ThoughtDelta, collected: list[str]) -> str | None:
+    if isinstance(item, llm_client.ThoughtDelta):
+        return _sse({"type": "thought", "thought": item.text}) if item.text else None
+    collected.append(item)
+    return _sse({"type": "token", "token": item})
+
+
 def _stream_chat_response(
     llm_cfg: LLMConfig,
     chat_messages: list[dict[str, str]],
@@ -219,10 +226,10 @@ def _stream_chat_response(
                 if url_block and chat_messages and chat_messages[0].get("role") == "system":
                     chat_messages[0]["content"] += url_block
                 yield _sse({"type": "status", "status": ""})
-            async with contextlib.aclosing(llm_client.chat_stream(config=llm_cfg, messages=chat_messages)) as tokens:
-                async for token in tokens:
-                    collected.append(token)
-                    yield _sse({"type": "token", "token": token})
+            async with contextlib.aclosing(llm_client.chat_stream(config=llm_cfg, messages=chat_messages)) as items:
+                async for item in items:
+                    if (frame := _format_stream_item(item, collected)) is not None:
+                        yield frame
         except llm_client.LLMError as exc:
             yield _sse({"type": "error", "error": str(exc)})
             return

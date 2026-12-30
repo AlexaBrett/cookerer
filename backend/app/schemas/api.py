@@ -370,6 +370,7 @@ class EnvDefaultsOut(BaseModel):
     openai_base_url: str
     openai_model: str
     anthropic_model: str
+    anthropic_thinking_budget: int = 0
     whisper_base_url: str
     whisper_model: str
 
@@ -407,6 +408,7 @@ class SettingsOut(BaseModel):
     openai_api_key_set: bool = False
     anthropic_model: str = "claude-sonnet-4-5"
     anthropic_api_key_set: bool = False
+    anthropic_thinking_budget: int = 0
     whisper_base_url: str = ""
     whisper_model: str = ""
     whisper_api_key_set: bool = False
@@ -427,9 +429,21 @@ class SettingsUpdate(BaseModel):
     openai_model: str | None = None
     anthropic_api_key: str | None = None
     anthropic_model: str | None = None
+    anthropic_thinking_budget: int | None = None
     whisper_base_url: str | None = None
     whisper_api_key: str | None = None
     whisper_model: str | None = None
+
+    @field_validator("anthropic_thinking_budget", mode="before")
+    @classmethod
+    def _validate_anthropic_thinking_budget(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError("anthropic_thinking_budget must be an integer (0 to disable, or 1024-32000).")
+        if v != 0 and not (1024 <= v <= 32000):
+            raise ValueError("anthropic_thinking_budget must be 0 (off) or between 1024 and 32000.")
+        return v
 
 
 class ApiKeyTestRequest(BaseModel):

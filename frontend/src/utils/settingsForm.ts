@@ -14,6 +14,7 @@ export interface SettingsFormValues {
   openaiModel: string;
   anthropicApiKeyInput: string;
   anthropicModel: string;
+  anthropicThinkingBudget: number;
   whisperBaseUrl: string;
   whisperApiKeyInput: string;
   whisperModel: string;
@@ -22,7 +23,7 @@ export interface SettingsFormValues {
 export const DEFAULT_SETTINGS_FORM: SettingsFormValues = {
   providerTab: 'ollama', baseUrl: '', model: '', geminiApiKeyInput: '', geminiModel: 'gemini-2.5-flash',
   openaiBaseUrl: OPENAI_OFFICIAL_BASE_URL, openaiApiKeyInput: '', openaiModel: 'gpt-4o-mini',
-  anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', whisperBaseUrl: '', whisperApiKeyInput: '', whisperModel: '',
+  anthropicApiKeyInput: '', anthropicModel: 'claude-sonnet-4-5', anthropicThinkingBudget: 0, whisperBaseUrl: '', whisperApiKeyInput: '', whisperModel: '',
 };
 
 export function toOrigin(raw: string | undefined): string {
@@ -44,13 +45,14 @@ export function toFormValues(s: SettingsOut): SettingsFormValues {
     openaiModel: s.openai_model || 'gpt-4o-mini',
     anthropicApiKeyInput: '',
     anthropicModel: s.anthropic_model || 'claude-sonnet-4-5',
+    anthropicThinkingBudget: s.anthropic_thinking_budget ?? 0,
     whisperBaseUrl: s.whisper_base_url || '',
     whisperApiKeyInput: '',
     whisperModel: s.whisper_model || '',
   };
 }
 
-type StringSettingKey = Exclude<keyof SettingsUpdatePayload, 'llm_provider'>;
+type StringSettingKey = Exclude<keyof SettingsUpdatePayload, 'llm_provider' | 'anthropic_thinking_budget'>;
 
 function addIfNonEmpty(target: SettingsUpdatePayload, key: StringSettingKey, raw: string) {
   const trimmed = raw.trim();
@@ -76,6 +78,7 @@ export function buildSettingsPayload(formData: SettingsFormValues): SettingsUpda
   } else if (formData.providerTab === 'anthropic') {
     addIfNonEmpty(payload, 'anthropic_model', formData.anthropicModel);
     addIfNonEmpty(payload, 'anthropic_api_key', formData.anthropicApiKeyInput);
+    payload.anthropic_thinking_budget = formData.anthropicThinkingBudget;
   } else if (formData.providerTab === 'chatgpt') {
     payload.openai_base_url = OPENAI_OFFICIAL_BASE_URL;
     addIfNonEmpty(payload, 'openai_model', formData.openaiModel);

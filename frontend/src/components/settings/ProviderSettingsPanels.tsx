@@ -1,4 +1,5 @@
-import { Button, TextInput } from '@mantine/core';
+import type { ReactNode } from 'react';
+import { Button, SegmentedControl, TextInput } from '@mantine/core';
 import { Bot, Globe, MessageSquare, RefreshCw, Server, Sparkles } from 'lucide-react';
 import type { useForm } from 'react-hook-form';
 import type { StatusMsg, useProviderTest } from '../../hooks/useProviderTest';
@@ -77,8 +78,50 @@ const CHATGPT_SPEC: CloudProviderSpec = {
   connectHint: 'Enter your OpenAI API key above and click Test & Load Models (or Save Settings).',
 };
 
+const ANTHROPIC_THINKING_PRESETS = [
+  { value: '0', label: 'Off' },
+  { value: '2048', label: 'Low (2k)' },
+  { value: '4096', label: 'Medium (4k)' },
+  { value: '8192', label: 'High (8k)' },
+] as const;
+
+function ClaudeThinkingControl({
+  budget,
+  disabled,
+  onChange,
+}: {
+  budget: number;
+  disabled: boolean;
+  onChange: (budget: number) => void;
+}) {
+  const current = String(budget || 0);
+  const options: { value: string; label: string }[] = [...ANTHROPIC_THINKING_PRESETS];
+  if (!options.some((o) => o.value === current)) {
+    options.push({ value: current, label: `Custom (${budget.toLocaleString()})` });
+  }
+  return (
+    <div>
+      <span id="anthropic-thinking-label" className={`mb-1 block ${FIELD_LABEL_CLS}`}>
+        Extended Thinking
+      </span>
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        aria-labelledby="anthropic-thinking-label"
+        value={current}
+        onChange={(v) => onChange(Number(v))}
+        disabled={disabled}
+        data={options}
+      />
+      <p className="mt-1 text-xs text-ink-muted">
+        Off by default. When enabled, Claude streams live thinking summaries in chat and recipe import. Thinking tokens are billed as output tokens.
+      </p>
+    </div>
+  );
+}
+
 function CloudApiKeyProviderPanel({
-  spec, values, register, setValue, saving, keySet, testing, status, options, onTest, onClearKey,
+  spec, values, register, setValue, saving, keySet, testing, status, options, onTest, onClearKey, footer,
 }: ProviderPanelBase & {
   spec: CloudProviderSpec;
   keySet: boolean;
@@ -87,6 +130,7 @@ function CloudApiKeyProviderPanel({
   options: { value: string; label: string }[];
   onTest: () => void;
   onClearKey: () => void;
+  footer?: ReactNode;
 }) {
   const keyInputValue = values[spec.keyInputName];
   const modelValue = values[spec.modelName];
@@ -128,6 +172,7 @@ function CloudApiKeyProviderPanel({
         connectHint={spec.connectHint}
         options={options}
       />
+      {footer}
     </div>
   );
 }
@@ -266,6 +311,13 @@ export function ActiveProviderPanel({
         options={anthropicTest.items.map((m) => ({ value: m.name, label: `${m.name}${m.display_name && m.display_name !== m.name ? ` (${m.display_name})` : ''}` }))}
         onTest={() => onTestAnthropic(values.anthropicApiKeyInput)}
         onClearKey={() => onRequestClearKey('anthropic_api_key')}
+        footer={
+          <ClaudeThinkingControl
+            budget={values.anthropicThinkingBudget}
+            disabled={saving}
+            onChange={(budget) => setValue('anthropicThinkingBudget', budget, { shouldDirty: true })}
+          />
+        }
       />
     );
   }

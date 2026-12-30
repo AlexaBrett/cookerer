@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -27,6 +28,16 @@ HTTP_IO_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError)
 
 class LLMError(Exception):
     """Unified provider-agnostic LLM error (all provider errors subclass this)."""
+
+
+@dataclass(frozen=True)
+class ThoughtDelta:
+    """A streamed reasoning/thought summary chunk emitted while the model is thinking."""
+
+    text: str
+
+
+ThoughtCallback = Callable[[str], Awaitable[None]]
 
 
 def validate_printable_api_key(raw_key: str, label: str = "API key", *, allow_empty: bool = False) -> str:

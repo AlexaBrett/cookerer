@@ -83,6 +83,7 @@ describe('API client, settingsForm, and timerState', () => {
         makeSseStream([
           'data: {"type":"start","user_message":{"id":"u1","role":"user","content":"hi"},"context_summary":{"active_version_number":1}}\n',
           'data: {"type":"status","status":"Thinking..."}\n',
+          'data: {"type":"thought","thought":"Checking ingredients..."}\n',
           'data: {"type":"token","to',
           'ken":"Hello "}\ndata: {"type":"token","token":"chef"}\n',
           'data: {"type":"done","assistant_message":{"id":"a1","role":"assistant","content":"Hello chef"}}\n',
@@ -94,23 +95,78 @@ describe('API client, settingsForm, and timerState', () => {
     const events: {
       started: { u: ChatMessageOut; s: ChatContextSummary } | null;
       statuses: (string | null)[];
+      thoughts: string[];
       tokens: string[];
       done: ChatMessageOut | null;
       error: string | null;
-    } = { started: null, statuses: [], tokens: [], done: null, error: null };
+    } = { started: null, statuses: [], thoughts: [], tokens: [], done: null, error: null };
 
     await api.streamChat('r1', { message: 'hi' }, {
       onStart: (u, s) => { events.started = { u, s }; },
       onStatus: (st) => { events.statuses.push(st); },
+      onThought: (th) => { events.thoughts.push(th); },
       onToken: (t) => { events.tokens.push(t); },
       onDone: (a) => { events.done = a; },
       onError: (e) => { events.error = e; },
     });
     expect(events.started?.u.id).toBe('u1');
     expect(events.statuses).toEqual(['Thinking...']);
+    expect(events.thoughts).toEqual(['Checking ingredients...']);
     expect(events.tokens.join('')).toBe('Hello chef');
     expect(events.done?.id).toBe('a1');
     expect(events.error).toBeNull();
+  });
+
+  it('api.parseIngestStream streams status, thought, result, and error SSE events', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        makeSseStream([
+          'data: {"type":"status","status":"Extracting ingredients, prep bowls & steps..."}\n\n',
+          'data: {"type":"thought","thought":"**Parsing ingredients**\\nFound garlic."}\n\n',
+          'data: {"type":"result","result":{"source_type":"paste","source_url":null,"source_raw":"garlic","extraction_method":"gemini","data":{"title":"Garlic Pasta","ingredients":[],"steps":[]}}}\n\n',
+        ]),
+        { status: 200 }
+      )
+    );
+    const statuses: string[] = [];
+    const thoughts: string[] = [];
+    const res = await api.parseIngestStream(
+      { text: 'garlic' },
+      { onStatus: (s) => statuses.push(s), onThought: (t) => thoughts.push(t) }
+    );
+    expect(statuses).toEqual(['Extracting ingredients, prep bowls & steps...']);
+    expect(thoughts).toEqual(['**Parsing ingredients**\nFound garlic.']);
+    expect(res.data.title).toBe('Garlic Pasta');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(makeSseStream(['data: {"type":"error","error":"Gemini unavailable"}\n\n']), { status: 200 })
+    );
+    await expect(api.parseIngestStream({ text: 'garlic' })).rejects.toThrow(/Gemini unavailable/);
+
+    const ac = new AbortController();
+    const abortedThoughts: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        makeSseStream([
+          'data: {"type":"thought","thought":"First chunk"}\n\n',
+          'data: {"type":"thought","thought":"Should not fire"}\n\n',
+        ]),
+        { status: 200 }
+      )
+    );
+    await expect(
+      api.parseIngestStream(
+        { text: 'garlic' },
+        {
+          onThought: (t) => {
+            abortedThoughts.push(t);
+            ac.abort();
+          },
+        },
+        ac.signal
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(abortedThoughts).toEqual(['First chunk']);
   });
 
   it('api.streamUpdateChat posts to /chat/update and dispatches tokens and done', async () => {
@@ -291,6 +347,13 @@ describe('API client, settingsForm, and timerState', () => {
     expect(geminiPayload.gemini_api_key).toBe('AIza123');
     expect(geminiPayload.whisper_api_key).toBe('gsk_123');
     expect(geminiPayload.whisper_model).toBe('whisper-large-v3-turbo');
+    expect('anthropic_thinking_budget' in geminiPayload).toBe(false);
+
+    const claudeForm = toFormValues({ ...settings, llm_provider: 'anthropic', anthropic_thinking_budget: 4096 });
+    expect(claudeForm.anthropicThinkingBudget).toBe(4096);
+    const claudePayload = buildSettingsPayload({ ...claudeForm, anthropicThinkingBudget: 2048 });
+    expect(claudePayload.llm_provider).toBe('anthropic');
+    expect(claudePayload.anthropic_thinking_budget).toBe(2048);
   });
 
   it('timerState helpers format, clamp, toggle, and tick kitchen timers deterministically', () => {

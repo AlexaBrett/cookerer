@@ -1,7 +1,7 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bot, Sparkles, User } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, Sparkles, User } from 'lucide-react';
 import type { ChatMessageOut } from '../../types/recipe';
 import { isChatDraftActionActive, parseChatMessage, type ChatTimerAction } from '../../utils/chatActions';
 import { getSafeExternalUrl } from '../../utils/recipeHelpers';
@@ -21,16 +21,63 @@ const MD_COMPONENTS: Components = {
   },
 };
 
-const ChatMarkdown = memo(function ChatMarkdown({ text, isUser = false }: { text: string; isUser?: boolean }) {
+const ChatMarkdown = memo(function ChatMarkdown({
+  text, isUser = false, compact = false,
+}: {
+  text: string; isUser?: boolean; compact?: boolean;
+}) {
   const toneCls = isUser
     ? '[&_blockquote]:border-white/40 [&_blockquote]:text-white/90 [&_code]:bg-white/15 [&_code]:text-white [&_pre]:bg-white/15 [&_pre]:text-white [&_a]:text-white [&_th]:border-white/25 [&_td]:border-white/15'
     : '[&_blockquote]:border-border-muted [&_blockquote]:text-ink-muted [&_code]:bg-black/5 [&_pre]:bg-cream [&_a]:text-terracotta [&_a]:hover:text-terracotta-dark [&_th]:border-border-warm [&_td]:border-sand';
+  const sizeCls = compact ? 'space-y-1.5 text-xs' : '';
   return (
-    <div className={`${MD_BASE_CLS} ${toneCls}`}>
+    <div className={`${MD_BASE_CLS} ${toneCls} ${sizeCls}`}>
       <Markdown remarkPlugins={REMARK_PLUGINS} components={MD_COMPONENTS}>{text}</Markdown>
     </div>
   );
 });
+
+export function ThoughtSummaryPanel({
+  text, isThinking, label, className = 'mb-2',
+}: {
+  text: string; isThinking: boolean; label?: string; className?: string;
+}) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const isOpen = manualOpen ?? isThinking;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && isThinking && isOpen) el.scrollTop = el.scrollHeight;
+  }, [text, isThinking, isOpen]);
+
+  return (
+    <div className={`${className} rounded-xl border border-border-warm/80 bg-cream/70`}>
+      <button
+        type="button"
+        onClick={() => setManualOpen(!isOpen)}
+        aria-expanded={isOpen}
+        className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-2xs font-medium text-ink-muted transition hover:text-ink focus-ring"
+      >
+        <Sparkles className={`h-3 w-3 shrink-0 text-terracotta ${isThinking ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        <span className="flex-1">{label || (isThinking ? 'Thinking...' : 'Thought process')}</span>
+        {isOpen ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
+      </button>
+      {isOpen && (
+        <div
+          ref={scrollRef}
+          className="max-h-44 overflow-y-auto border-t border-border-warm/70 px-2.5 py-2 text-ink-muted"
+        >
+          <ChatMarkdown text={text} compact />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function resolveVisibleAssistantText(
   rawContent: string,
@@ -90,10 +137,11 @@ function resolveBubbleContent(
 }
 
 export const ChatMessageBubble = memo(function ChatMessageBubble({
-  msg, activeVersionId, activeVersionNumber, savedNoteContents, latestVersionCreatedAt, onDraftFromChat, onStartTimer, onSaveNote,
+  msg, thoughtSummary, activeVersionId, activeVersionNumber, savedNoteContents, latestVersionCreatedAt, onDraftFromChat, onStartTimer, onSaveNote,
   draftSuggestionTitle, draftSuggestionActionLabel, drafting, isStreaming,
 }: {
   msg: ChatMessageOut;
+  thoughtSummary?: string;
   activeVersionId?: string;
   activeVersionNumber?: number;
   savedNoteContents?: ReadonlySet<string>;
@@ -119,6 +167,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     <div className={`flex gap-2.5 ${isUserMsg ? 'justify-end' : 'justify-start'}`}>
       {!isUserMsg && <ChatAvatar role="assistant" />}
       <div className={`min-w-0 max-w-[85%] break-words rounded-2xl px-3.5 py-2.5 ${isUserMsg ? 'bg-ink text-white' : 'border border-border-warm bg-white text-ink'}`}>
+        {!isUserMsg && thoughtSummary && <ThoughtSummaryPanel text={thoughtSummary} isThinking={false} />}
         {visibleText && <ChatMarkdown text={visibleText} isUser={isUserMsg} />}
         {!isUserMsg && (
           <AssistantMessageActions
@@ -168,12 +217,14 @@ function resolvePendingStreamLabel(
 }
 
 export function StreamingBubble({
-  streamingText, streamingStatus, enabled,
+  streamingText, streamingThought, streamingStatus, enabled,
 }: {
-  streamingText: string; streamingStatus?: string | null; enabled: { draft: boolean; timer: boolean; note: boolean };
+  streamingText: string; streamingThought?: string; streamingStatus?: string | null; enabled: { draft: boolean; timer: boolean; note: boolean };
 }) {
   const parsed = parseChatMessage(streamingText, true);
   const pendingLabel = resolvePendingStreamLabel(parsed, enabled);
+  const hasAnswer = Boolean(parsed.displayText);
+  const hasThought = Boolean(streamingThought?.trim());
 
   return (
     <div className="flex gap-2.5">
@@ -181,7 +232,12 @@ export function StreamingBubble({
         <Bot className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
       </span>
       <div className="min-w-0 max-w-[85%] break-words rounded-2xl border border-border-warm bg-white px-3.5 py-2.5 text-ink">
-        {parsed.displayText ? <ChatMarkdown text={parsed.displayText} /> : <span className="text-xs italic text-ink-muted">{streamingStatus || 'Thinking...'}</span>}
+        {hasThought && <ThoughtSummaryPanel text={streamingThought!} isThinking={!hasAnswer} />}
+        {hasAnswer ? (
+          <ChatMarkdown text={parsed.displayText} />
+        ) : !hasThought ? (
+          <span className="text-xs italic text-ink-muted">{streamingStatus || 'Thinking...'}</span>
+        ) : null}
         {pendingLabel && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-terracotta/25 bg-terracotta-soft/75 px-2.5 py-1 text-2xs font-medium text-terracotta-dark">
             <Sparkles className="h-3 w-3 animate-pulse text-terracotta" aria-hidden="true" />

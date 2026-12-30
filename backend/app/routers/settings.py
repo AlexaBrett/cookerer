@@ -13,6 +13,7 @@ from app.config import (
     get_effective_llm_config,
     get_effective_whisper_api_key,
     get_effective_whisper_config,
+    normalize_anthropic_thinking_budget,
     normalize_provider,
     read_effective_llm_config,
     settings,
@@ -132,6 +133,7 @@ def get_settings(db: Session = Depends(get_db)):
         openai_api_key_set=bool(cfg.openai_api_key),
         anthropic_model=cfg.anthropic_model,
         anthropic_api_key_set=bool(cfg.anthropic_api_key),
+        anthropic_thinking_budget=cfg.anthropic_thinking_budget,
         whisper_base_url=whisper_url,
         whisper_model=whisper_model,
         whisper_api_key_set=bool(whisper_api_key),
@@ -146,6 +148,7 @@ def get_settings(db: Session = Depends(get_db)):
             openai_base_url=settings.openai_base_url,
             openai_model=settings.openai_model,
             anthropic_model=settings.anthropic_model,
+            anthropic_thinking_budget=normalize_anthropic_thinking_budget(settings.anthropic_thinking_budget, 0),
             whisper_base_url=settings.whisper_base_url,
             whisper_model=settings.whisper_model,
         ),
@@ -217,6 +220,8 @@ def _collect_settings_updates(payload: SettingsUpdate, db: Session) -> dict[str,
         updates["anthropic_api_key"] = _validate_optional_value(payload.anthropic_api_key, anthropic_client.validate_api_key_format)
     if payload.anthropic_model is not None:
         updates["anthropic_model"] = _validate_422(anthropic_client.normalize_model_id, payload.anthropic_model)
+    if payload.anthropic_thinking_budget is not None:
+        updates["anthropic_thinking_budget"] = str(payload.anthropic_thinking_budget)
     return updates
 
 

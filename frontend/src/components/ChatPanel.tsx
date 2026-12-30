@@ -11,7 +11,9 @@ export interface ChatPanelProps {
   messages: ChatMessageOut[];
   contextSummary: ChatContextSummary | null;
   streamingText: string;
+  streamingThought?: string;
   streamingStatus?: string | null;
+  thoughtsByMessageId?: Readonly<Record<string, string>>;
   isStreaming: boolean;
   error: string | null;
   onSend: (message: string) => Promise<boolean | void>;
@@ -95,7 +97,7 @@ function ChatHeaderBar({
 }
 
 export function ChatPanel({
-  messages, contextSummary, streamingText, streamingStatus, isStreaming, error, onSend, onStop, onClear, onDraftFromChat,
+  messages, contextSummary, streamingText, streamingThought, streamingStatus, thoughtsByMessageId, isStreaming, error, onSend, onStop, onClear, onDraftFromChat,
   onStartTimer, onSaveNote, savedNoteContents, activeVersionNumber,
   showHeaderDraftButton = true,
   draftSuggestionTitle = 'Suggested recipe update', draftSuggestionActionLabel = 'Open Update Screen & Draft',
@@ -143,7 +145,7 @@ export function ChatPanel({
   useEffect(() => {
     const el = listRef.current;
     if (el && pinnedToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, streamingText, streamingStatus, statusBanner]);
+  }, [messages.length, streamingText, streamingThought, streamingStatus, statusBanner]);
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -186,7 +188,7 @@ export function ChatPanel({
           <>
             {messages.map((msg) => (
               <ChatMessageBubble
-                key={msg.id} msg={msg} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
+                key={msg.id} msg={msg} thoughtSummary={thoughtsByMessageId?.[msg.id]} activeVersionId={activeVersionId} activeVersionNumber={activeVersionNumber}
                 savedNoteContents={savedNoteContents}
                 latestVersionCreatedAt={latestVersionCreatedAt} onDraftFromChat={onDraftFromChat}
                 onStartTimer={onStartTimer} onSaveNote={onSaveNote}
@@ -197,6 +199,7 @@ export function ChatPanel({
             {isStreaming && (
               <StreamingBubble
                 streamingText={streamingText}
+                streamingThought={streamingThought}
                 streamingStatus={streamingStatus}
                 enabled={{ draft: Boolean(onDraftFromChat), timer: Boolean(onStartTimer), note: Boolean(onSaveNote) }}
               />

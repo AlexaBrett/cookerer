@@ -223,6 +223,7 @@ async def verify_and_reconcile_modes(
     *,
     original_source: str | None = None,
     authoritative: AuthoritativeMode = "both",
+    on_thought: llm_client.ThoughtCallback | None = None,
 ) -> tuple[RecipeData, bool, list[str]]:
     """Run a fail-safe low-temperature parity audit comparing Mise en Place vs Cookbook Prose."""
     normalized = sanitize_recipe_step_bowls(ensure_item_ids(data))
@@ -236,11 +237,13 @@ async def verify_and_reconcile_modes(
         user_parts.append(f"\n## Original Source\n{snippet}")
 
     try:
+        extra = {"on_thought": on_thought} if on_thought is not None else {}
         audit = await llm_client.chat_structured(
             config=llm_cfg,
             messages=[{"role": "system", "content": _PARITY_AUDIT_SYSTEM_PROMPT}, {"role": "user", "content": "\n".join(user_parts)}],
             response_model=_ParityAuditEnvelope,
             temperature=0.1,
+            **extra,
         )
     except llm_client.LLMError as exc:
         logger.warning("Mode parity audit failed; keeping Pass 1 output: %s", exc)

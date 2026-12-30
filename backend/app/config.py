@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_thinking_budget: int = 0
     whisper_base_url: str = ""
     whisper_api_key: str = ""
     whisper_model: str = "Systran/faster-whisper-small"
@@ -59,6 +60,7 @@ class LLMConfig:
     openai_model: str = "gpt-4o-mini"
     anthropic_api_key: str = field(repr=False, default="")
     anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_thinking_budget: int = 0
 
     @property
     def active_model(self) -> str:
@@ -97,6 +99,23 @@ def _pick_setting(ov: dict[str, str], key: str, env_val: str, default: str) -> s
     return (ov.get(key) or env_val).strip() or default
 
 
+def normalize_anthropic_thinking_budget(raw: str | int | None, fallback: int = 0) -> int:
+    """Normalize Claude extended thinking budget (0 = off, or clamped to 1024..32000)."""
+    val: int | None = None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        val = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            val = int(raw.strip())
+        except ValueError:
+            val = None
+    if val is None:
+        val = fallback
+    if val <= 0:
+        return 0
+    return max(1024, min(32000, val))
+
+
 def get_effective_llm_config(db: Session) -> LLMConfig:
     """Return full effective LLM configuration across all providers with DB overrides applied."""
     ov = _load_overrides(
@@ -112,10 +131,17 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
             "openai_model",
             "anthropic_api_key",
             "anthropic_model",
+            "anthropic_thinking_budget",
         ],
     )
     provider = normalize_provider(ov.get("llm_provider") or settings.llm_provider)
     raw_gemini_model = (ov.get("gemini_model") or settings.gemini_model).strip().removeprefix("models/")
+    env_thinking_budget = normalize_anthropic_thinking_budget(settings.anthropic_thinking_budget, 0)
+    thinking_budget = (
+        normalize_anthropic_thinking_budget(ov["anthropic_thinking_budget"], env_thinking_budget)
+        if "anthropic_thinking_budget" in ov
+        else env_thinking_budget
+    )
     return LLMConfig(
         provider=provider,
         ollama_base_url=_pick_setting(ov, "ollama_base_url", settings.ollama_base_url, "http://localhost:11434").rstrip("/"),
@@ -127,6 +153,7 @@ def get_effective_llm_config(db: Session) -> LLMConfig:
         openai_model=_pick_setting(ov, "openai_model", settings.openai_model, "gpt-4o-mini"),
         anthropic_api_key=ov["anthropic_api_key"] if "anthropic_api_key" in ov else settings.anthropic_api_key.strip(),
         anthropic_model=_pick_setting(ov, "anthropic_model", settings.anthropic_model, "claude-sonnet-4-5"),
+        anthropic_thinking_budget=thinking_budget,
     )
 
 
