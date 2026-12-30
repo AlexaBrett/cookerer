@@ -150,6 +150,13 @@ export function ImportRecipePage() {
     [parseTask.run, resetPhotoState]
   );
 
+  const cancelParse = useCallback(() => {
+    parseTask.abort();
+    setParseStatus(null);
+    setParseThought('');
+    setPendingAutoUrl(null);
+  }, [parseTask.abort]);
+
   // Handle incoming iOS Shortcut / Android PWA Web Share Target query params (?url=, ?text=, ?title=)
   useEffect(() => {
     const shared = parseShareTargetParams(searchParams);
@@ -163,16 +170,15 @@ export function ImportRecipePage() {
       setTranscribeMode('auto');
       setPendingAutoUrl(shared.url);
     } else if (shared.kind === 'text') {
-      parseTask.abort();
+      cancelParse();
       resetPhotoState();
       setParsedDraft(null);
       setParseError(null);
-      setPendingAutoUrl(null);
       setMode('paste');
       setRawText(shared.text);
     }
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams, parseTask.abort, resetPhotoState]);
+  }, [searchParams, setSearchParams, cancelParse, resetPhotoState]);
 
   useEffect(() => {
     if (pendingAutoUrl) void runParse('url', '', pendingAutoUrl, 'auto');
@@ -208,13 +214,6 @@ export function ImportRecipePage() {
       setManualImage({ filename: res.value.image_filename, url: res.value.image_url });
     }
   };
-
-  const cancelParse = useCallback(() => {
-    parseTask.abort();
-    setParseStatus(null);
-    setParseThought('');
-    setPendingAutoUrl(null);
-  }, [parseTask.abort]);
 
   const switchMode = (nextMode: ImportMode) => {
     cancelParse();
