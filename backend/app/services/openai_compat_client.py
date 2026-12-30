@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 from typing import Any, TypeVar
 from urllib.parse import urlparse
@@ -170,10 +170,14 @@ async def _collect_streamed_structured(
     stream: AsyncIterator[str | ThoughtDelta],
     response_model: type[T],
     on_thought: ThoughtCallback,
+    *,
+    on_item: Callable[[], None] | None = None,
 ) -> T:
     chunks: list[str] = []
     async with contextlib.aclosing(stream) as items:
         async for item in items:
+            if on_item is not None:
+                on_item()
             if isinstance(item, ThoughtDelta):
                 await on_thought(item.text)
             else:
@@ -203,18 +207,27 @@ async def _chat_structured_stream(
     if is_reasoning:
         emitted = False
 
-        async def _guarded_thought(text: str) -> None:
+        def _mark_emitted() -> None:
             nonlocal emitted
             emitted = True
-            await on_thought(text)
 
         try:
             return await _collect_streamed_structured(
                 _stream_responses(
-                    safe_url, pinned_bases, hdrs, extensions, model_id, schema_messages, timeout, transport, json_mode=True
+                    safe_url,
+                    pinned_bases,
+                    hdrs,
+                    extensions,
+                    model_id,
+                    schema_messages,
+                    timeout,
+                    transport,
+                    json_mode=True,
+                    strict_finish=True,
                 ),
                 response_model,
-                _guarded_thought,
+                on_thought,
+                on_item=_mark_emitted,
             )
         except OpenAICompatError as exc:
             if emitted or not _is_responses_fallback_error(exc):
@@ -230,7 +243,9 @@ async def _chat_structured_stream(
         payload["temperature"] = temperature
     try:
         return await _collect_streamed_structured(
-            _stream_chat_completions(safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport),
+            _stream_chat_completions(
+                safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport, strict_finish=True
+            ),
             response_model,
             on_thought,
         )
@@ -239,7 +254,9 @@ async def _chat_structured_stream(
             raise
     payload.pop("response_format", None)
     return await _collect_streamed_structured(
-        _stream_chat_completions(safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport),
+        _stream_chat_completions(
+            safe_url, pinned_bases, hdrs, extensions, payload, timeout, transport, strict_finish=True
+        ),
         response_model,
         on_thought,
     )
@@ -325,7 +342,7 @@ def _extract_reasoning_delta(delta: dict[str, Any]) -> str:
     return ""
 
 
-def _parse_openai_sse_chunk(chunk: dict[str, Any]) -> tuple[str, str, bool]:
+def _parse_openai_sse_chunk(chunk: dict[str, Any], *, strict_finish: bool = False) -> tuple[str, str, bool]:
     """Parse one Chat Completions SSE JSON dict; returns (thought_text, token_text, is_finished)."""
     if err := chunk.get("error"):
         raise OpenAICompatError(f"API error: {err.get('message') if isinstance(err, dict) else err}")
@@ -337,6 +354,8 @@ def _parse_openai_sse_chunk(chunk: dict[str, Any]) -> tuple[str, str, bool]:
     thought = _extract_reasoning_delta(delta)
     token = _coerce_text_content(delta.get("content"))
     finish = choice.get("finish_reason")
+    if strict_finish and str(finish) == "length":
+        raise OpenAICompatError("Structured response was truncated by max tokens.")
     if finish and str(finish) in ("content_filter", "error"):
         raise OpenAICompatError(f"Model stopped streaming early ({finish}).")
     return thought, token, bool(finish)
@@ -370,7 +389,7 @@ def _to_responses_payload(
     return payload
 
 
-def _parse_responses_sse_event(chunk: dict[str, Any]) -> tuple[str, str, bool]:
+def _parse_responses_sse_event(chunk: dict[str, Any], *, strict_finish: bool = False) -> tuple[str, str, bool]:
     """Parse one OpenAI Responses API SSE JSON dict; returns (thought_text, token_text, is_finished)."""
     evt_type = str(chunk.get("type") or "")
     if evt_type == "error":
@@ -387,7 +406,11 @@ def _parse_responses_sse_event(chunk: dict[str, Any]) -> tuple[str, str, bool]:
     if evt_type == "response.output_text.delta":
         delta = chunk.get("delta")
         return "", (delta if isinstance(delta, str) else ""), False
-    return "", "", evt_type in ("response.completed", "response.incomplete")
+    if evt_type == "response.incomplete":
+        if strict_finish:
+            raise OpenAICompatError("Structured response was truncated by max tokens.")
+        return "", "", True
+    return "", "", evt_type == "response.completed"
 
 
 def _is_responses_fallback_error(exc: OpenAICompatError) -> bool:
@@ -406,6 +429,7 @@ async def _stream_responses(
     transport: httpx.AsyncBaseTransport | None,
     *,
     json_mode: bool = False,
+    strict_finish: bool = False,
 ) -> AsyncIterator[str | ThoughtDelta]:
     saw_done = yielded_any = False
     async with contextlib.aclosing(
@@ -422,7 +446,7 @@ async def _stream_responses(
         )
     ) as events:
         async for chunk in events:
-            thought, token, finished = _parse_responses_sse_event(chunk)
+            thought, token, finished = _parse_responses_sse_event(chunk, strict_finish=strict_finish)
             if thought:
                 yielded_any = True
                 yield ThoughtDelta(thought)
@@ -443,6 +467,8 @@ async def _stream_chat_completions(
     payload: dict[str, Any],
     timeout: httpx.Timeout,
     transport: httpx.AsyncBaseTransport | None,
+    *,
+    strict_finish: bool = False,
 ) -> AsyncIterator[str | ThoughtDelta]:
     saw_done = yielded_any = False
 
@@ -465,7 +491,7 @@ async def _stream_chat_completions(
         )
     ) as events:
         async for chunk in events:
-            thought, token, finished = _parse_openai_sse_chunk(chunk)
+            thought, token, finished = _parse_openai_sse_chunk(chunk, strict_finish=strict_finish)
             if thought:
                 yielded_any = True
                 yield ThoughtDelta(thought)

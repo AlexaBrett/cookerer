@@ -217,7 +217,13 @@ interface ParseSseState {
   error: string | null;
 }
 
-function dispatchParseSseLine(line: string, callbacks: ParseIngestStreamCallbacks, state: ParseSseState): boolean {
+function dispatchParseSseLine(
+  line: string,
+  callbacks: ParseIngestStreamCallbacks,
+  state: ParseSseState,
+  signal?: AbortSignal
+): boolean {
+  if (signal?.aborted) return true;
   const evt = parseSseEvent(line);
   if (!evt) return false;
   if (evt.type === 'status' && typeof evt.status === 'string') {
@@ -239,9 +245,14 @@ function dispatchParseSseLine(line: string, callbacks: ParseIngestStreamCallback
   return false;
 }
 
-function dispatchParseLines(lines: string[], callbacks: ParseIngestStreamCallbacks, state: ParseSseState): boolean {
+function dispatchParseLines(
+  lines: string[],
+  callbacks: ParseIngestStreamCallbacks,
+  state: ParseSseState,
+  signal?: AbortSignal
+): boolean {
   for (const line of lines) {
-    if (dispatchParseSseLine(line, callbacks, state)) return true;
+    if (dispatchParseSseLine(line, callbacks, state, signal)) return true;
   }
   return false;
 }
@@ -259,7 +270,7 @@ async function consumeParseIngestBody(
   let terminal = false;
 
   try {
-    while (!terminal) {
+    while (!terminal && !signal?.aborted) {
       const { value, done } = await reader.read();
       if (done) {
         streamDone = true;
@@ -269,10 +280,10 @@ async function consumeParseIngestBody(
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-      terminal = dispatchParseLines(lines, callbacks, state);
+      terminal = dispatchParseLines(lines, callbacks, state, signal);
     }
     if (!terminal && !signal?.aborted && buffer.trim()) {
-      dispatchParseLines(buffer.split('\n'), callbacks, state);
+      dispatchParseLines(buffer.split('\n'), callbacks, state, signal);
     }
   } finally {
     if (!streamDone) await reader.cancel().catch(() => {});
@@ -297,6 +308,7 @@ async function streamParseIngestSse(
     throw new Error(resp.ok ? 'Streaming response body was unavailable.' : extractErrorMessage(raw, resp.status));
   }
   const state = await consumeParseIngestBody(resp.body, callbacks, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   if (state.error) throw new Error(state.error);
   if (!state.result) throw new Error('Recipe extraction stream ended unexpectedly before completing.');
   return state.result;

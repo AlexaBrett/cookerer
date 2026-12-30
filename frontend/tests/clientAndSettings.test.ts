@@ -142,6 +142,31 @@ describe('API client, settingsForm, and timerState', () => {
       new Response(makeSseStream(['data: {"type":"error","error":"Gemini unavailable"}\n\n']), { status: 200 })
     );
     await expect(api.parseIngestStream({ text: 'garlic' })).rejects.toThrow(/Gemini unavailable/);
+
+    const ac = new AbortController();
+    const abortedThoughts: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        makeSseStream([
+          'data: {"type":"thought","thought":"First chunk"}\n\n',
+          'data: {"type":"thought","thought":"Should not fire"}\n\n',
+        ]),
+        { status: 200 }
+      )
+    );
+    await expect(
+      api.parseIngestStream(
+        { text: 'garlic' },
+        {
+          onThought: (t) => {
+            abortedThoughts.push(t);
+            ac.abort();
+          },
+        },
+        ac.signal
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(abortedThoughts).toEqual(['First chunk']);
   });
 
   it('api.streamUpdateChat posts to /chat/update and dispatches tokens and done', async () => {

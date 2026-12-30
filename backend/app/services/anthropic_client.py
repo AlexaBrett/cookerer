@@ -219,10 +219,14 @@ async def _try_stream_structured_with_thinking(
             raise
 
         check_stream_completed(saw_stop, emitted, label="Anthropic structured stream", error_cls=AnthropicError)
-        raw_payload = "".join(json_parts).strip() or "".join(text_parts).strip()
-        if not raw_payload:
-            return None
-        return parse_structured_json(raw_payload, response_model, error_cls=AnthropicError, label="Anthropic")
+        if tool_json := "".join(json_parts).strip():
+            return parse_structured_json(tool_json, response_model, error_cls=AnthropicError, label="Anthropic")
+        if raw_text := "".join(text_parts).strip():
+            try:
+                return parse_structured_json(raw_text, response_model, error_cls=AnthropicError, label="Anthropic")
+            except AnthropicError:
+                return None
+        return None
     return None
 
 
@@ -329,7 +333,7 @@ def _build_stream_body(
 
 def _next_thinking_fallback(current_mode: str, exc: AnthropicError) -> str | None:
     msg = str(exc).lower()
-    if "http 400" not in msg or "thinking" not in msg and "adaptive" not in msg and "budget_tokens" not in msg:
+    if "http 400" not in msg or not any(k in msg for k in ("thinking", "adaptive", "budget_tokens", "max_tokens")):
         return None
     if current_mode == "budget" and "adaptive" in msg:
         return "adaptive"

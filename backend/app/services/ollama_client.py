@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from typing import Any, TypeVar
@@ -138,11 +139,14 @@ async def chat_structured(
             "format": response_model.model_json_schema(), "options": {"temperature": temperature},
         }
         chunks: list[str] = []
-        async for item in _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport):
-            if isinstance(item, ThoughtDelta):
-                await on_thought(item.text)
-            else:
-                chunks.append(item)
+        async with contextlib.aclosing(
+            _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport)
+        ) as items:
+            async for item in items:
+                if isinstance(item, ThoughtDelta):
+                    await on_thought(item.text)
+                else:
+                    chunks.append(item)
         content = "".join(chunks)
         if not content.strip():
             raise OllamaError("Ollama returned an empty response.")
@@ -177,5 +181,8 @@ async def chat_stream(
     """Stream tokens (and thinking deltas when emitted) from Ollama /api/chat."""
     safe_url, pinned_bases, host_headers, extensions = await _prepare_request(base_url, transport)
     payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
-    async for item in _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport):
-        yield item
+    async with contextlib.aclosing(
+        _stream_ollama_chat(safe_url, pinned_bases, host_headers, extensions, payload, transport)
+    ) as items:
+        async for item in items:
+            yield item

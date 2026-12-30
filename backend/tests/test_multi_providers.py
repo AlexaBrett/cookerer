@@ -841,3 +841,104 @@ async def test_chat_structured_with_on_thought_across_ollama_openai_and_anthropi
     assert seen_ant_body[0]["thinking"] == {"type": "enabled", "budget_tokens": 2048}
     assert ant_thoughts == ["Organizing prep bowls."]
     assert ant_recipe.title == "Herb Omelette"
+
+    # 5. Anthropic prose-only reply under tool_choice=auto falls back cleanly to non-thinking forced emit_result
+    prose_calls: list[dict] = []
+
+    def ant_prose_fallback_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        prose_calls.append(body)
+        if body.get("stream"):
+            sse = (
+                'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Thinking..."}}\n\n'
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Here is your omelette recipe!"}}\n\n'
+                'data: {"type":"message_stop"}\n\n'
+            )
+            return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        assert body["tool_choice"] == {"type": "tool", "name": "emit_result"}
+        return httpx.Response(
+            200,
+            json={
+                "stop_reason": "tool_use",
+                "content": [{
+                    "type": "tool_use",
+                    "name": "emit_result",
+                    "input": {"title": "Fallback Omelette", "ingredients": [], "steps": []},
+                }],
+            },
+        )
+
+    fallback_ant_recipe = await anthropic_client.chat_structured(
+        "sk-ant-valid",
+        "claude-sonnet-4-5",
+        [{"role": "user", "content": "Herb omelette"}],
+        RecipeData,
+        thinking_budget=2048,
+        on_thought=cap_ant,
+        transport=httpx.MockTransport(ant_prose_fallback_handler),
+    )
+    assert len(prose_calls) == 2
+    assert fallback_ant_recipe.title == "Fallback Omelette"
+
+    # 6. OpenAI streaming structured output rejects length / response.incomplete truncation cleanly
+    trunc_compat_sse = (
+        'data: {"choices":[{"delta":{"content":"{\\"title\\":\\"Cut"},"finish_reason":"length"}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    with pytest.raises(openai_compat_client.OpenAICompatError, match="truncated by max tokens"):
+        await openai_compat_client.chat_structured(
+            "https://openrouter.ai/api/v1",
+            "sk-or-test",
+            "deepseek/deepseek-r1",
+            [{"role": "user", "content": "Herb omelette"}],
+            RecipeData,
+            on_thought=cap_oa,
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200, content=trunc_compat_sse.encode("utf-8"), headers={"content-type": "text/event-stream"}
+                )
+            ),
+        )
+
+    trunc_resp_sse = (
+        'data: {"type":"response.output_text.delta","delta":"{\\"title\\":\\"Cut"}\n\n'
+        'data: {"type":"response.incomplete","response":{"status":"incomplete"}}\n\n'
+    )
+    with pytest.raises(openai_compat_client.OpenAICompatError, match="truncated by max tokens"):
+        await openai_compat_client.chat_structured(
+            "https://api.openai.com/v1",
+            "sk-openai-test",
+            "o4-mini",
+            [{"role": "user", "content": "Herb omelette"}],
+            RecipeData,
+            on_thought=cap_resp,
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200, content=trunc_resp_sse.encode("utf-8"), headers={"content-type": "text/event-stream"}
+                )
+            ),
+        )
+
+    # 7. Ollama chat_stream closes its transport immediately when closed early via aclose()
+    class _TrackingOllamaTransport(httpx.AsyncBaseTransport):
+        def __init__(self) -> None:
+            self.closed = 0
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            body = (
+                json.dumps({"message": {"thinking": "Step 1"}, "done": False}) + "\n"
+                + json.dumps({"message": {"content": "Answer"}, "done": True}) + "\n"
+            )
+            return httpx.Response(200, text=body)
+
+        async def aclose(self) -> None:
+            self.closed += 1
+
+    tracking = _TrackingOllamaTransport()
+    ol_stream = ollama_client.chat_stream(
+        "http://192.168.1.50:11434", "qwen3:14b", [{"role": "user", "content": "Hi"}], transport=tracking
+    )
+    first = await anext(ol_stream)
+    assert first == ThoughtDelta("Step 1")
+    await ol_stream.aclose()
+    assert tracking.closed == 1
